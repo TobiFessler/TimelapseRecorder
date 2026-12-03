@@ -15,7 +15,8 @@ from zeitmaschine.web.system import FakeSystem
 def fixture_client(tmp_path):
     """The app with its default static folder, the committed build."""
     write_data_version(tmp_path)
-    with TestClient(create_app(Config(tmp_path), FakeSystem())) as client:
+    app = create_app(Config(tmp_path), FakeSystem())
+    with TestClient(app, base_url="http://localhost") as client:
         yield client
 
 

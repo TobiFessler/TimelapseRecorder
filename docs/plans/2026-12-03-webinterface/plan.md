@@ -76,6 +76,7 @@ pass on the Pi.
 | 14 | Thumbnails decoded with simplejpeg at reduced scale and kept in an in-memory LRU in the web process; served with `Cache-Control: immutable` | A frame file never changes once written; no disk cache to invalidate | lead |
 | 15 | Look: dark theme in the installation's colours (near-black, off-white, amber accent), IBM Plex Serif for headings and IBM Plex Mono for numbers and times from `assets/fonts/`, system font for body text | Same identity as the display, readable at night | lead |
 | 16 | Stop recording = `live = false` on the live scene; resuming a stopped scene is not offered in P1; stop, shutdown and reboot ask for confirmation | Keeps L1 simple; the confirmation guards against a mis-tap | lead |
+| 17 | Phones joining the Pi's hotspot get the web interface as a captive portal: known probe paths redirect to it. Page GETs under a foreign host name redirect to the local address; /api answers 403 to a foreign Host | The user chose this knowing that phones then see the hotspot as 'no internet' and Android may send traffic over mobile data. The DNS wildcard that sends the probes to the Pi comes from zm/5-service | user + lead |
 
 ## Models
 
@@ -359,6 +360,60 @@ the rebase); step 5.9 none (mechanical).
 - Tests: endpoints with `FakeSystem` (actions recorded, not run),
   preview present / absent / stale; vitest: polling stops when the
   document is hidden; confirmation required.
+- Mechanical: no
+
+### Step 5.7a: Captive portal answers
+
+- Goal: a phone that joins the Pi's hotspot opens the web interface in its
+  sign-in sheet (decision 17).
+- Files: `src/zeitmaschine/web/captive.py` (router),
+  `src/zeitmaschine/web/app.py` (includes it before the static mount),
+  `tests/test_web_captive.py`.
+- Behaviour: the probe paths `/generate_204`, `/gen_204` (Android,
+  Chrome), `/hotspot-detect.html`, `/library/test/success.html` (Apple),
+  `/connecttest.txt`, `/ncsi.txt`, `/redirect` (Windows),
+  `/canonical.html`, `/success.txt` (Firefox) match in any case. GET and
+  HEAD answer
+  `302` with `Location: http://<address>/` and `Cache-Control: no-store`,
+  whatever the Host header says. `<address>` is the local address the
+  request arrived on, from ASGI `scope["server"]`: IPv6 in brackets, an
+  IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) as plain IPv4, `:port` only
+  when the port is not 80. Without `scope["server"]` the answer is 404,
+  never a fallback to the Host header: nothing may send the phone to
+  another host. The routes stay out of the OpenAPI schema
+  (`include_in_schema=False`), so `web/openapi.json` and the generated
+  client do not change.
+  Host rule (in the guard middleware): a GET or HEAD outside `/api` and
+  outside the probe paths whose Host (port stripped) is not an own host
+  (an IP literal, `localhost`, the host name with or without `.local`;
+  a missing Host is foreign) answers `302` to the same local address with
+  `Cache-Control: no-store`, or 404 without one. Every request under
+  `/api` with a foreign Host answers 403, GET and `/api/events` included.
+  Own hosts behave as before (incl. the `X-Zeitmaschine` rule); the probe
+  paths keep their own behaviour whatever the Host.
+- Acceptance criteria: every probe path redirects to the local address in
+  any case and with a foreign Host header; a probe never gets 204, a body
+  "Success", the Microsoft texts or the SPA HTML; a page GET or HEAD under
+  a foreign Host redirects to the local address and `/api` refuses a
+  foreign Host with 403 (host rule above); under an own Host the API,
+  static files and the SPA fallback behave as before, with and without a
+  static build;
+  `./tool.sh lint` (incl. the freshness check) stays green.
+- Tests: all probe paths × GET and HEAD for IPv4, IPv6, IPv4-mapped IPv6
+  and a port other than 80 (Location, no-store); upper-case variants; a
+  foreign Host header (`connectivitycheck.gstatic.com`); no online answer;
+  `/api/health`, `/` (SPA and placeholder), an unknown path and a POST to
+  a probe path unchanged under an own Host; missing `scope["server"]` →
+  404; a router's DNS name (`zeitmaschine.fritz.box`) and
+  `connectivitycheck.gstatic.com` on `/` and `/szenen` (GET and HEAD) →
+  302 to the IP; under the IP, `localhost:5173` and `192.168.178.23:8000`
+  the SPA, `/api/status`, the event stream and a POST with the header
+  work; a foreign Host on `/api/status`, `/api/events` and a POST →
+  403 with no power action; probe paths under an own Host still redirect.
+- Step 5.9 adds to `docs/pi-checklist.md`: join the hotspot with an iPhone
+  and an Android phone, the sheet opens the interface and works there, and
+  after closing the sheet a browser reaches `http://<pi>/`.
+- Review: together with 5.7 (one unit).
 - Mechanical: no
 
 ### Step 5.8: Deployment on the Pi (after M4)

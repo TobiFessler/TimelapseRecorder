@@ -39,6 +39,10 @@ def test_changing_request_without_the_header_is_refused(tmp_path):
         ("evil.example", False),
         ("zeitmaschine.evil.example", False),
         ("192.168.1.20.nip.io", False),
+        ("evil.com@127.0.0.1", False),
+        ("127.0.0.1#.evil.com", False),
+        ("127.0.0.1/evil", False),
+        ("127.0.0.1:", False),
         ("", False),
     ],
 )
@@ -54,9 +58,9 @@ def test_changing_request_must_name_this_machine_as_host(
     assert system.actions == (["shutdown"] if allowed else [])
 
 
-def test_get_needs_neither_header_nor_own_host(tmp_path):
+def test_get_needs_no_header(tmp_path):
     with web(tmp_path) as client:
         del client.headers["X-Zeitmaschine"]
-        response = client.get("/api/system", headers={"Host": "evil.example"})
+        response = client.get("/api/system")
 
     assert response.status_code == 200

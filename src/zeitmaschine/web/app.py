@@ -9,11 +9,11 @@ import asyncio
 import contextlib
 import ipaddress
 import logging
+import re
 import socket
 import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -30,7 +30,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from zeitmaschine.config import Config
 from zeitmaschine.scenes import Catalog
-from zeitmaschine.web import camera, events, recording, scenes, status
+from zeitmaschine.web import camera, captive, events, recording, scenes, status
 from zeitmaschine.web import system as system_api
 from zeitmaschine.web.events import STATUS_PERIOD_S, EventHub
 from zeitmaschine.web.status import StatusReader
@@ -106,6 +106,7 @@ def create_app(
     app.include_router(scenes.router)
     app.include_router(camera.router)
     app.include_router(system_api.router)
+    app.include_router(captive.router)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(
@@ -156,47 +157,75 @@ class Server(uvicorn.Server):
 
 
 def _own_pages_only(app: ASGIApp) -> ASGIApp:
-    """Refuses a changing /api request that the app's own pages did not send.
+    """Refuses /api requests that the app's own pages did not send, and
+    sends page loads under a foreign host name to the local address.
 
     Only the WLAN password guards the machine (decision 2), so any page a
     phone on the WLAN opens could otherwise power it off with a plain form
     post. Another site cannot add a custom header without a CORS preflight,
     which this app never answers. A site re-resolved to the machine's
     address (DNS rebinding) counts as same-origin, but still sends its own
-    name as Host.
+    name as Host: /api answers it 403 for every method. A page loaded under
+    a foreign name (a hotspot DNS answer, a router's name) is redirected to
+    the address, so its own /api requests then name this machine
+    (decision 17).
     """
 
     async def guarded(scope: Scope, receive: Receive, send: Send) -> None:
-        refusal = _refusal(scope) if scope["type"] == "http" else None
-        if refusal is None:
+        answer = _answer(scope) if scope["type"] == "http" else None
+        if answer is None:
             await app(scope, receive, send)
         else:
-            await JSONResponse({"detail": refusal}, 403)(scope, receive, send)
+            await answer(scope, receive, send)
 
     return guarded
 
 
-def _refusal(scope: Scope) -> str | None:
-    """Why the request is refused; None if it may pass."""
-    reading = scope["method"] in {"GET", "HEAD", "OPTIONS"}
-    if reading or not scope["path"].startswith("/api/"):
-        return None
+def _answer(scope: Scope) -> Response | None:
+    """The guard's answer in place of the app's; None if it may pass."""
+    path: str = scope["path"]
     headers = Headers(scope=scope)
+    own = _own_host(headers.get("host", ""))
+    if path == "/api" or path.startswith("/api/"):
+        refusal = _refusal(scope["method"], headers, own)
+        return (
+            None if refusal is None else JSONResponse({"detail": refusal}, 403)
+        )
+    if own or scope["method"] not in {"GET", "HEAD"} or captive.is_probe(path):
+        return None
+    return captive.interface_redirect(scope.get("server"))
+
+
+def _refusal(method: str, headers: Headers, own: bool) -> str | None:
+    """Why an /api request is refused; None if it may pass."""
+    if not own:
+        return "Abgelehnt: Die Anfrage nennt einen fremden Rechnernamen."
+    if method in {"GET", "HEAD", "OPTIONS"}:
+        return None
     if headers.get("x-zeitmaschine") != "1":
         return "Abgelehnt: Die Anfrage kommt nicht von der Weboberfläche."
-    if not _own_host(headers.get("host", "")):
-        return "Abgelehnt: Die Anfrage nennt einen fremden Rechnernamen."
     return None
+
+
+# A Host header: name[:port] or [IPv6][:port], the port digits only.
+_HOST = re.compile(
+    r"(?:\[(?P<ipv6>[^\]]+)\]|(?P<name>[^\s:@/#?\\\[\]]+))(?::\d+)?"
+)
 
 
 def _own_host(host: str) -> bool:
     """host (from the Host header) names this machine: an address,
     localhost, or its host name with or without .local."""
-    try:
-        # Lowercase, without port and IPv6 brackets.
-        name = urlsplit(f"//{host}").hostname or ""
-    except ValueError:  # an unclosed IPv6 bracket
+    match = _HOST.fullmatch(host)
+    if match is None:
         return False
+    if match["ipv6"] is not None:
+        try:
+            ipaddress.IPv6Address(match["ipv6"])
+        except ValueError:
+            return False
+        return True
+    name = match["name"].lower()
     try:
         ipaddress.ip_address(name)
         return True
