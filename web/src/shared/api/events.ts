@@ -1,5 +1,6 @@
 import type { Dispatch } from "@reduxjs/toolkit";
 import { useSyncExternalStore } from "react";
+import { streamedScenes } from "./enhanced";
 import { api, type SceneSummary, type Status } from "./generated";
 
 export type Connection = "connected" | "reconnecting";
@@ -54,7 +55,11 @@ export function startEvents(
     const scenes: SceneSummary[] = JSON.parse(event.data);
     dispatch(
       api.util.upsertQueryEntries([
-        { endpointName: "listScenes", arg: undefined, value: scenes },
+        {
+          endpointName: "listScenes",
+          arg: undefined,
+          value: streamedScenes(scenes),
+        },
       ]),
     );
   });

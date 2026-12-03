@@ -1,3 +1,4 @@
+import { Check, Pencil, Plus, Square } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
@@ -28,21 +29,19 @@ import {
   toSeconds,
 } from "./interval";
 
-/**
- * Start, retime and stop the live scene. The new state reaches the page
- * through the event stream, which the server updates before it answers.
- */
+// The new state reaches the page through the event stream, which the
+// server updates before it answers.
+
+/** Start and stop the live scene; retiming sits at the interval itself. */
 export function RecordingControls({ recorder }: { recorder: RecorderStatus }) {
-  const { live_scene_title: title, interval_s: intervalS } = recorder;
+  const title = recorder.live_scene_title;
+  // Two equal columns where both labels fit on one line; on a narrower
+  // phone each button takes a line of its own rather than clip its label.
+  // Alone, the start button takes the whole row.
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <div className="flex flex-wrap gap-2 *:flex-1">
       <NewRecordingSheet liveTitle={title} />
-      {title !== null && intervalS !== null && (
-        <>
-          <IntervalSheet intervalS={intervalS} />
-          <StopDialog title={title} />
-        </>
-      )}
+      {title !== null && <StopDialog title={title} />}
     </div>
   );
 }
@@ -68,7 +67,12 @@ function NewRecordingSheet({ liveTitle }: { liveTitle: string | null }) {
 
   return (
     <FormSheet
-      trigger={<Button className="col-span-2">Neue Aufnahme</Button>}
+      trigger={
+        <Button>
+          <Plus data-icon="inline-start" />
+          Neue Aufnahme
+        </Button>
+      }
       title="Neue Aufnahme"
       description={
         liveTitle === null
@@ -76,6 +80,7 @@ function NewRecordingSheet({ liveTitle }: { liveTitle: string | null }) {
           : `Die laufende Aufnahme „${liveTitle}“ wird dabei beendet.`
       }
       submitLabel="Aufnahme starten"
+      submitIcon={Plus}
       busy={isLoading}
       open={open}
       onOpenChange={setOpen}
@@ -91,7 +96,8 @@ function NewRecordingSheet({ liveTitle }: { liveTitle: string | null }) {
   );
 }
 
-function IntervalSheet({ intervalS }: { intervalS: number }) {
+/** Retime the live scene: a pencil next to its interval. */
+export function IntervalSheet({ intervalS }: { intervalS: number }) {
   const [open, setOpen] = useState(false);
   const [interval, setIntervalInput] = useState(() => fromSeconds(intervalS));
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -116,10 +122,15 @@ function IntervalSheet({ intervalS }: { intervalS: number }) {
 
   return (
     <FormSheet
-      trigger={<Button variant="outline">Intervall ändern</Button>}
+      trigger={
+        <Button variant="ghost" size="icon" aria-label="Intervall ändern">
+          <Pencil />
+        </Button>
+      }
       title="Intervall ändern"
       description={`Bisher ${formatInterval(intervalS)}. Der neue Abstand gilt nach dem nächsten Bild.`}
       submitLabel="Übernehmen"
+      submitIcon={Check}
       busy={isLoading}
       open={open}
       onOpenChange={openChange}
@@ -150,7 +161,10 @@ function StopDialog({ title }: { title: string }) {
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
-        <Button variant="destructive">Aufnahme beenden</Button>
+        <Button variant="destructive">
+          <Square data-icon="inline-start" />
+          Aufnahme beenden
+        </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
@@ -163,6 +177,7 @@ function StopDialog({ title }: { title: string }) {
         <AlertDialogFooter>
           <AlertDialogCancel>Abbrechen</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={confirm}>
+            <Square data-icon="inline-start" />
             Beenden
           </AlertDialogAction>
         </AlertDialogFooter>

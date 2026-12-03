@@ -18,6 +18,17 @@ function renderControls(recorder: Partial<RecorderStatus> = {}) {
 }
 
 describe("recording controls", () => {
+  it("offers start and stop side by side; retiming sits at the interval", () => {
+    renderControls();
+
+    expect(
+      screen.getAllByRole("button").map(({ textContent }) => textContent),
+    ).toEqual(["Neue Aufnahme", "Aufnahme beenden"]);
+    expect(
+      screen.queryByRole("button", { name: "Intervall ändern" }),
+    ).toBeNull();
+  });
+
   it("sends the stop only after it is confirmed (decision 16)", async () => {
     const requests = fakeServer(() => json({ id: "2026-12-01-garten" }));
     const user = renderControls();

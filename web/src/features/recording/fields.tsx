@@ -1,3 +1,4 @@
+import type { LucideIcon } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { useId } from "react";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ export function FormSheet({
   title,
   description,
   submitLabel,
+  submitIcon: SubmitIcon,
   busy,
   open,
   onOpenChange,
@@ -32,6 +34,7 @@ export function FormSheet({
   title: string;
   description: ReactNode;
   submitLabel: string;
+  submitIcon: LucideIcon;
   busy: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -57,6 +60,7 @@ export function FormSheet({
           <div className="space-y-4 px-4">{children}</div>
           <SheetFooter>
             <Button type="submit" disabled={busy}>
+              <SubmitIcon data-icon="inline-start" />
               {submitLabel}
             </Button>
           </SheetFooter>

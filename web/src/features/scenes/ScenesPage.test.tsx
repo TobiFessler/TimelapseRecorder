@@ -1,5 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { render, screen, within } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
@@ -7,6 +6,7 @@ import { makeStore } from "@/app/store";
 import type { SceneSummary } from "@/shared/api/generated";
 import { makeScene } from "@/test/scenes";
 import { fakeServer, json } from "@/test/server";
+import { makeStatus } from "@/test/status";
 import { ScenesPage } from "./ScenesPage";
 
 const SCENES = [
@@ -16,12 +16,15 @@ const SCENES = [
   makeScene({ id: "c", title: "C" }),
 ];
 
-/** The page over these scenes; returns the changes it sends. */
+// Moving itself is tested in useMoveScene.test.tsx and format.test.ts:
+// jsdom has no layout, which dragging needs.
+
+/** The page over these scenes and a recorder that records. */
 function renderPage(scenes: SceneSummary[] = SCENES) {
-  const requests = fakeServer((request) =>
-    request.method === "GET"
-      ? json(scenes)
-      : new Response(null, { status: 204 }),
+  fakeServer((request) =>
+    new URL(request.url).pathname === "/api/status"
+      ? json(makeStatus())
+      : json(scenes),
   );
   render(
     <Provider store={makeStore()}>
@@ -30,8 +33,6 @@ function renderPage(scenes: SceneSummary[] = SCENES) {
       </MemoryRouter>
     </Provider>,
   );
-  const changes = () => requests.filter(({ method }) => method !== "GET");
-  return { user: userEvent.setup(), changes };
 }
 
 function card(title: string) {
@@ -39,46 +40,43 @@ function card(title: string) {
 }
 
 describe("scenes page", () => {
-  it("sends the whole new order, live and hidden scenes included", async () => {
-    const { user, changes } = renderPage();
+  it("shows the recorder and its controls above the scenes", async () => {
+    renderPage();
 
-    await user.click(
-      await screen.findByRole("button", { name: "„C“ nach oben" }),
-    );
-
-    await waitFor(() => expect(changes()).toHaveLength(1));
-    const [request] = changes();
-    expect([request.method, new URL(request.url).pathname]).toEqual([
-      "PUT",
-      "/api/scenes/order",
-    ]);
-    expect(await request.json()).toEqual({ ids: ["live", "a", "c", "b"] });
+    const start = await screen.findByRole("button", { name: "Neue Aufnahme" });
+    await screen.findByText("Bühne");
+    const list = screen.getByRole("list");
+    expect(
+      start.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("Nimmt auf")).not.toBeNull();
   });
 
-  it("moves a scene down", async () => {
-    const { user, changes } = renderPage();
+  it("gives every scene a drag handle named after it, hidden ones too", async () => {
+    renderPage();
 
-    await user.click(
-      await screen.findByRole("button", { name: "„A“ nach unten" }),
-    );
-
-    await waitFor(() => expect(changes()).toHaveLength(1));
-    expect(await changes()[0].json()).toEqual({
-      ids: ["live", "b", "a", "c"],
-    });
+    await screen.findByText("Bühne");
+    for (const title of ["A", "B", "C"]) {
+      const handle = within(card(title)).getByRole("button", {
+        name: `„${title}“ verschieben`,
+      });
+      expect(handle.getAttribute("aria-disabled")).toBe("false");
+    }
   });
 
-  it("L1: the live scene cannot move and nothing moves above it", async () => {
+  it("L1: the live scene has no handle", async () => {
     renderPage();
 
     await screen.findByText("Bühne");
     expect(within(card("Bühne")).queryAllByRole("button")).toEqual([]);
-    expect(
-      screen.getByRole("button", { name: "„A“ nach oben" }),
-    ).toHaveProperty("disabled", true);
-    expect(
-      screen.getByRole("button", { name: "„C“ nach unten" }),
-    ).toHaveProperty("disabled", true);
+  });
+
+  it("keeps the handle out of the link to the scene", async () => {
+    renderPage();
+
+    const link = (await screen.findByText("A")).closest("a")!;
+    expect(link.getAttribute("href")).toBe("/szenen/a");
+    expect(within(link).queryAllByRole("button")).toEqual([]);
   });
 
   it("S11: marks a hidden scene and only that one", async () => {
@@ -90,10 +88,10 @@ describe("scenes page", () => {
   });
 
   it("shows the newest frame as a lazy thumbnail", async () => {
-    renderPage([makeScene({ id: "garten", thumb_index: 99 })]);
+    renderPage([makeScene({ id: "garten", title: "Wiese", thumb_index: 99 })]);
 
-    await screen.findByText("Garten");
-    const image = card("Garten").querySelector("img")!;
+    await screen.findByText("Wiese");
+    const image = card("Wiese").querySelector("img")!;
     expect(image.getAttribute("src")).toBe(
       "/api/scenes/garten/frames/99/thumb?w=160&v=1793516400000",
     );

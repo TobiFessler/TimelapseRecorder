@@ -1,32 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeStore } from "@/app/store";
+import { FakeEventSource } from "@/test/events";
 import { makeScene } from "@/test/scenes";
 import { makeStatus } from "@/test/status";
 import { startEvents, useConnection } from "./events";
 import { api } from "./generated";
-
-/** Stands in for the browser's EventSource; tests fire events by hand. */
-class FakeEventSource extends EventTarget {
-  readonly CONNECTING = 0;
-  readonly OPEN = 1;
-  readonly CLOSED = 2;
-  readyState = 1;
-  onopen: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-
-  emit(name: string, payload: unknown) {
-    this.dispatchEvent(
-      new MessageEvent(name, { data: JSON.stringify(payload) }),
-    );
-  }
-
-  /** The stream drops; readyState is what the browser does next. */
-  fail(readyState: number) {
-    this.readyState = readyState;
-    this.onerror?.();
-  }
-}
 
 /** Starts the events; `sources` holds every source opened, newest last. */
 function connect() {

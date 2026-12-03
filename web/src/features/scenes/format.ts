@@ -52,3 +52,45 @@ export function moved(ids: string[], from: number, to: number): string[] {
   next.splice(to, 0, ...next.splice(from, 1));
   return next;
 }
+
+/**
+ * The ids after a drag from `from` to `to`, or null when the order stays.
+ * L1: the live scene stays first, so nothing lands above it and it does
+ * not move itself.
+ */
+export function droppedOrder(
+  scenes: SceneSummary[],
+  from: number,
+  to: number,
+): string[] | null {
+  const first = scenes[0]?.live ? 1 : 0;
+  const target = Math.max(to, first);
+  if (from < first || target === from) return null;
+  return moved(
+    scenes.map((scene) => scene.id),
+    from,
+    target,
+  );
+}
+
+/**
+ * Where a drop moves a scene in the whole list, or null when the dragged
+ * scene is gone. The sortables count from the scene after a live one;
+ * `from` is looked up by id in the list as it is now, so a list that
+ * changed during the drag never moves another scene.
+ */
+export function dropMove(
+  scenes: SceneSummary[],
+  sourceId: string,
+  targetIndex: number,
+): { from: number; to: number } | null {
+  const from = scenes.findIndex((scene) => scene.id === sourceId);
+  if (from === -1) return null;
+  const first = scenes[0]?.live ? 1 : 0;
+  return { from, to: first + targetIndex };
+}
+
+/** What identifies the list for a drag: its ids in order, and which is live. */
+export function listSignature(scenes: SceneSummary[]): string {
+  return JSON.stringify(scenes.map(({ id, live }) => [id, live]));
+}

@@ -1,13 +1,13 @@
 import { cn } from "cn";
-import type { ReactNode } from "react";
-import { Badge } from "@/components/ui/badge";
+import { ChevronRight } from "lucide-react";
+import { Link } from "react-router";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { RecordingControls } from "@/features/recording/RecordingControls";
-import { formatInterval } from "@/features/recording/interval";
-import { type Status, useGetStatusQuery } from "@/shared/api/generated";
 import {
-  type Label,
-  type Tone,
+  type RecorderStatus,
+  type Status,
+  useGetStatusQuery,
+} from "@/shared/api/generated";
+import {
   forecastText,
   formatAge,
   formatFree,
@@ -17,30 +17,12 @@ import {
   throttleNote,
   throttleWarning,
 } from "./format";
-
-const TONES: Record<Tone, string> = {
-  ok: "bg-ok/15 text-ok",
-  warn: "bg-primary/15 text-primary",
-  bad: "bg-destructive/15 text-destructive",
-  neutral: "bg-muted text-muted-foreground",
-};
-
-const ERROR_TIME = new Intl.DateTimeFormat("de-DE", {
-  day: "numeric",
-  month: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+import { Row, StateBadge } from "./parts";
+import { TONES } from "./tones";
 
 export function StatusPage() {
   const { data, isError } = useGetStatusQuery();
-  if (data) {
-    return (
-      <StatusView status={data}>
-        <RecordingControls recorder={data.recorder} />
-      </StatusView>
-    );
-  }
+  if (data) return <StatusView status={data} />;
   return (
     <p className="py-4 text-muted-foreground">
       {isError ? "Status nicht erreichbar." : "Lade Status …"}
@@ -48,51 +30,13 @@ export function StatusPage() {
   );
 }
 
-/** children: the recording controls, which need the store. */
-export function StatusView({
-  status,
-  children,
-}: {
-  status: Status;
-  children?: ReactNode;
-}) {
-  const { recorder, disk, system, player } = status;
+export function StatusView({ status }: { status: Status }) {
+  const { disk, system, player } = status;
   const warning = throttleWarning(system.throttled);
   const note = throttleNote(system.throttled);
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader className="flex items-center justify-between gap-2">
-          <CardTitle>Recorder</CardTitle>
-          <StateBadge label={recorderLabel(recorder)} />
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <dl className="space-y-2">
-            <Row term="Szene">{recorder.live_scene_title ?? "keine"}</Row>
-            {recorder.interval_s !== null && (
-              <Row term="Intervall" mono>
-                {formatInterval(recorder.interval_s)}
-              </Row>
-            )}
-            <Row term="Letzte Aufnahme" mono>
-              {recorder.last_capture_age_s === null
-                ? "noch keine"
-                : formatAge(recorder.last_capture_age_s)}
-            </Row>
-            {recorder.last_error !== null && (
-              <Row term="Letzter Fehler">
-                {recorder.last_error}
-                {recorder.last_error_at !== null && (
-                  <span className="block font-mono text-muted-foreground">
-                    {ERROR_TIME.format(new Date(recorder.last_error_at))}
-                  </span>
-                )}
-              </Row>
-            )}
-          </dl>
-          {children}
-        </CardContent>
-      </Card>
+      <RecorderRow recorder={status.recorder} />
 
       <Card>
         <CardHeader>
@@ -138,29 +82,39 @@ export function StatusView({
   );
 }
 
-function StateBadge({ label }: { label: Label }) {
+/**
+ * The recorder at a glance. Its details and controls live on the scenes
+ * page, next to the scenes they act on.
+ */
+function RecorderRow({ recorder }: { recorder: RecorderStatus }) {
   return (
-    <Badge className={cn("h-auto whitespace-normal", TONES[label.tone])}>
-      {label.text}
-    </Badge>
+    <Link
+      to="/szenen"
+      className="flex min-h-11 items-center gap-3 rounded-xl bg-card p-4 text-sm ring-1 ring-foreground/10 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      <span className="min-w-0 flex-1 space-y-1">
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="font-heading text-base">Recorder</span>
+          <StateBadge label={recorderLabel(recorder)} />
+        </span>
+        <span className="block text-muted-foreground">
+          <CaptureText recorder={recorder} />
+        </span>
+      </span>
+      <ChevronRight className="size-5 shrink-0 text-muted-foreground" />
+    </Link>
   );
 }
 
-function Row({
-  term,
-  mono = false,
-  children,
-}: {
-  term: string;
-  mono?: boolean;
-  children: ReactNode;
-}) {
+function CaptureText({ recorder }: { recorder: RecorderStatus }) {
+  if (recorder.live_scene_id === null) return "keine Live-Szene";
+  if (recorder.last_capture_age_s === null) return "noch keine Aufnahme";
   return (
-    <div className="grid grid-cols-[8rem_1fr] gap-2">
-      <dt className="text-muted-foreground">{term}</dt>
-      <dd className={cn("min-w-0 wrap-anywhere", mono && "font-mono")}>
-        {children}
-      </dd>
-    </div>
+    <>
+      letzte Aufnahme{" "}
+      <span className="font-mono">
+        {formatAge(recorder.last_capture_age_s)}
+      </span>
+    </>
   );
 }

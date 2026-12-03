@@ -71,12 +71,13 @@ pass on the Pi.
 | 9 | One poller task in the web process reads the files (status 1 s, catalog 2 s, system 5 s) and fans out to all clients | Cost on the Pi independent of the number of phones | lead |
 | 10 | Frontend: React 19, TypeScript 7, Vite 8, Tailwind 4, shadcn (radix base), lucide-react, Redux Toolkit + RTK Query with `@rtk-query/codegen-openapi`, react-router, feature folders; no Redux slices until needed | User's stack; server state is all P1 needs | user + lead |
 | 11 | `web/openapi.json`, the generated API file and the built frontend (`src/zeitmaschine/web/static/`) are committed; `./tool.sh lint` fails when any is stale | `zm update` works by `git pull`; no Node on the Pi | lead |
-| 12 | Reordering by up/down buttons, no drag-and-drop library | No dependency, works with a thumb, accessible | lead |
+| 12 | Reordering by up/down buttons, no drag-and-drop library (replaced by decision 18, step 5.7b) | No dependency, works with a thumb, accessible | lead |
 | 13 | Camera preview through the recorder: the web service touches `<data_dir>/preview-request`; while it is younger than 10 s the recorder writes `<data_dir>/preview.jpg` about once a second, also without a live scene | Only the recorder may hold the camera; set-up happens before a scene starts | lead |
 | 14 | Thumbnails decoded with simplejpeg at reduced scale and kept in an in-memory LRU in the web process; served with `Cache-Control: immutable` | A frame file never changes once written; no disk cache to invalidate | lead |
 | 15 | Look: dark theme in the installation's colours (near-black, off-white, amber accent), IBM Plex Serif for headings and IBM Plex Mono for numbers and times from `assets/fonts/`, system font for body text | Same identity as the display, readable at night | lead |
 | 16 | Stop recording = `live = false` on the live scene; resuming a stopped scene is not offered in P1; stop, shutdown and reboot ask for confirmation | Keeps L1 simple; the confirmation guards against a mis-tap | lead |
 | 17 | Phones joining the Pi's hotspot get the web interface as a captive portal: known probe paths redirect to it. Page GETs under a foreign host name redirect to the local address; /api answers 403 to a foreign Host | The user chose this knowing that phones then see the hotspot as 'no internet' and Android may send traffic over mobile data. The DNS wildcard that sends the probes to the Pi comes from zm/5-service | user + lead |
+| 18 | Drag & drop reorder with `@dnd-kit/react` by a handle replaces decision 12; the recorder card with its controls moves to the Szenen tab | User's choice after trying it on the phone | user |
 
 ## Models
 
@@ -416,6 +417,69 @@ the rebase); step 5.9 none (mechanical).
 - Review: together with 5.7 (one unit).
 - Mechanical: no
 
+### Step 5.7b: Recording on the Scenes tab, drag & drop reorder
+
+- Goal: start, stop and retime where the scenes are, and reorder scenes by
+  dragging them (decision 18).
+- Files: `web/package.json`, `web/package-lock.json` (`@dnd-kit/react`
+  ^0.5.3, which brings `@dnd-kit/dom`; the only new dependency),
+  `web/src/shared/api/enhanced.ts`, `web/src/features/recording/`,
+  `web/src/features/scenes/`, `web/src/features/status/`, `static/`.
+  No backend or API change: `web/openapi.json` and `generated.ts` stay
+  as they are.
+- Frontend/Behaviour:
+  - Recorder card at the top of the Szenen tab, above the list, with what
+    it showed on the status page: state badge, scene, interval, last
+    capture, last error and the recording controls. It reads
+    `getStatus`, which the event stream keeps current.
+  - Controls: "Neue Aufnahme" (primary, `Plus` icon) and "Aufnahme
+    beenden" (destructive, `Square` icon) in one row of two equal
+    columns; without a live scene "Neue Aufnahme" takes the whole row.
+    Where both labels do not fit on one line, each button takes a line
+    of its own; no label is shortened, wrapped or cut. Retiming is a
+    ghost icon button with a `Pencil` (aria-label "Intervall ändern",
+    44×44 px) next to the value in the "Intervall" row, shown only with
+    a live scene; it opens the same sheet. The confirm buttons in the
+    sheets and the stop dialog carry an icon too (`Plus`, `Check`,
+    `Square`), in shadcn's `data-icon="inline-start"` style.
+  - Status tab: the recorder is one compact row that links to `/szenen`:
+    state badge plus "letzte Aufnahme vor …", "noch keine Aufnahme" or
+    "keine Live-Szene". The Speicher and System cards stay.
+  - Drag & drop replaces the up/down buttons. Only a handle drags: a
+    `GripVertical` button (≥ 44×44 px) on the right of each card,
+    aria-label "„<Titel>“ verschieben"; the rest of the card stays a link
+    to the detail page. `useSortable` from `@dnd-kit/react/sortable`, not
+    the legacy `@dnd-kit/core`/`sortable`. A drag starts immediately on
+    the handle (≤ 3 px distance for touch, 5 px for the mouse; no delay);
+    the handle alone has `touch-action: none`, the rest of the card
+    scrolls. KeyboardSensor on the handle (Space lifts, arrows move,
+    Space drops, Escape cancels). dnd-kit's screen reader texts are
+    German.
+  - L1: the live scene has no handle, is not sortable and stays first;
+    a drop target above it is clamped to the place right below it.
+    Hidden scenes sort like the others.
+  - A drop sends the whole list through `orderScenes`. The list takes the
+    new order at once (`onQueryStarted` + `updateQueryData` on
+    `listScenes`, added with `enhanceEndpoints`); a refused move is
+    undone and the server's reason shows in a toast. While a move is on
+    its way the handles are disabled.
+- Acceptance criteria: a dropped card stays where it was dropped until
+  the event stream confirms the order; a refused move goes back and says
+  why; nothing lands above the live scene; the order can be changed
+  without a pointer; the controls fit a 360 px wide screen without a cut
+  or wrapped label; `./tool.sh lint` (incl. the freshness check) stays
+  green.
+- Tests: vitest: the drop order as a pure function (L1 clamp, the live
+  scene does not move, hidden scenes move); the move hook sends the whole
+  list, shows the new order before the answer, disables further moves
+  while in flight and rolls back with a toast on a refusal; handles per
+  scene with German names, none on the live scene, none inside the link;
+  recorder card on the Szenen tab with the pencil at the interval; the
+  status row and its texts. jsdom has no layout, so dragging itself is
+  not driven in tests.
+- Review: one round; a delta round only if a fix changes behaviour.
+- Mechanical: no
+
 ### Step 5.8: Deployment on the Pi (after M4)
 
 - Precondition: the lead reports M4 accepted. The orchestrator rebases
@@ -459,7 +523,8 @@ the rebase); step 5.9 none (mechanical).
   clip export, frame skip ranges, USB import/export, capture schedule,
   update and logs in the browser.
 - Resuming a stopped scene; renaming the slug (folder).
-- Drag-and-drop reordering, PWA install, HTTPS.
+- PWA install, HTTPS. (Drag-and-drop reordering came into scope with
+  step 5.7b.)
 
 ## Open points for the user
 
