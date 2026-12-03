@@ -158,8 +158,7 @@ Servicemodus, ebenso 30 s ohne Eingabe.
   Bilder werden nicht gespeichert, die Aufnahme läuft weiter.
 - **WLAN:** Modus, Netzname, Adresse; im Hotspot auch das Passwort und zwei
   QR-Codes (WLAN verbinden, Webinterface öffnen).
-- **Hotspot an/aus**, **WLAN-Passwort neu:** siehe Abschnitt WLAN (folgt
-  mit dem nächsten Schritt).
+- **Hotspot an/aus**, **WLAN-Passwort neu:** siehe „WLAN und Hotspot“.
 - **Tastentest:** zeigt jede gedrückte Taste mit Namen; schließt erst nach
   5 s ohne Tastendruck.
 - **Neue Live-Szene:** startet sofort eine neue Live-Szene, wie
@@ -227,6 +226,75 @@ misst direkt auf dem Display und startet ihn danach wieder. Im
 Desktopmodus läuft kein Player; dort `./zm bench` in einem Terminal auf dem
 Desktop starten, nicht per SSH. Standard: 10 min P1, 30 s P2
 (`--p1-seconds`, `--p2-seconds`, `--scene`).
+
+## WLAN und Hotspot
+
+Das WLAN hat zwei Modi:
+
+- **Client:** Der Pi verbindet sich wie gewohnt mit bekannten WLANs, z. B.
+  dem beim Flashen eingetragenen. So steht er nach `./zm install`.
+- **Hotspot:** Der Pi macht ein eigenes WLAN „Zeitmaschine“ auf (WPA2).
+  Seine Adresse dort ist immer `10.42.0.1`, das Webinterface also
+  `http://10.42.0.1/`. Handys bekommen ihre Adresse vom Pi. Internet gibt es
+  im Hotspot nicht.
+
+Das Webinterface hat keinen eigenen Schutz: Im Client-Modus kann jeder im selben WLAN die Zeitmaschine steuern, im Hotspot jeder mit dem Hotspot-Passwort.
+
+Umgeschaltet wird nur von Hand, im Servicemodus mit „Hotspot an/aus“ oder
+per SSH:
+
+```bash
+./zm wlan hotspot   # Hotspot an
+./zm wlan client    # Hotspot aus, zurück in die bekannten WLANs
+./zm wlan status    # Modus jetzt und beim nächsten Start, Netzname, Adresse
+```
+
+Der gewählte Modus gilt auch nach einem Neustart. Die Wiedergabe läuft
+beim Umschalten weiter. Eine SSH-Verbindung über das WLAN bricht beim
+Umschalten ab, der Wechsel läuft trotzdem zu Ende. Im Hotspot geht es dann
+mit `ssh xstage@10.42.0.1` weiter, mit dem Laptop im WLAN „Zeitmaschine“.
+
+**Passwort:** `./zm install` erzeugt es einmal zufällig: 12 Zeichen aus
+Kleinbuchstaben und Ziffern ohne l, o, 0 und 1, in Vierergruppen (etwa
+`k7mx-p3qa-9vte`). Es bleibt gleich, auch bei jedem weiteren
+`./zm install`. Zu sehen ist es nur im Servicemodus unter „WLAN“, als Text
+und als QR-Code; `zm` und die Logs zeigen es nie. Ein neues Passwort gibt
+es nur mit „WLAN-Passwort neu“ im Servicemodus oder mit:
+
+```bash
+./zm wlan new-password
+```
+
+Im Hotspot fliegen dabei alle verbundenen Handys raus; sie kommen nur mit
+dem neuen Passwort wieder rein.
+
+**WLAN aus:** Raspberry Pi OS lässt das WLAN aus, bis ein WLAN-Land
+eingestellt ist. `./zm install` bricht dann ab und sagt, was zu tun ist:
+`sudo raspi-config` → Localisation Options → WLAN Country, danach
+`nmcli radio wifi on`. Kommt der Hotspot trotzdem nicht hoch, meldet die
+Aktion „fehlgeschlagen“ und der Pi bleibt im Client-Modus, auch nach einem
+Neustart.
+
+**QR-Codes:** Im Hotspot zeigt Servicemodus → „WLAN“ zwei QR-Codes:
+„WLAN verbinden“ (mit der Handykamera scannen, das Handy tritt dem
+Hotspot bei) und „Webinterface öffnen“. Im Client-Modus steht dort nur die
+Adresse.
+
+**Captive Portal:** Im Hotspot löst der Pi jeden Namen zu seiner eigenen
+Adresse auf. Ein Handy prüft nach dem Beitreten, ob es Internet gibt; das
+Webinterface beantwortet diese Prüfung mit einer Weiterleitung auf sich
+selbst, und das Handy öffnet es von selbst. Danach meldet das Handy „kein
+Internet“, das ist so gewollt. Das braucht das installierte Webinterface
+([docs/web-contract.md](docs/web-contract.md)); ohne es öffnet sich nichts.
+
+Technik: Der Hotspot ist das NetworkManager-Profil „Zeitmaschine“
+(`/etc/NetworkManager/system-connections/zeitmaschine-hotspot.nmconnection`),
+die DNS-Regel steht in
+`/etc/NetworkManager/dnsmasq-shared.d/zeitmaschine.conf`. Umgeschaltet
+wird von den Diensten `zeitmaschine-wlan@hotspot`, `@client` und
+`@new-password`, die als root `/usr/local/sbin/zeitmaschine-wlan`
+ausführen; der Player darf genau diese drei starten (polkit-Regel).
+Schlägt eine Umschaltung fehl, steht der Grund in `./zm logs -n 30`.
 
 ## Update und Rollback
 

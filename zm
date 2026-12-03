@@ -32,6 +32,10 @@ AUTOSTART=$ROOT/etc/xdg/autostart/timelapse.desktop
 UNIT_DIR=$ROOT/etc/systemd/system
 POLKIT_RULE=$ROOT/etc/polkit-1/rules.d/50-zeitmaschine.rules
 WATCHDOG_CONF=$ROOT/etc/systemd/system.conf.d/zeitmaschine-watchdog.conf
+# Runs as root in the WLAN units: root's own copy, not the user's checkout.
+WLAN_HELPER=$ROOT/usr/local/sbin/zeitmaschine-wlan
+# The hotspot's NetworkManager profile; network.py knows it by this too.
+HOTSPOT_UUID=9c5aa21e-ac8e-4bfb-9294-cdab87a7563e
 BLOCK_BEGIN="# BEGIN zeitmaschine (written by zm, do not edit)"
 BLOCK_END="# END zeitmaschine"
 DISABLED="# disabled by zm: "
@@ -40,8 +44,9 @@ DESKTOP=graphical.target
 PLAYER=zeitmaschine-player.service
 RECORDER=zeitmaschine-recorder.service
 WATCHER=zeitmaschine-watcher.service
+WLAN_UNIT=zeitmaschine-wlan@.service
 UNITS="$FESTIVAL $PLAYER $RECORDER $WATCHER zeitmaschine-desktop.service
-    zeitmaschine-festival.service"
+    zeitmaschine-festival.service $WLAN_UNIT"
 # The player rewrites its heartbeat every 5 s (app.py HEARTBEAT_FILE).
 HEARTBEAT_NAME=player-heartbeat.json
 HEALTH_TIMEOUT_S=30
@@ -63,6 +68,9 @@ usage: zm <command> [--dry-run] [args...]
   status                   services, last capture, free disk, version
   logs [journalctl args]   the services' logs
   mode festival|desktop    what the Pi starts into from now on
+  wlan hotspot|client      the WLAN mode from now on, also after a reboot
+  wlan status              WLAN mode, network name, address
+  wlan new-password        a new hotspot password; phones must join again
   bench [args]             measure P1 and P2 (stops the player meanwhile)
   scene ...                create or list scenes
   migrate                  bring the data folder to the current format
@@ -143,13 +151,15 @@ render() {
     text=${text//@VENV@/$VENV}
     text=${text//@DATA_DIR@/$DATA_DIR}
     text=${text//@NEXT_GPIO@/$NEXT_GPIO}
+    text=${text//@HOTSPOT_UUID@/$HOTSPOT_UUID}
     printf '%s\n' "$text"
 }
 
-# write_file root|user FILE CONTENT: replace FILE by CONTENT through a
-# temporary file and a rename, so a power cut leaves the old or the new.
+# write_file root|user FILE CONTENT [MODE]: replace FILE by CONTENT through
+# a temporary file and a rename, so a power cut leaves the old or the new.
+# MODE is set before the rename: FILE never has another one.
 write_file() {
-    local as=$1 file=$2 content=$3
+    local as=$1 file=$2 content=$3 mode=${4:-}
     if ((DRY_RUN)); then
         echo "+ write $file"
         return 0
@@ -159,19 +169,27 @@ write_file() {
         "as_$as" mkdir -p "$(dirname "$file")"
     fi
     printf '%s\n' "$content" | "as_$as" tee "$file.zm-new" >/dev/null
+    if [[ -n $mode ]]; then
+        "as_$as" chmod "$mode" "$file.zm-new"
+    fi
     "as_$as" mv "$file.zm-new" "$file"
 }
 
-# put root|user TEMPLATE FILE: FILE as the rendered TEMPLATE, unless it is
-# that already; sets WROTE when it writes.
+# put root|user TEMPLATE FILE [MODE]: FILE as the rendered TEMPLATE with
+# MODE, unless it is that already; sets WROTE when it writes.
 put() {
     local content
     content=$(render "$2")
     if [[ -f $3 && $(<"$3") == "$content" ]]; then
+        # Right content, wrong mode (an older install, a hand edit): only
+        # the mode. find -perm MODE matches the exact bits, GNU and BSD.
+        if [[ -n ${4:-} && -z $(find "$3" -perm "$4") ]]; then
+            "run_$1" chmod "$4" "$3"
+        fi
         return 0
     fi
     WROTE=1
-    write_file "$1" "$3" "$content"
+    write_file "$1" "$3" "$content" "${4:-}"
 }
 
 # --- install -----------------------------------------------------------
@@ -194,7 +212,7 @@ cmd_install() {
 
 # Before any change: only a 64-bit Trixie has the Python and the wheels.
 preflight() {
-    local arch userland version major minor os_release key value
+    local arch userland version major minor os_release key value radio
     local os_id="" os_version="" os_name="an unknown system"
     arch=$(uname -m)
     userland=$(dpkg --print-architecture 2>/dev/null || echo unknown)
@@ -228,6 +246,28 @@ preflight() {
     [[ -f $CONFIG_TXT ]] ||
         die "no $CONFIG_TXT: is this Raspberry Pi OS? Nothing was changed."
     check_block
+    # The WLAN modes (E8) are NetworkManager profiles, Trixie's default;
+    # better to stop here than to find the hotspot missing at a festival.
+    # A container (--no-systemd) has no NetworkManager running.
+    if ((!NO_SYSTEMD)) &&
+        ! systemctl is-active --quiet NetworkManager.service; then
+        die "NetworkManager is not running; zm needs it for the WLAN" \
+            "modes (E8), as Raspberry Pi OS Trixie has it. Nothing was" \
+            "changed."
+    fi
+    # Raspberry Pi OS keeps the WLAN off until a WLAN country is set
+    # (Raspberry Pi documentation, Configuration, Wireless connection).
+    # nmcli translates its words; nmcli(1), ENVIRONMENT: LC_ALL=C in
+    # scripts. An SSH session may bring a German LANG along.
+    if ((!NO_SYSTEMD)); then
+        radio=$(LC_ALL=C nmcli -t radio wifi 2>/dev/null) ||
+            die "could not ask NetworkManager about the WLAN radio" \
+                "(nmcli radio wifi). Nothing was changed."
+        [[ $radio == enabled ]] ||
+            die "the WLAN is off; the hotspot (E8) needs it. Set the WLAN" \
+                "country (sudo raspi-config: Localisation Options, WLAN" \
+                "Country), then: nmcli radio wifi on. Nothing was changed."
+    fi
     echo "zm: preflight ok: $found"
     preflight_warnings
 }
@@ -273,7 +313,8 @@ config_cache_mb() {
 
 install_packages() {
     local package missing=""
-    for package in python3-venv python3-evdev git; do
+    # NetworkManager's hotspot (shared mode) runs dnsmasq.
+    for package in python3-venv python3-evdev git dnsmasq-base; do
         # shellcheck disable=SC2016 # a dpkg-query format, not bash
         if [[ $(dpkg-query -W -f='${db:Status-Status}' "$package" \
             2>/dev/null) != installed ]]; then
@@ -460,8 +501,13 @@ install_system_files() {
     done
     put root zeitmaschine.rules "$POLKIT_RULE"
     put root watchdog.conf "$WATCHDOG_CONF"
+    # Executable as it appears: a unit started in between would fail.
+    put root zeitmaschine-wlan "$WLAN_HELPER" 755
     put user zeitmaschine-starten.desktop \
         "$ZM_HOME/Desktop/zeitmaschine-starten.desktop"
+    # The hotspot password (once), profile and DNS drop-in; the WLAN mode
+    # stays as it is.
+    run_root "$WLAN_HELPER" setup
     if ((NO_SYSTEMD)); then
         return 0
     fi
@@ -686,6 +732,7 @@ cmd_status() {
     if systemctl is-active --quiet "$FESTIVAL"; then now=festival; fi
     if systemctl is-active --quiet "$DESKTOP"; then now=desktop; fi
     echo "mode:    $now now, $(mode_name "$(systemctl get-default)") at boot"
+    wlan_line
     for unit in $PLAYER $RECORDER $WATCHER; do
         printf '%-30s %s\n' "$unit" "$(systemctl is-active "$unit" || true)"
     done
@@ -713,7 +760,8 @@ json_value() {
 }
 
 cmd_logs() {
-    run journalctl -u "$PLAYER" -u "$RECORDER" -u "$WATCHER" "$@"
+    run journalctl -u "$PLAYER" -u "$RECORDER" -u "$WATCHER" \
+        -u 'zeitmaschine-wlan@*' "$@"
 }
 
 # The permanent switch; it also switches now.
@@ -730,6 +778,58 @@ cmd_mode() {
     if ! systemctl is-active --quiet "$target"; then
         run_root systemctl isolate "$target"
     fi
+}
+
+# The WLAN mode now and at the next boot, network name and address (E8);
+# never the hotspot password, which only the service mode shows.
+wlan_line() {
+    local text line uuid="" address="" ssid="" now=client boot=client
+    if ! text=$(nmcli -t -f GENERAL.CON-UUID,IP4.ADDRESS device show wlan0 \
+        2>&1); then
+        echo "wlan:    unknown: ${text%%$'\n'*}"
+        return 0
+    fi
+    while IFS= read -r line; do
+        case $line in
+            GENERAL.CON-UUID:*) uuid=${line#*:} ;;
+            'IP4.ADDRESS[1]:'*) address=${line#*:} ;;
+        esac
+    done <<<"$text"
+    if [[ $uuid == "$HOTSPOT_UUID" ]]; then now=hotspot; fi
+    if [[ -n $uuid && $uuid != -- ]]; then
+        ssid=$(nmcli -e no -g 802-11-wireless.ssid connection show uuid \
+            "$uuid" 2>/dev/null || true)
+    fi
+    if [[ $(LC_ALL=C nmcli -g connection.autoconnect connection show uuid \
+        "$HOTSPOT_UUID" 2>/dev/null) == yes ]]; then
+        boot=hotspot
+    fi
+    address=${address%/*}
+    echo "wlan:    $now now (${ssid:-no network}, ${address:-no address})," \
+        "$boot at boot"
+}
+
+# Through the root unit, as the player does: a switch that cuts the SSH
+# connection over the WLAN still goes to its end.
+cmd_wlan() {
+    local action=${1:-}
+    (($# == 1)) || die "usage: zm wlan hotspot|client|status|new-password"
+    case $action in
+        status)
+            wlan_line
+            return 0
+            ;;
+        hotspot | client | new-password) ;;
+        *) die "usage: zm wlan hotspot|client|status|new-password" ;;
+    esac
+    [[ -f $UNIT_DIR/$WLAN_UNIT ]] || die "no $WLAN_UNIT; run ./zm install"
+    if ((!DRY_RUN)); then
+        echo "zm: WLAN $action; an SSH connection over the WLAN may end" \
+            "now, the switch goes on"
+    fi
+    run_root systemctl start "zeitmaschine-wlan@$action.service" ||
+        die "WLAN $action failed; ./zm logs -n 30 says why"
+    if ((!DRY_RUN)); then wlan_line; fi
 }
 
 cmd_bench() {
@@ -778,6 +878,7 @@ main() {
         status) cmd_status "$@" ;;
         logs) cmd_logs "$@" ;;
         mode) cmd_mode "$@" ;;
+        wlan) cmd_wlan "$@" ;;
         bench) cmd_bench "$@" ;;
         scene | migrate | import-legacy) cmd_python "$command" "$@" ;;
         help | -h | --help) usage ;;

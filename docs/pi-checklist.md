@@ -121,8 +121,90 @@ allem: [README](../README.md).
       SSH-Verbindung (polkit ohne Sitzung). Kein Inhibitor blockiert
       (`systemd-inhibit --list` vorher ansehen).
 - [ ] „Pi neu starten“ → „Ja“ startet neu, ohne Passwortabfrage.
-- [ ] WLAN, Hotspot an/aus, WLAN-Passwort neu: Punkte folgen mit Schritt
-      5.4.
+
+### WLAN und Hotspot (E8)
+
+- [ ] Nach `./zm install`: `./zm wlan status` zeigt `client now (…),
+      client at boot`. `nmcli connection show` listet „Zeitmaschine“.
+      `sudo ls -l /etc/NetworkManager/system-connections/` zeigt
+      `zeitmaschine-hotspot.nmconnection` als `-rw------- root root`,
+      `ls -l /etc/zeitmaschine/wlan-password` `-rw-r----- root xstage`.
+- [ ] `dpkg -s dnsmasq-base` zeigt `installed` (der Hotspot braucht es).
+- [ ] `dnsmasq --version` zeigt 2.86 oder neuer (die DNS-Regel für AAAA
+      setzt das voraus). Ergebnis: _offen_
+- [ ] Deutsche SSH-Sitzung: `LANG=de_DE.UTF-8 nmcli radio wifi` zeigt
+      `aktiviert` (übersetzt), `LC_ALL=C nmcli -t radio wifi` `enabled`.
+      `LANG=de_DE.UTF-8 ./zm install` (oder per SSH vom Mac mit deutschem
+      Locale) läuft durch. Ergebnis: _offen_
+- [ ] Zweites `./zm install` behält Passwort und Modus
+      (`md5sum /etc/zeitmaschine/wlan-password` vorher und nachher).
+- [ ] Hotspot an (Servicemodus „Hotspot an/aus“ → „Ja“): Das WLAN
+      „Zeitmaschine“ erscheint auf dem Handy; die Aktion meldet
+      „erledigt“ ohne Passwortabfrage. Dauer bis dahin: _offen_
+- [ ] Die Wiedergabe läuft beim Umschalten in beide Richtungen ohne
+      Ruckeln weiter (bei 1× zusehen); `systemctl show -p NRestarts
+      zeitmaschine-player` bleibt gleich.
+- [ ] Servicemodus „WLAN“: Passwort und zwei QR-Codes. Handykamera auf
+      „WLAN verbinden“ → Handy im Hotspot (iPhone: _offen_, Android:
+      _offen_).
+- [ ] DNS-Wildcard: Laptop im Hotspot, `nslookup example.com` und
+      `nslookup zeitmaschine.test` antworten mit `10.42.0.1`.
+      `nslookup -type=AAAA example.com 10.42.0.1` antwortet ohne
+      Wartezeit mit einer leeren Antwort (NoData, nicht REFUSED oder
+      SERVFAIL). Ergebnis: _offen_
+- [ ] Dasselbe mit Ethernet eingesteckt (dnsmasq hat dann Upstream-Server,
+      `cat /run/NetworkManager/resolv.conf`): `nslookup example.com
+      10.42.0.1` gibt weiter `10.42.0.1`, `nslookup -type=AAAA example.com
+      10.42.0.1` weiter eine leere Antwort (NoData), keine echte
+      IPv6-Adresse von außen. Ergebnis: _offen_
+- [ ] Captive Portal (erst mit installiertem Webinterface): Nach dem
+      Beitreten öffnet sich das Webinterface von selbst (iPhone: _offen_,
+      Android: _offen_).
+- [ ] SSH über den Hotspot: `ssh xstage@10.42.0.1` vom Laptop im Hotspot.
+- [ ] `./zm wlan hotspot` per SSH über das Heim-WLAN: SSH bricht ab, der
+      Hotspot kommt trotzdem.
+- [ ] Zurück (Servicemodus oder `./zm wlan client`): Der Pi ist wieder im
+      Heim-WLAN (`ping zeitmaschine.local`). Dauer: _offen_
+- [ ] Neustart im Hotspot-Modus → Hotspot wieder da, auch mit dem
+      Heim-WLAN in Reichweite. Neustart im Client-Modus → Heim-WLAN, kein
+      Hotspot.
+- [ ] „WLAN-Passwort neu“ im Hotspot: Das verbundene Handy fliegt raus und
+      kommt mit dem alten Passwort nicht mehr rein, mit dem neuen QR-Code
+      schon. Im Client-Modus bleibt das Heim-WLAN verbunden.
+- [ ] polkit: als `xstage` ohne sudo startet
+      `systemctl start zeitmaschine-wlan@client.service` ohne Passwort;
+      `systemctl start zeitmaschine-wlan@setup.service` wird abgelehnt,
+      ebenso `systemd-run --unit=zeitmaschine-wlan@client.service true`
+      („already loaded or has a fragment file“).
+- [ ] WLAN aus: `sudo nmcli radio wifi off`, dann `./zm install` bricht in
+      einer Zeile ab und nennt raspi-config und `nmcli radio wifi on`;
+      nichts geändert. Danach `sudo nmcli radio wifi on`.
+- [ ] Hotspot an mit WLAN aus (`sudo nmcli radio wifi off`, oder ohne
+      WLAN-Land): „Hotspot an/aus“ → „fehlgeschlagen“; `./zm logs -n 30`
+      sagt warum; `./zm wlan status` zeigt `client at boot`. Nach
+      `sudo nmcli radio wifi on` ist der Pi wieder im Heim-WLAN, und nach
+      einem Neustart gleich im Heim-WLAN, ohne Hotspot-Versuch
+      (`./zm wlan status`: `client now (…), client at boot`). Dauer der
+      fehlgeschlagenen Aktion: _offen_
+- [ ] Langsamer Hotspot (der Timeout-Fall): im Client-Modus
+      `time sudo systemctl start zeitmaschine-wlan@hotspot.service`, in
+      einer zweiten SSH-Sitzung sofort danach
+      `sudo kill -STOP $(pidof NetworkManager)`, nach 30 s
+      `sudo kill -CONT $(pidof NetworkManager)`. Der Start scheitert nach
+      höchstens 25 s (nmcli wartet 15 s, dann bricht systemd ab);
+      `sudo grep autoconnect= /etc/NetworkManager/system-connections/zeitmaschine-hotspot.nmconnection`
+      zeigt `autoconnect=false`, `./zm wlan status` `client at boot` (der
+      Hotspot darf nach dem CONT noch hochkommen: `hotspot now` ist dann
+      richtig), und ein Neustart landet im Heim-WLAN. Dauer: _offen_
+- [ ] Das Passwort steht in keinem Log (und nicht auf einer
+      Kommandozeile):
+      `sudo journalctl -b | sudo grep -cFf /etc/zeitmaschine/wlan-password`
+      gibt `0`.
+- [ ] Was `nmcli -t -f GENERAL.CON-UUID,IP4.ADDRESS device show wlan0` im
+      Hotspot, im Client-Modus und ohne Netz (Router aus) ausgibt, notieren;
+      ohne Verbindung: leeres Feld oder `--`? Ergebnis: _offen_
+- [ ] `time nmcli -t -f GENERAL.CON-UUID,IP4.ADDRESS device show wlan0`
+      auf dem Pi 3 (der Player bricht nach 2 s ab). Ergebnis: _offen_
 
 ### Update und Rollback
 

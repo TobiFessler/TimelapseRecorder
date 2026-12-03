@@ -1,0 +1,307 @@
+#!/usr/bin/env bash
+# Rendered by zm install from deploy/zeitmaschine-wlan.
+# zeitmaschine-wlan setup|hotspot|client|new-password: the WLAN modes of
+# the Zeitmaschine (spec E8), as root. zm install runs setup; the units
+# zeitmaschine-wlan@hotspot, @client and @new-password run the others, for
+# zm wlan and for the player (the polkit rule lets it start exactly these).
+#
+# The hotspot is the NetworkManager profile "Zeitmaschine": WPA2, SSID
+# Zeitmaschine on wlan0, IPv4 shared on a fixed address, where
+# NetworkManager's dnsmasq hands out addresses and, with the drop-in
+# written here, resolves every name to the Pi (captive portal,
+# docs/web-contract.md). The profile's autoconnect is the mode at the next
+# boot: yes, with a priority above every client profile (default 0), in
+# hotspot mode; no in client mode. It becomes yes only once the hotspot
+# runs: a hotspot that cannot come up must never be what the Pi boots
+# into, also after a power cut halfway.
+#
+# The password file is what the service mode shows; the profile, a keyfile
+# (nm-settings-keyfile(5)), is written from it. A new password is staged
+# next to the file first, goes into the profile, and only then takes the
+# file's name. The password never goes to the output nor onto a command
+# line: builtins write it, through stdin.
+#
+# ZM_ROOT prefixes the paths; only the tests set it, sudo and systemd
+# never pass it on. Written for bash 3.2 as well, like zm.
+set -euo pipefail
+# nmcli translates its words, yes for autoconnect among them, and sudo and
+# systemd pass the system's or the caller's LANG on (nmcli(1),
+# ENVIRONMENT: LC_ALL=C in scripts).
+export LC_ALL=C
+
+ROOT=${ZM_ROOT:-}
+SERVICE_USER=@USER@
+UUID=@HOTSPOT_UUID@
+SSID=Zeitmaschine
+# NetworkManager's own default for the first shared connection, set here
+# so the DNS drop-in can name it.
+ADDRESS=10.42.0.1
+PASSWORD_FILE=$ROOT/etc/zeitmaschine/wlan-password
+PROFILE=$ROOT/etc/NetworkManager/system-connections/zeitmaschine-hotspot.nmconnection
+# Read by the dnsmasq NetworkManager starts for shared connections only:
+# client mode never sees it.
+DNS_DROP_IN=$ROOT/etc/NetworkManager/dnsmasq-shared.d/zeitmaschine.conf
+# Lower case and digits without l, o, 0 and 1: read off a screen and typed
+# on a phone without mistakes. 12 of these 32 characters are 60 bits.
+ALPHABET=abcdefghijkmnpqrstuvwxyz23456789
+# The longest path, a hotspot that does not come up, waits WAIT_S, then 3 s
+# to take it down, plus about six nmcli starts: 15 keeps it some 5 s below
+# the unit's TimeoutStartSec=25 (and the player's 30 s for systemctl). An
+# access point is up in a few seconds; NetworkManager goes on after nmcli
+# stops waiting in any case.
+WAIT_S=15
+
+say() {
+    echo "zeitmaschine-wlan: $*"
+}
+
+die() {
+    echo "zeitmaschine-wlan: $*" >&2
+    exit 1
+}
+
+# staged FILE: FILE's temporary name. It is hidden: NetworkManager skips
+# hidden files in system-connections (nm_keyfile_utils_ignore_filename()
+# in libnm-core-impl/nm-keyfile.c), dnsmasq in a --conf-dir (dnsmasq(8)),
+# so one a power cut leaves behind is never read as a second profile.
+staged() {
+    echo "$(dirname "$1")/.$(basename "$1").zm-new"
+}
+
+# stage FILE MODE GROUP: stdin as FILE's temporary file, created
+# unreadable to others, then opened to GROUP; a rename makes it FILE.
+stage() {
+    local new
+    new=$(staged "$1")
+    mkdir -p "$(dirname "$1")"
+    (umask 077 && cat >"$new")
+    chgrp "$3" "$new"
+    chmod "$2" "$new"
+}
+
+# write_file FILE MODE GROUP: stdin as FILE, staged and renamed.
+write_file() {
+    stage "$@"
+    mv -f "$(staged "$1")" "$1"
+}
+
+generate_password() {
+    local chars
+    # tr ends by SIGPIPE once head has enough: hence || true and the length.
+    chars=$(LC_ALL=C tr -dc "$ALPHABET" </dev/urandom | head -c 12) || true
+    ((${#chars} == 12)) || die "could not read random characters"
+    echo "${chars:0:4}-${chars:4:4}-${chars:8:4}"
+}
+
+# profile AUTOCONNECT PASSWORD: the hotspot's keyfile.
+profile() {
+    cat <<EOF
+# Written by zeitmaschine-wlan; zm wlan changes it, edits get lost.
+[connection]
+id=Zeitmaschine
+uuid=$UUID
+type=wifi
+interface-name=wlan0
+autoconnect=$1
+autoconnect-priority=100
+
+[wifi]
+mode=ap
+ssid=$SSID
+band=bg
+
+[wifi-security]
+key-mgmt=wpa-psk
+proto=rsn;
+pairwise=ccmp;
+group=ccmp;
+psk=$2
+
+[ipv4]
+method=shared
+address1=$ADDRESS/24
+
+[ipv6]
+method=disabled
+EOF
+}
+
+# dnsmasq(8), --address: /#/ matches any domain, but since 2.86 a query
+# for another type than the address's (AAAA here) goes upstream, and the
+# hotspot has none. The page's remedy is --local for the same domains;
+# --address without an address is that --server/--local entry, and only
+# --address documents /#/. Other types then get a local NoData answer.
+dns_drop_in() {
+    cat <<EOF
+# Written by zeitmaschine-wlan. In hotspot mode every name resolves to the
+# Pi, so a phone that joins finds the web interface.
+address=/#/$ADDRESS
+address=/#/
+EOF
+}
+
+nm_running() {
+    nmcli -t -f RUNNING general >/dev/null 2>&1
+}
+
+# The mode at the next boot, true or false: the profile's autoconnect as
+# NetworkManager has it. A keyfile it rewrote may leave the key out, yes
+# being the default (nm-settings-nmcli(5)); so the keyfile counts only
+# while NetworkManager does not run, a missing key meaning yes.
+autoconnect() {
+    local value=""
+    if nm_running; then
+        value=$(nmcli -g connection.autoconnect connection show uuid \
+            "$UUID" 2>/dev/null) || value=""
+    fi
+    if [[ -z $value && -f $PROFILE ]]; then
+        value=$(sed -n 's/^autoconnect=//p' "$PROFILE")
+        value=${value:-yes}
+    fi
+    case $value in
+        yes | true | 1) echo true ;;
+        *) echo false ;;
+    esac
+}
+
+# write_profile AUTOCONNECT PASSWORD: the profile and the drop-in as they
+# should be, each only if it differs. NetworkManager loads a changed
+# profile; one that is not running (zm install --no-systemd) reads it when
+# it starts. If it refuses, the old keyfile goes back: the one it has.
+write_profile() {
+    local content old=""
+    content=$(dns_drop_in)
+    if [[ ! -f $DNS_DROP_IN || $(<"$DNS_DROP_IN") != "$content" ]]; then
+        printf '%s\n' "$content" | write_file "$DNS_DROP_IN" 644 root
+    fi
+    content=$(profile "$1" "$2")
+    if [[ -f $PROFILE ]]; then
+        old=$(<"$PROFILE")
+    fi
+    if [[ $old == "$content" ]]; then
+        return 0
+    fi
+    # NetworkManager ignores a keyfile anyone but root may read.
+    printf '%s\n' "$content" | write_file "$PROFILE" 600 root
+    if nm_running && ! nmcli connection load "$PROFILE"; then
+        if [[ -n $old ]]; then
+            printf '%s\n' "$old" | write_file "$PROFILE" 600 root
+        fi
+        die "NetworkManager did not load the hotspot profile"
+    fi
+}
+
+hotspot_active() {
+    local active
+    active=$(nmcli -t -f UUID connection show --active) ||
+        die "nmcli cannot list the active connections"
+    [[ $'\n'$active$'\n' == *$'\n'"$UUID"$'\n'* ]]
+}
+
+# stage_password PASSWORD: the file the player reads it from, for the
+# service user's group, staged; a rename makes it the password.
+stage_password() {
+    local group
+    group=$(id -gn "$SERVICE_USER")
+    printf '%s\n' "$1" | stage "$PASSWORD_FILE" 640 "$group"
+}
+
+# switch up|down: the hotspot, waiting at most WAIT_S.
+switch() {
+    local code=0
+    nmcli --wait "$WAIT_S" connection "$1" uuid "$UUID" || code=$?
+    # nmcli(1): 3 is "Timeout expired"; NetworkManager itself goes on.
+    if ((code == 3)); then
+        say "nmcli stopped waiting; the switch may still be completing"
+    fi
+    return "$code"
+}
+
+# Once: a re-run keeps the password, and the mode in the profile.
+cmd_setup() {
+    local password
+    if [[ ! -s $PASSWORD_FILE ]]; then
+        # An assignment: set -e stops on its failure, not on an argument's.
+        password=$(generate_password)
+        stage_password "$password"
+        mv -f "$(staged "$PASSWORD_FILE")" "$PASSWORD_FILE"
+        say "created the hotspot password in $PASSWORD_FILE"
+    fi
+    write_profile "$(autoconnect)" "$(<"$PASSWORD_FILE")"
+}
+
+# Up with autoconnect off, then on: until the hotspot runs, a failure, a
+# power cut or a kill leaves client mode at boot. Loading the profile
+# again while it runs changes the stored profile only, and autoconnect is
+# read from there when NetworkManager picks what to activate
+# (nm-settings-nmcli(5): whether NetworkManager connects it by itself);
+# the running hotspot stays as it is (nmcli(1): connection reapply is for
+# changes to the device's active settings), so nothing needs reapplying.
+cmd_hotspot() {
+    local password
+    password=$(<"$PASSWORD_FILE")
+    if hotspot_active; then
+        say "the hotspot is on already"
+    else
+        write_profile false "$password"
+        if ! nmcli --wait "$WAIT_S" connection up uuid "$UUID"; then
+            # One still coming up goes down, quickly: TimeoutStartSec.
+            if hotspot_active; then
+                nmcli --wait 3 connection down uuid "$UUID" || true
+            fi
+            die "the hotspot did not come up; client mode again"
+        fi
+    fi
+    # E8: the mode holds after a reboot. If that fails, say so and fail.
+    trap 'say "the hotspot is on, but may be off after a reboot" >&2' EXIT
+    write_profile true "$password"
+    trap - EXIT
+    say "hotspot on: $SSID, http://$ADDRESS/"
+}
+
+# With the hotspot down, NetworkManager joins the known networks itself.
+cmd_client() {
+    write_profile false "$(<"$PASSWORD_FILE")"
+    if hotspot_active; then
+        switch down
+    fi
+    say "hotspot off, client mode"
+}
+
+# The password file staged first: what can fail for space or the group
+# fails before anything changes. Then the profile; only if NetworkManager
+# takes it does the staged file become the password, by a rename, which
+# needs no space. Until then the service mode shows the password the
+# hotspot really has.
+cmd_new_password() {
+    local password
+    password=$(generate_password)
+    stage_password "$password"
+    trap 'rm -f "$(staged "$PASSWORD_FILE")"' EXIT
+    write_profile "$(autoconnect)" "$password"
+    trap - EXIT
+    mv -f "$(staged "$PASSWORD_FILE")" "$PASSWORD_FILE"
+    # Activating it again applies the new password: phones joined with the
+    # old one drop off.
+    if hotspot_active; then
+        switch up
+    fi
+    say "new hotspot password in $PASSWORD_FILE"
+}
+
+main() {
+    (($# == 1)) || die "usage: zeitmaschine-wlan setup|hotspot|client|new-password"
+    if [[ $1 != setup ]]; then
+        [[ -s $PASSWORD_FILE ]] || die "no $PASSWORD_FILE; run zm install"
+        nm_running || die "NetworkManager is not running"
+    fi
+    case $1 in
+        setup) cmd_setup ;;
+        hotspot) cmd_hotspot ;;
+        client) cmd_client ;;
+        new-password) cmd_new_password ;;
+        *) die "usage: zeitmaschine-wlan setup|hotspot|client|new-password" ;;
+    esac
+}
+
+main "$@"

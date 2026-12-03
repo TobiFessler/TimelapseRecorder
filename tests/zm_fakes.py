@@ -13,11 +13,25 @@ sleep, "restarted" beats on from one start while systemd's NRestarts
 grows, "early" beats on but names a start an hour ago. A started player
 beats at once, or after state["first_frame_sleeps"] sleeps, then at each
 sleep. A heartbeat of state["life"] names its commit, start and beats.
+
+NetworkManager knows the profile last loaded, state["nm_profile"], and
+wlan0 runs it ("hotspot") or a client network, Atelier ("client"). With
+state["radio"] "disabled" (no WLAN country) the hotspot does not come up;
+nmcli says enabled and yes in German under a German locale, as nmcli(1)
+warns, unless LC_ALL=C. The verb in state["nm_timeout"] switches but tells
+of a timeout, as nmcli --wait does when NetworkManager is slow; with
+state["up_kills_caller"] an up kills its caller, as a power cut would. A
+load fails with "nmcli load" in state["broken"], or when the next of
+state["load_refusals"] is true. A started zeitmaschine-wlan@ unit runs its
+ExecStart under the fake root, its output going to journal.log next to
+$ZM_FAKE_LOG.
 """
 
 import hashlib
 import json
 import os
+import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -26,6 +40,8 @@ SEPARATOR = "\x1f"
 _TARGETS = ("zeitmaschine.target", "graphical.target")
 _PLAYER = "zeitmaschine-player.service"
 _FAKES = Path(__file__)
+CLIENT_UUID = "0b3e5d1c-1111-4222-8333-944455556666"
+CLIENT_SSID = "Atelier"
 
 
 def main(name, args):
@@ -68,9 +84,12 @@ def _apt_get(state, args):
 
 
 def _id(state, args):
+    if f"id {args[0]}" in state["broken"]:
+        print(f"id: '{args[-1]}': no such user", file=sys.stderr)
+        return 1
     if args == ["-u"]:
         print(state["uid"])
-    elif args == ["-un"]:
+    elif args in (["-un"], ["-gn", state["user"]]):
         print(state["user"])
     else:
         print(" ".join(state["groups"]))
@@ -166,18 +185,148 @@ def _systemctl(state, args):
     elif command == "show":  # -p NRestarts --value UNIT
         print(state["nrestarts"])
     elif command == "start":
-        _start(state, units[0])
+        return _start(state, units[0])
     elif command == "stop":
         state["active"] = [a for a in state["active"] if a not in units]
     return 0
 
 
 def _start(state, unit):
+    if unit.startswith("zeitmaschine-wlan@"):
+        return _run_oneshot(state, unit)
     state["active"].append(unit)
     if unit == _PLAYER:
         state["life"] = None
         if state["player"] != "silent" and not state["first_frame_sleeps"]:
             _beat(state, new_start=True)
+    return 0
+
+
+def _run_oneshot(state, unit):
+    """The installed template unit's ExecStart for this instance; the
+    state goes to the file and back, as the command changes it too."""
+    root = os.environ["ZM_ROOT"]
+    name, instance = unit.removesuffix(".service").split("@")
+    text = Path(root, f"etc/systemd/system/{name}@.service").read_text(
+        encoding="utf-8"
+    )
+    line = next(
+        line for line in text.splitlines() if line.startswith("ExecStart=")
+    )
+    executable, *args = line.removeprefix("ExecStart=").split()
+    state_path = Path(os.environ["ZM_FAKE_STATE"])
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    journal = Path(os.environ["ZM_FAKE_LOG"]).with_name("journal.log")
+    with journal.open("a", encoding="utf-8") as out:
+        code = subprocess.run(
+            [root + executable, *[a.replace("%i", instance) for a in args]],
+            stdout=out,
+            stderr=out,
+            check=False,
+        ).returncode
+    state.clear()
+    state.update(json.loads(state_path.read_text(encoding="utf-8")))
+    if code:
+        print(f"Job for {unit} failed.", file=sys.stderr)
+    return 1 if code else 0
+
+
+def _profile(state):
+    """The loaded profile's keys, sections ignored."""
+    lines = (state["nm_profile"] or "").splitlines()
+    return dict(line.split("=", 1) for line in lines if "=" in line)
+
+
+def _nmcli(state, args):
+    if not state["nm_running"]:
+        print("Error: NetworkManager is not running.", file=sys.stderr)
+        return 8
+    profile = _profile(state)
+    hotspot = state["wlan"] == "hotspot"
+    active = profile["uuid"] if hotspot else CLIENT_UUID
+    if args[0] == "--wait":
+        args = args[2:]
+    if args[-1] == "general":  # -t -f RUNNING general
+        print("running")
+    elif args[-2:] == ["radio", "wifi"]:  # [-t] radio wifi
+        return _radio(state)
+    elif args[:2] == ["connection", "load"]:
+        refusals = state["load_refusals"]
+        refused = refusals.pop(0) if refusals else False
+        if refused or "nmcli load" in state["broken"]:
+            print(f"Error: failed to load {args[2]}.", file=sys.stderr)
+            return 1
+        state["nm_profile"] = Path(args[2]).read_text(encoding="utf-8")
+    elif args[:2] in (["connection", "up"], ["connection", "down"]):
+        return _switch(state, args[1], args[3], profile)
+    elif args[-1] == "--active":  # -t -f UUID connection show --active
+        print(active)
+    elif "device" in args:  # -t -f GENERAL.CON-UUID,IP4.ADDRESS device show
+        address = "10.42.0.1/24" if hotspot else "192.168.1.20/24"
+        print(f"GENERAL.CON-UUID:{active}\nIP4.ADDRESS[1]:{address}")
+    elif args[-1] not in (CLIENT_UUID, profile.get("uuid")):
+        print(f"Error: {args[-1]} - no such connection profile.")
+        return 10
+    elif "802-11-wireless.ssid" in args:
+        print(profile["ssid"] if args[-1] != CLIENT_UUID else CLIENT_SSID)
+    else:  # -g connection.autoconnect connection show uuid UUID
+        # A keyfile may leave out the default, yes.
+        yes = profile.get("autoconnect", "true") == "true"
+        print(
+            ("ja" if yes else "nein") if _german() else ("yes" if yes else "no")
+        )
+    return 0
+
+
+def _radio(state):
+    """nmcli [-t] radio wifi; nmcli(1) promises words for scripts only
+    with LC_ALL=C, so -t does not count here."""
+    if "nmcli radio" in state["broken"]:
+        print("Error: Could not create NMClient object.", file=sys.stderr)
+        return 1
+    german = {"enabled": "aktiviert", "disabled": "deaktiviert"}
+    radio = state["radio"]
+    print(german[radio] if _german() else radio)
+    return 0
+
+
+def _german():
+    """Whether nmcli speaks German: the locale in gettext's order."""
+    locale = next(
+        (
+            os.environ[name]
+            for name in ("LC_ALL", "LC_MESSAGES", "LANG")
+            if os.environ.get(name)
+        ),
+        "C",
+    )
+    return locale.startswith("de")
+
+
+def _switch(state, verb, uuid, profile):
+    """nmcli connection up|down uuid UUID, as nmcli(1) and its errors."""
+    if uuid != profile.get("uuid"):
+        print(f"Error: unknown connection '{uuid}'.", file=sys.stderr)
+        return 10
+    if verb == "down" and state["wlan"] != "hotspot":
+        print(f"Error: '{uuid}' is not an active connection.", file=sys.stderr)
+        print("Error: no active connection provided.", file=sys.stderr)
+        return 10
+    if verb == "up" and state["radio"] != "enabled":
+        print(
+            "Error: Connection activation failed: No suitable device found"
+            " for this connection.",
+            file=sys.stderr,
+        )
+        return 4
+    if verb == "up" and state["up_kills_caller"]:
+        os.kill(os.getppid(), signal.SIGKILL)
+        return 137
+    state["wlan"] = "hotspot" if verb == "up" else "client"
+    if state["nm_timeout"] == verb:
+        print("Error: Timeout expired (15 seconds)", file=sys.stderr)
+        return 3
+    return 0
 
 
 def _git(state, args):
@@ -250,6 +399,7 @@ _FAKES_BY_NAME = {
     "sleep": _sleep,
     "sha256sum": _sha256sum,
     "mv": _mv,
+    "nmcli": _nmcli,
 }
 
 _LOG_CALL = """{
@@ -266,6 +416,7 @@ exec "$@"
 """,
     "sync": "",
     "journalctl": "",
+    "chgrp": "",
 }
 
 

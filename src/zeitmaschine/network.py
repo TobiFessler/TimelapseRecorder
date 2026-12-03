@@ -1,0 +1,161 @@
+"""The WLAN on the Pi (E8): what NetworkManager does, and the switches.
+
+zm install sets up the hotspot profile, its password file and the units
+that switch (deploy/zeitmaschine-wlan). The player, not root, only reads
+with nmcli and starts those units; the password never reaches a command
+line it runs, nor a log.
+"""
+
+import logging
+import subprocess
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from zeitmaschine.service import NetworkMode, NetworkState
+
+logger = logging.getLogger(__name__)
+
+# The hotspot profile's UUID, as zm writes it (HOTSPOT_UUID in zm).
+HOTSPOT_UUID = "9c5aa21e-ac8e-4bfb-9294-cdab87a7563e"
+# Readable by root and the installation's group only.
+PASSWORD_FILE = Path("/etc/zeitmaschine/wlan-password")
+DEVICE = "wlan0"
+HOTSPOT_UNIT = "zeitmaschine-wlan@hotspot.service"
+CLIENT_UNIT = "zeitmaschine-wlan@client.service"
+PASSWORD_UNIT = "zeitmaschine-wlan@new-password.service"
+# nmcli answers within a fraction of a second, also on a Pi 3; one that
+# hangs must not hold the player's background thread, nor its heartbeat.
+NMCLI_TIMEOUT_S = 2.0
+# The player asks every 2 s. Each read starts nmcli twice, CPU the playback
+# needs, while the WLAN rarely changes by itself; a switch reads at once.
+CACHE_S = 10.0
+# After a switch NetworkManager still joins a network and gets an address
+# for some seconds: meanwhile the view follows at every ask.
+SETTLING_S = 30.0
+
+
+def read_state() -> NetworkState:
+    """What the WLAN does now; never raises, UNKNOWN when nmcli fails.
+
+    Hotspot mode is the hotspot profile active on wlan0, client mode any
+    other or none. The password is read in hotspot mode only.
+    """
+    device = _nmcli(
+        "-t", "-f", "GENERAL.CON-UUID,IP4.ADDRESS", "device", "show", DEVICE
+    )
+    if device is None:
+        return NetworkState()
+    fields = dict(
+        line.split(":", 1) for line in device.splitlines() if ":" in line
+    )
+    if "GENERAL.CON-UUID" not in fields:
+        logger.debug("nmcli device show said: %r", device)
+        return NetworkState()
+    uuid = fields["GENERAL.CON-UUID"]
+    address = fields.get("IP4.ADDRESS[1]", "").split("/")[0] or None
+    if uuid in ("", "--"):
+        return NetworkState(NetworkMode.CLIENT, address=address)
+    ssid = _nmcli(
+        "-e",
+        "no",
+        "-g",
+        "802-11-wireless.ssid",
+        "connection",
+        "show",
+        "uuid",
+        uuid,
+    )
+    if ssid is None:
+        return NetworkState()
+    ssid = ssid.rstrip("\n") or None
+    if uuid != HOTSPOT_UUID:
+        return NetworkState(NetworkMode.CLIENT, ssid, address)
+    return NetworkState(NetworkMode.HOTSPOT, ssid, address, _read_password())
+
+
+class Wlan:
+    """The player's WLAN actions (E8), over a cached read_state().
+
+    start_unit starts a systemd unit and says whether that worked. All
+    methods run in the player's background threads; none raises.
+    """
+
+    def __init__(self, start_unit: Callable[[str], bool]) -> None:
+        self._start_unit = start_unit
+        self._state: NetworkState | None = None
+        self._read_at = 0.0
+        self._settling_until = 0.0
+
+    def state(self) -> NetworkState:
+        """The WLAN now, read at most every CACHE_S, or at every call for
+        SETTLING_S after a switch."""
+        now = time.monotonic()
+        # A local copy: a switch in another thread may clear self._state.
+        state = self._state
+        cache_s = 0.0 if now < self._settling_until else CACHE_S
+        if state is None or now - self._read_at >= cache_s:
+            fresh = read_state()
+            if fresh != state:
+                # Fields by name: the state's repr holds the password.
+                logger.info(
+                    "WLAN: %s, %s, %s",
+                    fresh.mode.value,
+                    fresh.ssid,
+                    fresh.address,
+                )
+            self._state, self._read_at, state = fresh, now, fresh
+        return state
+
+    def toggle_hotspot(self) -> bool:
+        """Hotspot off in hotspot mode, else on; whether it worked."""
+        mode = read_state().mode
+        if mode is NetworkMode.UNKNOWN:
+            logger.error("WLAN mode unknown: hotspot on/off not tried")
+            return False
+        unit = CLIENT_UNIT if mode is NetworkMode.HOTSPOT else HOTSPOT_UNIT
+        return self._switched(self._start_unit(unit))
+
+    def new_password(self) -> bool:
+        """A new hotspot password; phones joined with the old one drop."""
+        return self._switched(self._start_unit(PASSWORD_UNIT))
+
+    def _switched(self, worked: bool) -> bool:
+        self._settling_until = time.monotonic() + SETTLING_S
+        self._state = None  # show the outcome at the next read
+        return worked
+
+
+def _nmcli(*args: str) -> str | None:
+    """nmcli's output, None if it failed."""
+    command = ["nmcli", *args]
+    try:
+        result = subprocess.run(
+            command,
+            timeout=NMCLI_TIMEOUT_S,
+            capture_output=True,
+            # An SSID may be any bytes.
+            text=True,
+            errors="replace",
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.debug("%s failed: %s", " ".join(command), error)
+        return None
+    if result.returncode != 0:
+        logger.debug(
+            "%s failed with exit code %d: %s",
+            " ".join(command),
+            result.returncode,
+            result.stderr.strip(),
+        )
+        return None
+    return result.stdout
+
+
+def _read_password() -> str | None:
+    try:
+        return PASSWORD_FILE.read_text(encoding="utf-8").strip() or None
+    except (OSError, UnicodeDecodeError) as error:
+        logger.debug("cannot read the hotspot password: %s", error)
+        return None

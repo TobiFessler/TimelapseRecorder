@@ -1,0 +1,272 @@
+"""The player's side of the WLAN (step 5.4): E8 through nmcli and units."""
+
+import logging
+import subprocess
+
+import pytest
+
+from zeitmaschine import network, system
+from zeitmaschine.network import HOTSPOT_UUID
+from zeitmaschine.service import NetworkMode, NetworkState
+
+CLIENT_UUID = "0b3e5d1c-1111-4222-8333-944455556666"
+PASSWORD = "abcd-efgh-2345"
+
+
+def done(stdout="", code=0, stderr=""):
+    """What subprocess.run returns."""
+    return subprocess.CompletedProcess([], code, stdout, stderr)
+
+
+# Recorded from nmcli -t -f GENERAL.CON-UUID,IP4.ADDRESS device show wlan0
+# and nmcli -e no -g 802-11-wireless.ssid connection show uuid UUID.
+HOTSPOT = {
+    "device": done(
+        f"GENERAL.CON-UUID:{HOTSPOT_UUID}\nIP4.ADDRESS[1]:10.42.0.1/24\n"
+    ),
+    "ssid": done("Zeitmaschine\n"),
+}
+CLIENT = {
+    "device": done(
+        f"GENERAL.CON-UUID:{CLIENT_UUID}\nIP4.ADDRESS[1]:192.168.1.20/24\n"
+    ),
+    "ssid": done("Atelier: 2. Stock\n"),
+}
+DISCONNECTED = {"device": done("GENERAL.CON-UUID:\n")}
+
+
+@pytest.fixture(name="pi")
+def fixture_pi(monkeypatch, tmp_path):
+    """subprocess.run answers nmcli as in nmcli and records systemctl;
+    the password file is in tmp_path."""
+
+    class Fake:  # pylint: disable=too-few-public-methods
+        """nmcli's answers, by "device" and "ssid"; the systemctl run."""
+
+        def __init__(self):
+            self.nmcli = CLIENT
+            self.systemctl = done()
+            self.started = []
+            self.nmcli_runs = 0
+
+        def run(self, command, **_):
+            """subprocess.run: an answer, or raised."""
+            if command[0] == "systemctl":
+                self.started.append(command)
+                answer = self.systemctl
+            else:
+                self.nmcli_runs += 1
+                answer = self.nmcli["device" if "device" in command else "ssid"]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    password = tmp_path / "wlan-password"
+    password.write_text(PASSWORD + "\n")
+    monkeypatch.setattr(network, "PASSWORD_FILE", password)
+    fake = Fake()
+    monkeypatch.setattr(subprocess, "run", fake.run)
+    return fake
+
+
+@pytest.mark.parametrize(
+    "answers, state",
+    [
+        pytest.param(
+            HOTSPOT,
+            NetworkState(
+                NetworkMode.HOTSPOT, "Zeitmaschine", "10.42.0.1", PASSWORD
+            ),
+            id="hotspot",
+        ),
+        pytest.param(
+            CLIENT,
+            NetworkState(
+                NetworkMode.CLIENT, "Atelier: 2. Stock", "192.168.1.20"
+            ),
+            id="client-connected",
+        ),
+        pytest.param(
+            DISCONNECTED, NetworkState(NetworkMode.CLIENT), id="disconnected"
+        ),
+        pytest.param(
+            {"device": FileNotFoundError(2, "No such file", "nmcli")},
+            NetworkState(),
+            id="no-nmcli",
+        ),
+        pytest.param(
+            {"device": subprocess.TimeoutExpired("nmcli", 2)},
+            NetworkState(),
+            id="nmcli-hangs",
+        ),
+        pytest.param(
+            {"device": done(code=8, stderr="NetworkManager is not running")},
+            NetworkState(),
+            id="no-network-manager",
+        ),
+        pytest.param(
+            {"device": done(code=10, stderr="Device 'wlan0' not found")},
+            NetworkState(),
+            id="no-wlan0",
+        ),
+        pytest.param(
+            {"device": done("Error: \x00\x7f garbage\n")},
+            NetworkState(),
+            id="garbage",
+        ),
+        pytest.param(
+            HOTSPOT | {"ssid": subprocess.TimeoutExpired("nmcli", 2)},
+            NetworkState(),
+            id="ssid-hangs",
+        ),
+    ],
+)
+def test_e8_network_state_from_nmcli(pi, answers, state):
+    pi.nmcli = answers
+
+    assert system.linux_actions().network_state() == state
+
+
+def test_e8_hotspot_without_a_readable_password_shows_none(pi):
+    pi.nmcli = HOTSPOT
+    network.PASSWORD_FILE.chmod(0)
+
+    assert network.read_state().password is None
+
+
+def test_e8_network_state_reads_nmcli_at_most_every_cache_s(pi, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(network.time, "monotonic", lambda: now[0])
+    actions = system.linux_actions()
+    actions.network_state()
+    reads = pi.nmcli_runs
+
+    now[0] += network.CACHE_S - 0.1
+    actions.network_state()
+    assert pi.nmcli_runs == reads
+    now[0] += 0.1
+    actions.network_state()
+    assert pi.nmcli_runs == 2 * reads
+
+
+def test_e8_a_switch_shows_its_outcome_at_the_next_read(pi, monkeypatch):
+    monkeypatch.setattr(network.time, "monotonic", lambda: 100.0)
+    actions = system.linux_actions()
+    assert actions.network_state().mode is NetworkMode.CLIENT
+
+    actions.toggle_hotspot()
+    pi.nmcli = HOTSPOT
+
+    assert actions.network_state().mode is NetworkMode.HOTSPOT
+
+
+def test_e8_after_a_switch_every_read_asks_nmcli_until_it_settled(
+    pi, monkeypatch
+):
+    """NetworkManager joins and gets an address some seconds later."""
+    now = [100.0]
+    monkeypatch.setattr(network.time, "monotonic", lambda: now[0])
+    actions = system.linux_actions()
+    actions.toggle_hotspot()
+    actions.network_state()
+    reads = pi.nmcli_runs
+
+    now[0] += 2.0
+    actions.network_state()
+    assert pi.nmcli_runs > reads
+    now[0] = 100.0 + network.SETTLING_S
+    actions.network_state()
+    reads = pi.nmcli_runs
+    now[0] += 2.0
+    actions.network_state()
+    assert pi.nmcli_runs == reads
+
+
+@pytest.mark.parametrize(
+    "answers, action, unit",
+    [
+        pytest.param(
+            HOTSPOT,
+            "toggle_hotspot",
+            "zeitmaschine-wlan@client.service",
+            id="hotspot-off",
+        ),
+        pytest.param(
+            CLIENT,
+            "toggle_hotspot",
+            "zeitmaschine-wlan@hotspot.service",
+            id="hotspot-on",
+        ),
+        pytest.param(
+            DISCONNECTED,
+            "toggle_hotspot",
+            "zeitmaschine-wlan@hotspot.service",
+            id="hotspot-on-unconnected",
+        ),
+        pytest.param(
+            HOTSPOT,
+            "new_wlan_password",
+            "zeitmaschine-wlan@new-password.service",
+            id="new-password",
+        ),
+    ],
+)
+def test_e8_a_wlan_action_starts_its_unit_without_a_password_prompt(
+    pi, answers, action, unit
+):
+    pi.nmcli = answers
+
+    assert getattr(system.linux_actions(), action)() is True
+
+    assert pi.started == [["systemctl", "--no-ask-password", "start", unit]]
+
+
+@pytest.mark.parametrize(
+    "answers, systemctl, action, started",
+    [
+        pytest.param(
+            {"device": done(code=8)},
+            done(),
+            "toggle_hotspot",
+            0,
+            id="mode-unknown",
+        ),
+        pytest.param(
+            CLIENT,
+            done(code=1, stderr="Job failed"),
+            "toggle_hotspot",
+            1,
+            id="toggle-refused",
+        ),
+        pytest.param(
+            CLIENT,
+            subprocess.TimeoutExpired("systemctl", 30),
+            "new_wlan_password",
+            1,
+            id="new-password-hangs",
+        ),
+    ],
+)
+def test_e8_a_failed_wlan_action_returns_false(
+    pi, answers, systemctl, action, started
+):
+    pi.nmcli = answers
+    pi.systemctl = systemctl
+
+    assert getattr(system.linux_actions(), action)() is False
+
+    assert len(pi.started) == started
+
+
+def test_e8_the_hotspot_password_is_never_logged(pi, caplog):
+    pi.nmcli = HOTSPOT
+    actions = system.linux_actions()
+
+    with caplog.at_level(logging.DEBUG):
+        assert actions.network_state().password == PASSWORD
+        actions.toggle_hotspot()
+        actions.new_wlan_password()
+        actions.network_state()
+
+    assert "WLAN: Hotspot, Zeitmaschine, 10.42.0.1" in caplog.text
+    assert PASSWORD not in caplog.text

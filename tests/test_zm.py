@@ -1,4 +1,6 @@
-"""zm install, update, rollback and mode (step 4.3), E7 included.
+# One fake Pi for every zm command; its rules share it.
+# pylint: disable=too-many-lines
+"""zm install, update, rollback, mode (step 4.3) and wlan (step 5.4).
 
 zm runs as it is, in bash, with fake system commands first on PATH
 (tests/zm_fakes.py) and ZM_ROOT pointing at a fake root with /etc,
@@ -7,6 +9,7 @@ zm runs as it is, in bash, with fake system commands first on PATH
 
 import copy
 import json
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -14,6 +17,8 @@ from pathlib import Path
 
 import pytest
 import zm_fakes
+
+from zeitmaschine import network
 
 PROJECT = Path(__file__).parents[1]
 USER = "xstage"
@@ -67,10 +72,15 @@ UNITS = [
     "zeitmaschine-watcher.service",
     "zeitmaschine-desktop.service",
     "zeitmaschine-festival.service",
+    "zeitmaschine-wlan@.service",
 ]
 SERVICES = ["zeitmaschine-player.service", "zeitmaschine-recorder.service"]
+UUID = network.HOTSPOT_UUID
+# Twelve of 32 characters, no l, o, 0 or 1, in groups of four.
+PASSWORD = re.compile("[a-km-np-z2-9]{4}-[a-km-np-z2-9]{4}-[a-km-np-z2-9]{4}")
 FESTIVAL_RUNNING = [
     "multi-user.target",
+    "NetworkManager.service",
     "zeitmaschine.target",
     "zeitmaschine-player.service",
     "zeitmaschine-recorder.service",
@@ -99,6 +109,13 @@ class Pi:  # pylint: disable=too-many-instance-attributes
         self.data_dir = self.home / "zeitmaschine-data"
         self.venvs = self.home / ".local/share/zeitmaschine/venvs"
         self.previous = self.repo / ".git/zm-previous-head"
+        self.helper = self.root / "usr/local/sbin/zeitmaschine-wlan"
+        self.password = self.root / "etc/zeitmaschine/wlan-password"
+        self.profile = (
+            self.root / "etc/NetworkManager/system-connections"
+            "/zeitmaschine-hotspot.nmconnection"
+        )
+        self.journal = top / "journal.log"
         self._log = top / "calls.log"
         self._state = top / "state.json"
         self._bin = top / "bin"
@@ -117,7 +134,11 @@ class Pi:  # pylint: disable=too-many-instance-attributes
             "pip_fails": "",
             "broken": [],
             "enabled": [],
-            "active": ["multi-user.target", "graphical.target"],
+            "active": [
+                "multi-user.target",
+                "graphical.target",
+                "NetworkManager.service",
+            ],
             "default": "graphical.target",
             "player": "beats",
             "first_frame_sleeps": 0,
@@ -133,6 +154,13 @@ class Pi:  # pylint: disable=too-many-instance-attributes
             "dirty": False,
             "branch": "main",
             "origin": ORIGIN,
+            "nm_running": True,
+            "nm_profile": None,
+            "wlan": "client",
+            "radio": "enabled",
+            "nm_timeout": None,
+            "up_kills_caller": False,
+            "load_refusals": [],
         }
         self.env = {
             "PATH": f"{self._bin}:/usr/bin:/bin",
@@ -160,15 +188,20 @@ class Pi:  # pylint: disable=too-many-instance-attributes
         shutil.copytree(PROJECT / "deploy", self.repo / "deploy")
         shutil.copy2(PROJECT / "requirements.lock", self.repo)
         self._log.touch()
+        self.journal.touch()
         zm_fakes.install(self._bin)
         return self
 
     def zm(self, *args, env=None):
         """Run zm with the state as it is now."""
+        return self.run(self.repo / "zm", *args, env=env)
+
+    def run(self, program, *args, env=None):
+        """Run program on this Pi with the state as it is now."""
         self._state.write_text(json.dumps(self.state), encoding="utf-8")
         start = len(self._log.read_text(encoding="utf-8").splitlines())
         result = subprocess.run(
-            [str(self.repo / "zm"), *args],
+            [str(program), *args],
             env=self.env | (env or {}),
             capture_output=True,
             text=True,
@@ -227,11 +260,14 @@ def fixture_pi(installed):
     return pi
 
 
+# pylint: disable-next=too-many-return-statements
 def changes_something(call):
     """A call that changes the system, as opposed to only asking it."""
     name, *args = call
-    if name in ("sudo", "apt-get", "usermod", "mv"):
+    if name in ("sudo", "apt-get", "usermod", "mv", "chgrp"):
         return True
+    if name == "nmcli":
+        return any(verb in args for verb in ("load", "up", "down"))
     if name == "systemctl":
         return args[0] not in ("is-enabled", "is-active", "get-default", "show")
     if name == "git":
@@ -244,9 +280,12 @@ def changes_something(call):
     return False
 
 
-def is_migrate(call):
-    """python -m zeitmaschine migrate, which changes nothing twice."""
-    return call[:4] == ["venv-python", "-m", "zeitmaschine", "migrate"]
+def changes_nothing_twice(pi, call):
+    """python -m zeitmaschine migrate and zeitmaschine-wlan setup, which
+    change nothing when run again."""
+    return call[:4] == ["venv-python", "-m", "zeitmaschine", "migrate"] or (
+        call == ["sudo", str(pi.helper), "setup"]
+    )
 
 
 def first(calls, *prefix):
@@ -280,6 +319,7 @@ def test_install_checks_first_then_runs_its_steps_in_order(new_pi):
         first(calls, "sudo", "sync", "-f", str(new_pi.config_txt)),
         first(calls, "sudo", "mv", str(new_pi.autostart)),
         first(calls, "venv-python", "-m", "zeitmaschine", "migrate"),
+        first(calls, "sudo", str(new_pi.helper), "setup"),
         first(calls, "sudo", "systemctl", "daemon-reload"),
         first(calls, "systemctl", "enable"),
         first(calls, "systemctl", "set-default", "zeitmaschine.target"),
@@ -399,7 +439,7 @@ def test_install_again_changes_nothing(new_pi):
     assert run.code == 0, run.err
     assert new_pi.files() == before
     changing = [c for c in run.calls if changes_something(c)]
-    assert [c for c in changing if not is_migrate(c)] == []
+    assert [c for c in changing if not changes_nothing_twice(new_pi, c)] == []
 
 
 @pytest.mark.parametrize(
@@ -431,7 +471,7 @@ def test_units_are_rendered_for_the_invoking_user_never_pi(new_pi, env, state):
     texts |= {"rule": rule.read_text(), "entry": entry.read_text()}
     assert f'subject.user !== "{USER}"' in texts["rule"]
     for text in texts.values():
-        assert "@" not in text
+        assert not re.search("@[A-Z_]+@", text)
         assert "/home/new_pi" not in text
         assert "User=new_pi" not in text
 
@@ -778,6 +818,10 @@ def test_e7_zm_mode_switches_the_boot_target_and_now(pi, now, mode, target):
         pytest.param(("status",), id="status"),
         pytest.param(("logs",), id="logs"),
         pytest.param(("mode", "desktop"), id="mode"),
+        pytest.param(("wlan", "hotspot"), id="wlan-hotspot"),
+        pytest.param(("wlan", "client"), id="wlan-client"),
+        pytest.param(("wlan", "new-password"), id="wlan-new-password"),
+        pytest.param(("wlan", "status"), id="wlan-status"),
         pytest.param(("bench",), id="bench"),
         pytest.param(("scene", "new", "Live"), id="scene"),
         pytest.param(("migrate",), id="migrate"),
@@ -785,7 +829,7 @@ def test_e7_zm_mode_switches_the_boot_target_and_now(pi, now, mode, target):
     ],
 )
 def test_dry_run_changes_nothing(pi, args):
-    pi.state["upstream"] = NEW_HEAD
+    pi.state |= {"upstream": NEW_HEAD, "wlan": "hotspot"}
     # A rollback to NEW_HEAD, as if the update before had reached OLD_HEAD.
     pi.previous.write_text(f"{NEW_HEAD} {OLD_HEAD} {pi.current_venv()}\n")
     before = pi.files()
@@ -796,6 +840,7 @@ def test_dry_run_changes_nothing(pi, args):
     assert pi.files() == before
     assert not any(changes_something(call) for call in run.calls)
     assert pi.state["head"] == OLD_HEAD
+    assert pi.state["wlan"] == "hotspot"
 
 
 def test_dry_run_of_install_lists_the_checks_and_changes_nothing(new_pi):
@@ -821,9 +866,512 @@ def test_dry_run_of_update_lists_the_venv_a_changed_lock_needs(pi):
     assert " -m pip install --require-hashes -r " in run.out
 
 
-def test_status_prints_origin_branch_and_upstream(pi):
+def test_status_prints_origin_branch_upstream_and_wlan(pi):
 
     run = pi.zm("status")
 
     assert run.code == 0, run.err
     assert f"origin:  {ORIGIN}, branch main, upstream origin/main" in run.out
+    assert (
+        "wlan:    client now (Atelier, 192.168.1.20), client at boot\n"
+        in run.out
+    )
+
+
+WLAN_PREFLIGHT = [
+    pytest.param(
+        {"active": ["multi-user.target", "graphical.target"]},
+        "NetworkManager is not running",
+        id="no-network-manager",
+    ),
+    pytest.param(
+        {"radio": "disabled"},
+        "the WLAN is off; the hotspot (E8) needs it. Set the WLAN country"
+        " (sudo raspi-config: Localisation Options, WLAN Country), then:"
+        " nmcli radio wifi on.",
+        id="wlan-off-no-country",
+    ),
+    pytest.param(
+        {"broken": ["nmcli radio"]},
+        "could not ask NetworkManager about the WLAN radio",
+        id="radio-unknown",
+    ),
+]
+
+
+@pytest.mark.parametrize("change, reason", WLAN_PREFLIGHT)
+def test_e8_preflight_refuses_without_the_wlan_changing_nothing(
+    new_pi, change, reason
+):
+    new_pi.state |= change
+    before = new_pi.files()
+
+    run = new_pi.zm("install")
+
+    assert run.code != 0
+    assert run.err.splitlines() == [run.err.strip()]
+    assert reason in run.err
+    assert new_pi.files() == before
+    assert not any(changes_something(call) for call in run.calls)
+
+
+@pytest.mark.parametrize("variable", ["LANG", "LC_MESSAGES"])
+def test_e8_preflight_reads_the_radio_in_a_german_session(new_pi, variable):
+    """ssh's SendEnv may bring the Mac's locale; nmcli translates."""
+    run = new_pi.zm("install", env={variable: "de_DE.UTF-8"})
+
+    assert run.code == 0, run.err
+
+
+def test_e8_a_german_session_reads_the_boot_mode(pi):
+    """zm install would else turn hotspot at boot into client mode."""
+    assert pi.zm("wlan", "hotspot").code == 0
+    german = {"LANG": "de_DE.UTF-8"}
+
+    assert pi.zm("install", env=german).code == 0
+
+    assert keyfile(pi.profile)["connection.autoconnect"] == "true"
+    assert pi.zm("wlan", "status", env=german).out.endswith(
+        ", hotspot at boot\n"
+    )
+
+
+@pytest.mark.parametrize("change, _reason", WLAN_PREFLIGHT)
+def test_e8_install_without_systemd_skips_the_wlan_checks(
+    new_pi, change, _reason
+):
+    """A container (tool.sh test-install) has no NetworkManager."""
+    new_pi.state |= change | {"nm_running": False}
+
+    run = new_pi.zm("install", "--no-systemd")
+
+    assert run.code == 0, run.err
+
+
+def keyfile(path):
+    """A keyfile's values by section.key."""
+    values, section = {}, ""
+    for line in path.read_text().splitlines():
+        if line.startswith("["):
+            section = line.strip("[]")
+        elif "=" in line and not line.startswith("#"):
+            key, value = line.split("=", 1)
+            values[f"{section}.{key}"] = value
+    return values
+
+
+def mode_of(path):
+    """The permission bits of path."""
+    return path.stat().st_mode & 0o777
+
+
+def nm_changes(run):
+    """The units started and the nmcli calls that change something."""
+    return [
+        call
+        for call in run.calls
+        if call[:3] == ["sudo", "systemctl", "start"]
+        or call[0] == "nmcli"
+        and changes_something(call)
+    ]
+
+
+def load(pi):
+    """nmcli loading the hotspot profile."""
+    return ["nmcli", "connection", "load", str(pi.profile)]
+
+
+def nmcli_hotspot(verb):
+    """nmcli switching the hotspot profile up or down."""
+    return ["nmcli", "--wait", "15", "connection", verb, "uuid", UUID]
+
+
+def test_e8_install_sets_up_the_hotspot_off_for_the_player_to_find(pi):
+    profile = keyfile(pi.profile)
+    psk = profile.pop("wifi-security.psk")
+    assert profile == {
+        "connection.id": "Zeitmaschine",
+        "connection.uuid": network.HOTSPOT_UUID,
+        "connection.type": "wifi",
+        "connection.interface-name": "wlan0",
+        "connection.autoconnect": "false",
+        "connection.autoconnect-priority": "100",
+        "wifi.mode": "ap",
+        "wifi.ssid": "Zeitmaschine",
+        "wifi.band": "bg",
+        "wifi-security.key-mgmt": "wpa-psk",
+        "wifi-security.proto": "rsn;",
+        "wifi-security.pairwise": "ccmp;",
+        "wifi-security.group": "ccmp;",
+        "ipv4.method": "shared",
+        "ipv4.address1": "10.42.0.1/24",
+        "ipv6.method": "disabled",
+    }
+    assert psk == pi.password.read_text().strip()
+    assert mode_of(pi.profile) == 0o600
+    assert pi.state["nm_profile"] == pi.profile.read_text()
+    assert pi.state["wlan"] == "client"
+    drop_in = pi.root / "etc/NetworkManager/dnsmasq-shared.d/zeitmaschine.conf"
+    # A for every name; AAAA and the rest answered here, not upstream.
+    assert drop_in.read_text().splitlines()[-2:] == [
+        "address=/#/10.42.0.1",
+        "address=/#/",
+    ]
+
+
+def test_e8_install_creates_the_password_once_for_root_and_the_user(
+    new_pi,
+):
+    run = new_pi.zm("install")
+    password = new_pi.password.read_text()
+
+    assert new_pi.zm("install").code == 0
+
+    assert PASSWORD.fullmatch(password.strip())
+    assert new_pi.password.read_text() == password
+    assert mode_of(new_pi.password) == 0o640
+    hidden = new_pi.password.with_name(f".{new_pi.password.name}.zm-new")
+    assert ["chgrp", USER, str(hidden)] in run.calls
+
+
+def test_e8_temporary_files_are_hidden_from_network_manager_and_dnsmasq(
+    new_pi,
+):
+    """Both skip hidden files: one a power cut leaves is never read."""
+    run = new_pi.zm("install")
+
+    written = [call[-1] for call in run.calls if call[0] == "chgrp"]
+    assert len(written) == 3
+    assert all(Path(path).name.startswith(".") for path in written)
+
+
+def test_e8_the_helper_is_executable_before_it_has_its_name(new_pi):
+    run = new_pi.zm("install")
+
+    new = f"{new_pi.helper}.zm-new"
+    assert first(run.calls, "sudo", "chmod", "755", new) < first(
+        run.calls, "sudo", "mv", new, str(new_pi.helper)
+    )
+    assert mode_of(new_pi.helper) == 0o755
+
+
+@pytest.mark.parametrize(
+    "args, mode",
+    [
+        pytest.param([], 0o755, id="install"),
+        pytest.param(["--dry-run"], 0o644, id="dry-run"),
+    ],
+)
+def test_e8_install_again_makes_the_helper_executable(pi, args, mode):
+    """Content unchanged, mode lost: a unit could not run it."""
+    pi.helper.chmod(0o644)
+
+    run = pi.zm("install", *args)
+
+    assert run.code == 0, run.err
+    assert mode_of(pi.helper) == mode
+    assert ("+ sudo chmod 755 " in run.out) == bool(args)
+
+
+@pytest.mark.parametrize(
+    "before, mode, switch, boot",
+    [
+        # Hotspot at boot only once it runs: never one that cannot.
+        pytest.param([], "hotspot", ["up", "load"], "true", id="hotspot"),
+        pytest.param(
+            ["hotspot"], "client", ["load", "down"], "false", id="client"
+        ),
+    ],
+)
+def test_e8_zm_wlan_switches_through_the_unit_and_the_mode_holds_at_boot(
+    pi, before, mode, switch, boot
+):
+    for earlier in before:
+        assert pi.zm("wlan", earlier).code == 0
+
+    run = pi.zm("wlan", mode)
+
+    assert run.code == 0, run.err
+    assert nm_changes(run) == [
+        ["sudo", "systemctl", "start", f"zeitmaschine-wlan@{mode}.service"],
+        *(
+            load(pi) if step == "load" else nmcli_hotspot(step)
+            for step in switch
+        ),
+    ]
+    assert pi.state["wlan"] == mode
+    assert keyfile(pi.profile)["connection.autoconnect"] == boot
+    assert pi.state["nm_profile"] == pi.profile.read_text()
+    assert f"wlan:    {mode} now (" in run.out
+    assert f"), {mode} at boot\n" in run.out
+
+
+@pytest.mark.parametrize("mode", ["hotspot", "client"])
+def test_e8_zm_wlan_into_the_mode_it_is_in_changes_nothing(pi, mode):
+    """The joined phones stay; nmcli refuses to take down what is not up."""
+    assert pi.zm("wlan", mode).code == 0
+
+    run = pi.zm("wlan", mode)
+
+    assert run.code == 0, run.err
+    assert nm_changes(run) == [
+        ["sudo", "systemctl", "start", f"zeitmaschine-wlan@{mode}.service"]
+    ]
+    assert pi.state["wlan"] == mode
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"radio": "disabled"}, id="wlan-off"),
+        pytest.param({"nm_timeout": "up"}, id="timeout"),
+    ],
+)
+def test_e8_a_hotspot_that_does_not_come_up_leaves_client_mode(pi, change):
+    """Also at the next boot, and the player shows the failure."""
+    pi.state |= change
+
+    run = pi.zm("wlan", "hotspot")
+
+    assert run.code != 0
+    assert "WLAN hotspot failed" in run.err
+    assert pi.state["wlan"] == "client"
+    assert keyfile(pi.profile)["connection.autoconnect"] == "false"
+    assert pi.state["nm_profile"] == pi.profile.read_text()
+    assert load(pi) not in nm_changes(run)
+    assert "the hotspot did not come up; client mode again" in (
+        pi.journal.read_text()
+    )
+    assert pi.zm("wlan", "status").out.endswith(", client at boot\n")
+
+
+@pytest.mark.parametrize(
+    "stale, change, now, journal",
+    [
+        # The probe of the review: the old order's undo, refused, wrote
+        # autoconnect=true back.
+        pytest.param(
+            False,
+            {"radio": "disabled", "load_refusals": [False, True]},
+            "client",
+            "the hotspot did not come up",
+            id="up-fails",
+        ),
+        pytest.param(
+            True,
+            {"load_refusals": [True]},
+            "client",
+            "did not load the hotspot profile",
+            id="first-load-refused",
+        ),
+        pytest.param(
+            False,
+            {"load_refusals": [True]},
+            "hotspot",
+            "the hotspot is on, but may be off after a reboot",
+            id="last-load-refused",
+        ),
+        pytest.param(
+            True,
+            {"load_refusals": [False, True]},
+            "hotspot",
+            "the hotspot is on, but may be off after a reboot",
+            id="second-of-two-loads-refused",
+        ),
+        # A power cut or SIGKILL while nmcli waits for the hotspot.
+        pytest.param(
+            False, {"up_kills_caller": True}, "client", "", id="killed-in-up"
+        ),
+    ],
+)
+def test_e8_a_failed_switch_to_the_hotspot_never_leaves_it_on_at_boot(
+    pi, stale, change, now, journal
+):
+    """Hotspot at boot only once it ran: a WLAN off, a profile refused or
+    a kill must not lock the Pi out of the home WLAN after a reboot."""
+    if stale:  # a profile an older zm wrote: the switch writes it anew
+        pi.profile.write_text(pi.profile.read_text().replace("=bg", "=a"))
+        pi.state["nm_profile"] = pi.profile.read_text()
+    pi.state |= change
+
+    run = pi.zm("wlan", "hotspot")
+
+    assert run.code != 0
+    assert pi.state["wlan"] == now
+    assert keyfile(pi.profile)["connection.autoconnect"] == "false"
+    assert "autoconnect=false" in pi.state["nm_profile"].splitlines()
+    assert journal in pi.journal.read_text()
+
+
+@pytest.mark.parametrize(
+    "args, state",
+    [
+        pytest.param(["install"], {}, id="network-manager"),
+        pytest.param(
+            ["install", "--no-systemd"],
+            {"nm_running": False},
+            id="keyfile",
+        ),
+    ],
+)
+def test_e8_a_keyfile_without_autoconnect_is_hotspot_at_boot(pi, args, state):
+    """NetworkManager may drop the default, autoconnect=true, on a rewrite."""
+    assert pi.zm("wlan", "hotspot").code == 0
+    lines = pi.profile.read_text().splitlines(keepends=True)
+    lines.remove("autoconnect=true\n")
+    pi.profile.write_text("".join(lines))
+    pi.state |= {"nm_profile": pi.profile.read_text()} | state
+
+    assert pi.zm(*args).code == 0
+
+    assert keyfile(pi.profile)["connection.autoconnect"] == "true"
+
+
+def test_e8_install_again_keeps_the_wlan_mode(pi):
+    assert pi.zm("wlan", "hotspot").code == 0
+
+    run = pi.zm("install")
+
+    assert run.code == 0, run.err
+    assert nm_changes(run) == []
+    assert pi.state["wlan"] == "hotspot"
+    assert keyfile(pi.profile)["connection.autoconnect"] == "true"
+
+
+@pytest.mark.parametrize(
+    "mode, reactivated",
+    [
+        pytest.param("hotspot", [nmcli_hotspot("up")], id="hotspot"),
+        pytest.param("client", [], id="client"),
+    ],
+)
+def test_e8_new_password_replaces_the_old_and_drops_joined_phones(
+    pi, mode, reactivated
+):
+    assert pi.zm("wlan", mode).code == 0
+    old = pi.password.read_text()
+
+    run = pi.zm("wlan", "new-password")
+
+    assert run.code == 0, run.err
+    new = pi.password.read_text().strip()
+    assert PASSWORD.fullmatch(new)
+    assert new != old.strip()
+    assert keyfile(pi.profile)["wifi-security.psk"] == new
+    assert mode_of(pi.password) == 0o640
+    assert nm_changes(run) == [
+        [
+            "sudo",
+            "systemctl",
+            "start",
+            "zeitmaschine-wlan@new-password.service",
+        ],
+        load(pi),
+        *reactivated,
+    ]
+    assert pi.state["wlan"] == mode
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        # Like a full disk: the password file cannot be written.
+        pytest.param("id -gn", id="password-file-fails"),
+        pytest.param("nmcli load", id="network-manager-refuses"),
+    ],
+)
+def test_e8_a_failed_new_password_keeps_the_old_one_everywhere(pi, broken):
+    """The service mode shows the password the hotspot really has."""
+    assert pi.zm("wlan", "hotspot").code == 0
+    before = pi.password.read_text(), pi.profile.read_text()
+    pi.state["broken"] = [broken]
+
+    run = pi.zm("wlan", "new-password")
+
+    assert run.code != 0
+    assert (pi.password.read_text(), pi.profile.read_text()) == before
+    assert pi.state["nm_profile"] == before[1]
+    assert not list(pi.password.parent.glob(".*"))
+
+
+def test_e8_a_switch_nmcli_stops_waiting_for_may_still_be_completing(pi):
+    assert pi.zm("wlan", "hotspot").code == 0
+    pi.state["nm_timeout"] = "down"
+
+    run = pi.zm("wlan", "client")
+
+    assert run.code != 0
+    assert "WLAN client failed" in run.err
+    assert "the switch may still be completing" in pi.journal.read_text()
+
+
+@pytest.mark.parametrize("instance", ["bogus", "Hotspot"])
+def test_e8_the_helper_refuses_an_unknown_instance(pi, instance):
+    before = pi.files()
+
+    run = pi.run(pi.helper, instance)
+
+    assert run.code != 0
+    assert "usage: zeitmaschine-wlan" in run.err
+    assert pi.files() == before
+    assert not any(changes_something(call) for call in run.calls)
+
+
+def test_e8_the_password_is_never_in_zms_output_logs_or_command_lines(
+    new_pi,
+):
+    runs = [new_pi.zm("install")]
+    passwords = [new_pi.password.read_text().strip()]
+    for args in [
+        ("wlan", "hotspot"),
+        ("wlan", "new-password"),
+        ("wlan", "status"),
+        ("status",),
+        ("wlan", "new-password", "--dry-run"),
+    ]:
+        runs.append(new_pi.zm(*args))
+        passwords.append(new_pi.password.read_text().strip())
+
+    assert all(run.code == 0 for run in runs)
+    assert len(set(passwords)) == 2
+    seen = [new_pi.journal.read_text()]
+    for run in runs:
+        seen += [run.out, run.err, *(arg for call in run.calls for arg in call)]
+    for password in passwords:
+        assert not [text for text in seen if password in text]
+
+
+def test_e8_zm_wlan_without_network_manager_fails_and_says_why(pi):
+    pi.state["nm_running"] = False
+
+    run = pi.zm("wlan", "hotspot")
+
+    assert run.code != 0
+    assert "WLAN hotspot failed" in run.err
+    assert "NetworkManager is not running" in pi.journal.read_text()
+    assert pi.zm("wlan", "status").out == (
+        "wlan:    unknown: Error: NetworkManager is not running.\n"
+    )
+
+
+def test_e6_e8_polkit_rule_allows_the_user_exactly_these_actions(pi):
+    rule = pi.root / "etc/polkit-1/rules.d/50-zeitmaschine.rules"
+
+    strings = set(re.findall(r'"([^"]*)"', rule.read_text()))
+
+    assert strings == {
+        USER,
+        "org.freedesktop.systemd1.manage-units",
+        "verb",
+        "start",
+        "unit",
+        "zeitmaschine-desktop.service",
+        "zeitmaschine-festival.service",
+        "zeitmaschine-wlan@hotspot.service",
+        "zeitmaschine-wlan@client.service",
+        "zeitmaschine-wlan@new-password.service",
+        "org.freedesktop.login1.power-off",
+        "org.freedesktop.login1.power-off-multiple-sessions",
+        "org.freedesktop.login1.reboot",
+        "org.freedesktop.login1.reboot-multiple-sessions",
+    }

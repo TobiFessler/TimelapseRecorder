@@ -1,15 +1,18 @@
-"""What the player and the watcher ask of the Pi: desktop, player, power.
+"""What the player and the watcher ask of the Pi: desktop, player, power,
+WLAN.
 
 Plain functions over systemctl. The polkit rule `zm install` writes lets
-the installation's user run exactly these (spec E6, E7). A failure is
-logged, never raised: the caller can only go on as before.
+the installation's user run exactly these (spec E6, E7), and start the
+WLAN units (E8, network.py). A failure is logged, never raised: the caller
+can only go on as before.
 """
 
-import dataclasses
+import functools
 import logging
 import subprocess
 
-from zeitmaschine.app import Actions, log_only_actions
+from zeitmaschine.app import Actions
+from zeitmaschine.network import Wlan
 
 logger = logging.getLogger(__name__)
 
@@ -40,12 +43,15 @@ def reboot() -> bool:
 
 
 def linux_actions() -> Actions:
-    """The player's actions on the Pi; the network ones only log so far."""
-    return dataclasses.replace(
-        log_only_actions(),
+    """The player's actions on the Pi."""
+    wlan = Wlan(start_unit=functools.partial(_systemctl, "start"))
+    return Actions(
         switch_to_desktop=start_desktop,
         shutdown=power_off,
         reboot=reboot,
+        toggle_hotspot=wlan.toggle_hotspot,
+        new_wlan_password=wlan.new_password,
+        network_state=wlan.state,
     )
 
 
