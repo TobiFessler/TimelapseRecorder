@@ -1,7 +1,7 @@
 """Scene sequence and modes as pure logic: buttons and time in, a View out.
 
 Covers preview, playback, visitor and attract mode, the live scene and the
-service mode (spec S1-S10, L1-L7, A1-A4, E1, E6, O1-O7, Z14, Z15).
+service mode (spec S1-S10, L1-L7, A1-A4, E1, E6, E7, O1-O7, Z14, Z15).
 """
 
 import logging
@@ -150,6 +150,8 @@ class Director:  # pylint: disable=too-many-instance-attributes
         self._service_last_press: float | None = None
         self._shutdown_hold_from: float | None = None
         self._shutdown_requested = False
+        self._desktop_hold_from: float | None = None
+        self._desktop_requested = False
         self._status_lines: tuple[str, ...] = ()
 
     @property
@@ -161,6 +163,11 @@ class Director:  # pylint: disable=too-many-instance-attributes
     def shutdown_requested(self) -> bool:
         """Play was held in the service mode; the app shuts down."""
         return self._shutdown_requested
+
+    @property
+    def desktop_requested(self) -> bool:
+        """Forward was held in the service mode; the app makes way (E7)."""
+        return self._desktop_requested
 
     def set_status_lines(self, lines: Sequence[str]) -> None:
         """System status for the service screen, as the app reads it."""
@@ -193,6 +200,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
                 empty=True,
                 service=service,
                 shutdown_requested=self._shutdown_requested,
+                desktop_requested=self._desktop_requested,
             )
         card_alpha = self._card_alpha(now)
         visible = service is None
@@ -213,6 +221,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
             paused=visible and paused,
             service=service,
             shutdown_requested=self._shutdown_requested,
+            desktop_requested=self._desktop_requested,
         )
 
     # Time
@@ -273,6 +282,9 @@ class Director:  # pylint: disable=too-many-instance-attributes
         if self._shutdown_hold_from is not None:
             shutdown_t = self._shutdown_hold_from + params.service_halten
             timers.append((shutdown_t, self._request_shutdown))
+        if self._desktop_hold_from is not None:
+            desktop_t = self._desktop_hold_from + params.service_halten
+            timers.append((desktop_t, self._request_desktop))
         return timers
 
     def _run(self, t: float) -> None:
@@ -338,11 +350,17 @@ class Director:  # pylint: disable=too-many-instance-attributes
         logger.info("service mode closed")
         self._service_last_press = None
         self._shutdown_hold_from = None
+        self._desktop_hold_from = None
 
     def _request_shutdown(self, _now: float) -> None:
         logger.warning("shutdown requested from the service mode")
         self._shutdown_hold_from = None
         self._shutdown_requested = True
+
+    def _request_desktop(self, _now: float) -> None:
+        logger.warning("desktop requested from the service mode")
+        self._desktop_hold_from = None
+        self._desktop_requested = True
 
     # Scenes
 
@@ -417,10 +435,15 @@ class Director:  # pylint: disable=too-many-instance-attributes
             self._time_press(button, t)
 
     def _service_press(self, button: Button, t: float) -> None:
-        """E6: buttons do not act on playback; any but Play closes."""
+        """E6: buttons leave playback alone; Play and Forward hold, any
+        other closes.
+        """
         if button is Button.PLAY:
             self._service_last_press = t
             self._shutdown_hold_from = t
+        elif button is Button.FORWARD:
+            self._service_last_press = t
+            self._desktop_hold_from = t  # E7
         else:
             self._close_service(t)
 
@@ -457,6 +480,8 @@ class Director:  # pylint: disable=too-many-instance-attributes
             self._service_hold_from = None
         if button is Button.PLAY:
             self._shutdown_hold_from = None
+        if button is Button.FORWARD:
+            self._desktop_hold_from = None
         if self._overlay_alpha(t) > 0.0:
             self._last_activity = t  # O2
         direction = _DIRECTIONS.get(button)

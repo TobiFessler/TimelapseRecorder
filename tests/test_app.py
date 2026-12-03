@@ -1,0 +1,486 @@
+"""The player loop on the offscreen driver (step 2.4): E6, E7, O1, P1, P2."""
+
+import json
+import os
+import time
+
+import numpy as np
+import pygame
+import pytest
+import simplejpeg
+
+from zeitmaschine import app
+from zeitmaschine.app import (
+    HEARTBEAT_FILE,
+    Actions,
+    LostFrames,
+    Player,
+    Refresh,
+)
+from zeitmaschine.bench import _AtMax, _p1_line, _p1_passed, bench
+from zeitmaschine.config import Config
+from zeitmaschine.events import Button, RawEvent
+from zeitmaschine.frames import Frame
+from zeitmaschine.params import Params
+from zeitmaschine.renderer import DisplayConfig
+from zeitmaschine.scenes import (
+    FRAMES_FILE,
+    SCENES_DIR,
+    Catalog,
+    FrameEntry,
+    SceneMeta,
+    append_frame,
+    create_frames_file,
+    write_data_version,
+    write_scene_meta,
+)
+from zeitmaschine.view import View
+
+P = Params()
+HZ = 60
+HALTEN_FRAMES = round(P.service_halten * HZ)
+DISPLAY = DisplayConfig(size=(90, 160))
+TIMEOUT = 5.0
+
+
+def wait_until(predicate):
+    """Poll until predicate() is true; fail after TIMEOUT."""
+    deadline = time.monotonic() + TIMEOUT
+    while not predicate():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.001)
+
+
+class FakeClock:
+    """Time that only moves when the player sleeps; one refresh is 1/60 s."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        """The player's pacing; advances the clock.
+
+        Also yields a moment of real time, as vsync would, so the loader's
+        workers get to decode.
+        """
+        self.now += seconds
+        time.sleep(0.001)
+
+
+class ScriptedSource:
+    """Input by script: at poll n, the (button, pressed) edges of script[n]."""
+
+    def __init__(self, script=None):
+        self.script = script or {}
+        self.polls = 0
+        self.desktop_requested = False
+        self.quit_requested = False
+
+    def initially_down(self):
+        """Nothing is held at start."""
+        return set()
+
+    def poll(self, now):
+        """The scripted edges of this poll."""
+        edges = self.script.get(self.polls, [])
+        self.polls += 1
+        return [RawEvent(b, pressed, False, now) for b, pressed in edges]
+
+
+def hold(button, at, frames):
+    """Script edges: button pressed at poll at, released frames later."""
+    return {at: [(button, True)], at + frames: [(button, False)]}
+
+
+def open_service_script(at=0):
+    """Both scene buttons held until the service mode opens (E6)."""
+    end = at + HALTEN_FRAMES + 1
+    return {
+        at: [(Button.PREV, True), (Button.NEXT, True)],
+        end: [(Button.PREV, False), (Button.NEXT, False)],
+    }
+
+
+def write_scene(data_dir, slug, frames):
+    """A scene of small JPEGs, written with the format writers."""
+    scene_dir = data_dir / SCENES_DIR / slug
+    scene_dir.mkdir(parents=True)
+    write_scene_meta(
+        scene_dir, SceneMeta(title=slug, live=False, interval_s=10.0)
+    )
+    write_frames(scene_dir, frames)
+
+
+def write_frames(scene_dir, frames):
+    """A new frames.csv with that many frames, and their JPEGs."""
+    create_frames_file(scene_dir)
+    for index in range(frames):
+        pixels = np.full((36, 64, 3), index * 255 // frames, np.uint8)
+        name = f"{index:06d}.jpg"
+        (scene_dir / name).write_bytes(simplejpeg.encode_jpeg(pixels))
+        append_frame(
+            scene_dir, FrameEntry(index, name, index * 10.0, None, False, False)
+        )
+
+
+@pytest.fixture(name="data_dir")
+def fixture_data_dir(tmp_path):
+    """Two short scenes."""
+    write_data_version(tmp_path)
+    write_scene(tmp_path, "a", 90)
+    write_scene(tmp_path, "b", 20)
+    return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def fixture_no_network(monkeypatch):
+    """The service screen's address lookup stays off the network."""
+    monkeypatch.setattr(app, "network_address", lambda: app.UNKNOWN)
+
+
+@pytest.fixture(name="fast_upkeep")
+def fixture_fast_upkeep(monkeypatch):
+    """The background thread ticks, refreshes and beats every 10 ms."""
+    for name in ("_UPKEEP_TICK_S", "CATALOG_REFRESH_S", "HEARTBEAT_S"):
+        monkeypatch.setattr(app, name, 0.01)
+
+
+def heartbeat_time(data_dir):
+    """The monotonic time of the heartbeat, once there is one."""
+    path = data_dir / HEARTBEAT_FILE
+    wait_until(path.exists)
+    return json.loads(path.read_text())["monotonic"]
+
+
+@pytest.fixture(name="calls")
+def fixture_calls():
+    """Names of the actions the player called, in order."""
+    return []
+
+
+@pytest.fixture(name="make_player")
+def fixture_make_player(data_dir, calls):
+    """Makes players on a fake clock; closes them and SDL afterwards."""
+    players = []
+
+    def make(source):
+        clock = FakeClock()
+        actions = Actions(
+            switch_to_desktop=lambda: calls.append("desktop"),
+            shutdown=lambda: calls.append("shutdown"),
+        )
+        player = Player(
+            Config(data_dir),
+            Catalog(data_dir),
+            DISPLAY,
+            source,
+            actions,
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        players.append(player)
+        return player
+
+    yield make
+    for player in players:
+        player.close()
+    pygame.quit()
+
+
+def test_loop_plays_scrubs_and_switches_scenes_for_300_frames(
+    make_player, data_dir
+):
+    # The preview of scene a ends at frame 180; then Forward, then Next.
+    script = hold(Button.FORWARD, 200, 30) | hold(Button.NEXT, 260, 5)
+    player = make_player(ScriptedSource(script))
+
+    refreshes = [player.step() for _ in range(300)]
+    player.close()
+
+    frames_a = [r.view.frame for r in refreshes if r.view.scene_id == "a"]
+    assert max(frames_a) > 0
+    assert refreshes[-1].view.scene_id == "b"
+    assert any(r.frame is not None for r in refreshes)
+    heartbeat = json.loads((data_dir / HEARTBEAT_FILE).read_text())
+    assert heartbeat["pid"] == os.getpid()
+
+
+def test_o1_mouse_cursor_is_hidden(make_player):
+    make_player(ScriptedSource())
+
+    assert not pygame.mouse.get_visible()
+
+
+def test_e6_service_screen_shows_the_status_lines(make_player, data_dir):
+    player = make_player(ScriptedSource(open_service_script()))
+    # The background thread sets the status lines before the heartbeat.
+    deadline = time.monotonic() + 5.0
+    while not (data_dir / HEARTBEAT_FILE).exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+    views = [player.step().view for _ in range(HALTEN_FRAMES + 2)]
+
+    lines = views[-1].service.lines
+    assert [line.split()[0] for line in lines] == [
+        "Szenen:",
+        "Version",
+        "Frei:",
+        "Verlorene",
+        "Netzwerk:",
+    ]
+    assert lines[-1] == f"Netzwerk: {app.UNKNOWN}"
+
+
+def _escape(source, player):
+    for _ in range(10):
+        player.step()
+    source.desktop_requested = True
+
+
+def _window_closed(source, player):
+    for _ in range(10):
+        player.step()
+    source.quit_requested = True
+
+
+def _service_hold(button):
+    def script(source, _player):
+        source.script = open_service_script() | hold(
+            button, HALTEN_FRAMES + 10, 2 * HALTEN_FRAMES
+        )
+
+    return script
+
+
+@pytest.mark.parametrize(
+    ("request_it", "expected"),
+    [
+        pytest.param(_escape, ["desktop"], id="e7-escape"),
+        pytest.param(
+            _service_hold(Button.FORWARD), ["desktop"], id="e7-forward"
+        ),
+        pytest.param(_service_hold(Button.PLAY), ["shutdown"], id="e6-play"),
+        pytest.param(_window_closed, [], id="window-closed"),
+    ],
+)
+def test_e6_e7_a_request_ends_the_loop_and_calls_its_action(
+    make_player, calls, request_it, expected
+):
+    source = ScriptedSource()
+    player = make_player(source)
+    request_it(source, player)
+
+    player.run()
+
+    assert player.done
+    assert calls == expected
+    assert source.polls < 3 * HALTEN_FRAMES
+
+
+def test_p1_p2_bench_reports_pass_or_fail_lines(data_dir):
+    clock = FakeClock()
+    try:
+        result = bench(
+            Config(data_dir),
+            Catalog(data_dir),
+            DISPLAY,
+            p1_seconds=1.0,
+            p2_seconds=0.5,
+            scene_id="b",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+    finally:
+        pygame.quit()
+
+    p1, p2, interval = result.lines
+    assert p1.startswith(("P1 PASS: ", "P1 FAIL: "))
+    assert p2.startswith(("P2 PASS: ", "P2 FAIL: ", "P2 NOT MEASURED "))
+    assert interval.startswith("frame interval p50 16.7 ms")
+    assert result.passed == ("PASS" in p1 and "PASS" in p2)
+
+
+def test_e7_forward_hold_is_cancelled_when_the_service_mode_closes(
+    make_player,
+):
+    forward_at = HALTEN_FRAMES + 10
+    script = open_service_script() | hold(
+        Button.FORWARD, forward_at, 2 * HALTEN_FRAMES
+    )
+    # Back closes the service mode while Forward is still held.
+    script |= hold(Button.BACK, forward_at + 10, 5)
+    player = make_player(ScriptedSource(script))
+
+    views = [player.step().view for _ in range(forward_at + 2 * HALTEN_FRAMES)]
+
+    assert views[forward_at].service is not None
+    assert views[-1].service is None
+    assert not player.done
+
+
+def test_heartbeat_stops_while_the_render_loop_stalls_and_resumes_with_it(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    player = make_player(ScriptedSource())
+    first = heartbeat_time(data_dir)
+
+    time.sleep(0.2)  # twenty heartbeat periods without a refresh
+    stalled = heartbeat_time(data_dir)
+    player.step()
+
+    assert stalled == first
+    wait_until(lambda: heartbeat_time(data_dir) != first)
+
+
+def test_upkeep_thread_survives_an_exception(
+    make_player, data_dir, fast_upkeep, monkeypatch
+):  # pylint: disable=unused-argument
+    write = app.write_heartbeat
+    attempts = []
+
+    def fails_once(path, version):
+        attempts.append(path)
+        if len(attempts) == 1:
+            raise OSError("disk full")
+        write(path, version)
+
+    monkeypatch.setattr(app, "write_heartbeat", fails_once)
+    make_player(ScriptedSource())
+
+    heartbeat_time(data_dir)
+    assert len(attempts) >= 2
+
+
+def test_a_reread_frame_list_makes_the_loader_forget_the_scene(
+    make_player, data_dir, fast_upkeep, monkeypatch
+):  # pylint: disable=unused-argument
+    forgotten = []
+    monkeypatch.setattr(
+        app.FrameLoader,
+        "forget",
+        lambda _, scene_id: forgotten.append(scene_id),
+    )
+    make_player(ScriptedSource())
+    heartbeat_time(data_dir)  # the catalog was read once
+
+    scene_dir = data_dir / SCENES_DIR / "b"
+    (scene_dir / FRAMES_FILE).unlink()
+    write_frames(scene_dir, 10)
+
+    wait_until(lambda: forgotten == ["b"])
+
+
+def _refreshes(rows, speed=P.grund_fps):
+    """Refreshes from (time in display periods, wanted, shown or None)."""
+    return [
+        Refresh(
+            t / HZ,
+            View(scene_id="a", frame=wanted, speed=speed),
+            None if shown is None else Frame("a", shown, 1, 1, None, 3),
+        )
+        for t, wanted, shown in rows
+    ]
+
+
+@pytest.mark.parametrize(
+    ("refreshes", "expected"),
+    [
+        pytest.param(
+            _refreshes([(0, 0, 0), (1, 1, 1), (2, 2, 1), (3, 3, None)]),
+            {"wrong": 2},
+            id="fallback-and-miss-at-1x",
+        ),
+        pytest.param(
+            _refreshes([(0, 0, 0), (1, 1, 1), (2, 4, 4)]),
+            {"skipped": 2},
+            id="skipped",
+        ),
+        pytest.param(
+            _refreshes([(0, 0, 0), (1, 1, 1), (3, 2, 2)]),
+            {"judder": 1},
+            id="judder",
+        ),
+        # Z14: the loader holds the last frame until frame 0 is decoded.
+        pytest.param(
+            _refreshes(
+                [(0, 10, 10), (1, 11, 11), (2, 0, 11), (3, 0, 11), (4, 1, 1)]
+            ),
+            {"startup": 2, "longest_startup": 2},
+            id="start-up-after-loop-restart",
+        ),
+        # STARTUP_MAX_S is 15 display periods; t 2.25 to 17 are start-up.
+        # The jump is a quarter period late, so no refresh lies on the
+        # boundary, where float rounding would decide.
+        pytest.param(
+            _refreshes(
+                [(0, 10, 10), (1, 11, 11), (2.25, 0, 11)]
+                + [(t, 0, 11) for t in range(3, 20)]
+                + [(20, 1, 1)]
+            ),
+            {"startup": 16, "longest_startup": 16, "wrong": 2},
+            id="start-up-past-startup-max-is-lost",
+        ),
+        pytest.param(
+            _refreshes([(t, t // 2, None) for t in range(20)]),
+            {"startup": 16, "longest_startup": 16, "wrong": 4},
+            id="loader-that-never-delivers-is-lost",
+        ),
+        pytest.param(
+            _refreshes([(0, 0, None), (1, 8, 0), (2, 16, 0)], speed=100.0),
+            {},
+            id="scrubbing",
+        ),
+    ],
+)
+def test_p1_lost_frames_count_only_what_is_lost_at_1x(refreshes, expected):
+    lost_frames = LostFrames(P.grund_fps, 1 / HZ)
+
+    for refresh in refreshes:
+        lost_frames.add(refresh)
+
+    counts = {
+        name: getattr(lost_frames, name)
+        for name in ("wrong", "skipped", "judder", "startup", "longest_startup")
+    }
+    assert counts == dict.fromkeys(counts, 0) | expected
+    assert lost_frames.lost == sum(
+        expected.get(name, 0) for name in ("wrong", "skipped", "judder")
+    )
+
+
+def _short_p1():
+    one_x = LostFrames(P.grund_fps, 1 / HZ)
+    for refresh in _refreshes([(0, 0, 0), (1, 0, 0), (2, 1, 1)]):
+        one_x.add(refresh)
+    return _p1_line(one_x, 20.0), _p1_passed(one_x, 20.0)
+
+
+def _short_p2():
+    frame_count = 100
+    at_max = _AtMax(P, frame_count, 1 / HZ, 5.0)
+    speed = P.spul_max(frame_count) * P.grund_fps
+    refreshes = _refreshes([(t, 10 * t, 10 * t) for t in range(4)], speed)
+    for previous, refresh in zip(refreshes, refreshes[1:]):
+        at_max.add(refresh, previous)
+    return at_max.line("scene too short to reach SPUL_MAX"), at_max.passed
+
+
+@pytest.mark.parametrize(
+    ("measure", "prefix"),
+    [
+        (_short_p1, "P1 NOT MEASURED (player ended): "),
+        (_short_p2, "P2 NOT MEASURED (scene too short to reach SPUL_MAX): "),
+    ],
+    ids=["p1", "p2"],
+)
+def test_p1_p2_a_stretch_shorter_than_asked_is_not_measured_and_fails(
+    measure, prefix
+):
+    line, passed = measure()
+
+    assert line.startswith(prefix)
+    assert not passed

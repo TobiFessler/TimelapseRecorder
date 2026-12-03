@@ -1,0 +1,305 @@
+"""Benchmark of spec P1 and P2: one scene played and scrubbed by script.
+
+First the scene plays until p1_seconds at 1x are counted (P1: no lost
+frames, as LostFrames counts them; previews do not count, the
+ENDE_HALTEN hold at the end of each loop does, as 1x time in which nothing
+can be lost). Then Forward is held so the ride ramps to SPUL_MAX, until
+p2_seconds at SPUL_MAX are counted (P2: at least GRUND_FPS distinct frames
+per second). A ride that reaches a bound turns around by holding the other
+direction. A stretch shorter than asked for is NOT MEASURED and fails the
+bench.
+"""
+
+import copy
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+
+from zeitmaschine.app import (
+    LostFrames,
+    Player,
+    Refresh,
+    SceneCatalog,
+    log_only_actions,
+    percentiles,
+)
+from zeitmaschine.config import Config
+from zeitmaschine.director import FrameTime, SceneInfo
+from zeitmaschine.events import Button, RawEvent
+from zeitmaschine.inputs import KeyboardSource
+from zeitmaschine.params import Params
+from zeitmaschine.renderer import DisplayConfig
+from zeitmaschine.scenes import Scene
+
+_P2_GIVE_UP = 10
+
+
+@dataclass(frozen=True)
+class BenchResult:
+    """The report lines; passed when P1 and P2 both pass."""
+
+    lines: list[str]
+    passed: bool
+
+
+class _OneScene:
+    """The catalog with only the benched scene in it."""
+
+    def __init__(self, catalog: SceneCatalog, scene_id: str) -> None:
+        self._catalog = catalog
+        self._id = scene_id
+
+    def scenes(self) -> Sequence[SceneInfo]:
+        """The benched scene, if it is still there."""
+        return [s for s in self._catalog.scenes() if s.id == self._id]
+
+    def frame_time(self, scene_id: str, index: int) -> FrameTime | None:
+        """As the catalog has it."""
+        return self._catalog.frame_time(scene_id, index)
+
+    def scene(self, scene_id: str) -> Scene | None:
+        """As the catalog has it."""
+        return self._catalog.scene(scene_id)
+
+    def refresh(self) -> None:
+        """As the catalog does it."""
+        self._catalog.refresh()
+
+
+class _Script:
+    """Scripted presses; the window still closes and Esc still quits."""
+
+    def __init__(self, frame_count: int) -> None:
+        self._last = frame_count - 1
+        self._keyboard = KeyboardSource({})
+        self._queue: list[tuple[Button, bool]] = []
+        self.held: Button | None = None
+
+    @property
+    def desktop_requested(self) -> bool:
+        """Esc on the keyboard."""
+        return self._keyboard.desktop_requested
+
+    @property
+    def quit_requested(self) -> bool:
+        """The window was closed."""
+        return self._keyboard.quit_requested
+
+    def initially_down(self) -> set[Button]:
+        """Nothing is held at start."""
+        return set()
+
+    def scrub(self, frame: int) -> None:
+        """Hold Forward, and turn around once a ride is at a bound (Z12)."""
+        if self.held is None:
+            self._hold(Button.FORWARD)
+        elif self.held is Button.FORWARD and frame >= self._last:
+            self._hold(Button.BACK)
+        elif self.held is Button.BACK and frame <= 0:
+            self._hold(Button.FORWARD)
+
+    def _hold(self, button: Button) -> None:
+        if self.held is not None:
+            self._queue.append((self.held, False))
+        self._queue.append((button, True))
+        self.held = button
+
+    def poll(self, now: float) -> list[RawEvent]:
+        """The queued edges; window events are drained as in play."""
+        self._keyboard.poll(now)
+        events = [
+            RawEvent(b, pressed, False, now) for b, pressed in self._queue
+        ]
+        self._queue.clear()
+        return events
+
+
+def _verdict(passed: bool, short: bool, why_short: str) -> str:
+    if passed:
+        return "PASS"
+    return f"NOT MEASURED ({why_short})" if short else "FAIL"
+
+
+def _p1_line(one_x: LostFrames, p1_seconds: float) -> str:
+    """The P1 report line."""
+    verdict = _verdict(
+        _p1_passed(one_x, p1_seconds),
+        one_x.seconds < p1_seconds,
+        "player ended",
+    )
+    return (
+        f"P1 {verdict}: {one_x.seconds:.1f} s"
+        f" at 1x, {one_x.lost} lost frames (wrong frame {one_x.wrong},"
+        f" skipped {one_x.skipped}, judder {one_x.judder});"
+        f" {one_x.startup} start-up refreshes, longest run"
+        f" {one_x.longest_startup}"
+    )
+
+
+def _p1_passed(one_x: LostFrames, p1_seconds: float) -> bool:
+    """Played p1_seconds at 1x and lost nothing."""
+    return one_x.seconds >= p1_seconds and one_x.lost == 0
+
+
+@dataclass
+class _AtMax:  # pylint: disable=too-many-instance-attributes
+    """P2: distinct frames shown while the ride is at SPUL_MAX.
+
+    Also the lag, |wanted - shown| in refreshes, and the longest hold,
+    refreshes in a row showing the same frame.
+    """
+
+    params: Params
+    frame_count: int
+    period: float
+    goal_seconds: float
+    seconds: float = 0.0
+    shown: int = 0
+    longest_hold: int = 0
+    lags: list[float] = field(default_factory=list)
+    _hold: int = 0
+
+    def add(self, refresh: Refresh, previous: Refresh) -> None:
+        """Count a refresh if the ride is at full speed."""
+        view, frame = refresh.view, refresh.frame
+        params = self.params
+        max_fps = params.spul_max(self.frame_count) * params.grund_fps
+        if view.preview is not None or abs(view.speed) < max_fps * 0.999:
+            self._hold = 0
+            return
+        self.seconds += refresh.t - previous.t
+        if frame is previous.frame:
+            self._hold += 1
+        else:
+            self.shown += 1
+            self._hold = 1
+        self.longest_hold = max(self.longest_hold, self._hold)
+        if frame is not None:
+            per_refresh = abs(view.speed) * self.period
+            self.lags.append(abs(view.frame - frame.index) / per_refresh)
+
+    @property
+    def rate(self) -> float:
+        """Distinct frames per second at SPUL_MAX."""
+        return self.shown / self.seconds if self.seconds > 0 else 0.0
+
+    @property
+    def passed(self) -> bool:
+        """At least GRUND_FPS distinct frames per second over the goal."""
+        return (
+            self.seconds >= self.goal_seconds
+            and self.rate >= self.params.grund_fps
+        )
+
+    def line(self, why_short: str) -> str:
+        """The P2 report line."""
+        p50, p99 = percentiles(self.lags)
+        verdict = _verdict(
+            self.passed, self.seconds < self.goal_seconds, why_short
+        )
+        return (
+            f"P2 {verdict}: {self.rate:.1f}"
+            f" distinct frames/s over {self.seconds:.1f} s at SPUL_MAX"
+            f" (need {self.params.grund_fps}); lag p50 {p50:.1f} p99"
+            f" {p99:.1f} refreshes, longest hold {self.longest_hold}"
+            " refreshes"
+        )
+
+
+def bench(  # pylint: disable=too-many-arguments
+    config: Config,
+    catalog: SceneCatalog,
+    display: DisplayConfig,
+    p1_seconds: float,
+    p2_seconds: float,
+    *,
+    scene_id: str | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> BenchResult:
+    """Run the bench on scene_id, by default the longest scene.
+
+    Raises ValueError if there is no such scene.
+    """
+    info = _pick(catalog.scenes(), scene_id)
+    script = _Script(info.frame_count)
+    player = Player(
+        config,
+        _OneScene(catalog, info.id),
+        display,
+        script,
+        log_only_actions(),
+        clock=clock,
+        sleep=sleep,
+    )
+    at_max = _AtMax(
+        config.params, info.frame_count, player.lost_frames.period, p2_seconds
+    )
+    try:
+        one_x, intervals = _measure(
+            player, script, (p1_seconds, p2_seconds), at_max
+        )
+    finally:
+        player.close()
+    why_short = (
+        "player ended" if player.done else "scene too short to reach SPUL_MAX"
+    )
+    return BenchResult(
+        [
+            _p1_line(one_x, p1_seconds),
+            at_max.line(why_short),
+            _interval_line(intervals),
+        ],
+        _p1_passed(one_x, p1_seconds) and at_max.passed,
+    )
+
+
+def _interval_line(intervals: list[float]) -> str:
+    p50, p99 = percentiles(intervals)
+    return f"frame interval p50 {p50 * 1e3:.1f} ms, p99 {p99 * 1e3:.1f} ms"
+
+
+def _measure(
+    player: Player,
+    script: _Script,
+    seconds: tuple[float, float],
+    at_max: _AtMax,
+) -> tuple[LostFrames, list[float]]:
+    """Play P1, then scrub P2; returns P1's count and the frame intervals.
+
+    P2 gives up after _P2_GIVE_UP times its seconds of scrubbing: a short
+    scene turns around before the ride reaches SPUL_MAX.
+    """
+    p1_seconds, p2_seconds = seconds
+    intervals: list[float] = []
+    previous = player.step()
+    one_x: LostFrames | None = None
+    scrub_start = 0.0
+    while not player.done:
+        refresh = player.step()
+        intervals.append(refresh.t - previous.t)
+        if one_x is None:
+            if player.lost_frames.seconds >= p1_seconds:
+                one_x = copy.copy(player.lost_frames)
+                scrub_start = refresh.t
+        else:
+            script.scrub(refresh.view.frame)
+            at_max.add(refresh, previous)
+            if (
+                at_max.seconds >= p2_seconds
+                or refresh.t - scrub_start >= _P2_GIVE_UP * p2_seconds
+            ):
+                break
+        previous = refresh
+    return one_x or copy.copy(player.lost_frames), intervals
+
+
+def _pick(infos: Sequence[SceneInfo], scene_id: str | None) -> SceneInfo:
+    if scene_id is None:
+        if not infos:
+            raise ValueError("no scene to bench")
+        return max(infos, key=lambda s: s.frame_count)
+    info = next((s for s in infos if s.id == scene_id), None)
+    if info is None:
+        raise ValueError(f"no scene {scene_id}")
+    return info

@@ -573,8 +573,10 @@ def test_e6_service_screen_shows_scene_count_and_status_lines():
     assert (view.preview, view.overlay, view.paused) == (None, None, False)
 
 
-@pytest.mark.parametrize("button", [BACK, FORWARD, PREV, NEXT])
-def test_e6_any_button_but_play_closes_service_and_does_nothing_else(button):
+@pytest.mark.parametrize("button", [BACK, PREV, NEXT])
+def test_e6_any_button_but_play_and_forward_closes_service_and_nothing_else(
+    button,
+):
     director, _ = make(scene("a"), scene("b"))
     tap(director, PLAY, 1.0)
     t = open_service(director, 10.0)
@@ -588,16 +590,18 @@ def test_e6_any_button_but_play_closes_service_and_does_nothing_else(button):
     assert (view.speed, view.overlay) == (FPS, None)
 
 
-def test_e6_play_in_service_mode_does_not_pause_or_close():
+@pytest.mark.parametrize("button", [PLAY, FORWARD])
+def test_e6_play_or_forward_in_service_mode_does_not_act_or_close(button):
     director, _ = make(scene("a"), scene("b"))
     tap(director, PLAY, 1.0)
     t = open_service(director, 10.0)
-    tap(director, PLAY, t + 1.0)
+    tap(director, button, t + 1.0)
 
     view = director.view(t + 2.0)
 
     assert view.service is not None
     assert view.speed == FPS
+    assert not (view.shutdown_requested or view.desktop_requested)
 
 
 @pytest.mark.parametrize(
@@ -622,6 +626,30 @@ def test_e6_play_held_service_halten_requests_shutdown(
     assert view.service.shutdown_progress == pytest.approx(progress)
     assert view.shutdown_requested is requested
     assert director.shutdown_requested is requested
+
+
+@pytest.mark.parametrize(
+    ("released_after", "t", "requested"),
+    [
+        pytest.param(None, HALTEN - 0.01, False, id="holding"),
+        pytest.param(None, HALTEN, True, id="held"),
+        pytest.param(HALTEN / 2, HALTEN, False, id="let-go-early"),
+    ],
+)
+def test_e6_e7_forward_held_service_halten_requests_the_desktop(
+    released_after, t, requested
+):
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0) + 1.0
+    press(director, FORWARD, start)
+    if released_after is not None:
+        release(director, FORWARD, start + released_after)
+
+    view = director.view(start + t)
+
+    assert view.desktop_requested is requested
+    assert director.desktop_requested is requested
+    assert not view.shutdown_requested
 
 
 @pytest.mark.parametrize(

@@ -89,6 +89,7 @@ class View:  # pylint: disable=too-many-instance-attributes
     service: ServiceView | None = None
     empty: bool = False
     shutdown_requested: bool = False
+    desktop_requested: bool = False
 
 
 def position_text(number: int, total: int) -> str:
