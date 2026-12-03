@@ -79,6 +79,7 @@ class ScriptedSource:
         self.polls = 0
         self.desktop_requested = False
         self.quit_requested = False
+        self.closed = False
 
     def initially_down(self):
         """Nothing is held at start."""
@@ -89,6 +90,10 @@ class ScriptedSource:
         edges = self.script.get(self.polls, [])
         self.polls += 1
         return [RawEvent(b, pressed, False, now) for b, pressed in edges]
+
+    def close(self):
+        """Remembers that the player closed it."""
+        self.closed = True
 
 
 def hold(button, at, frames):
@@ -281,6 +286,7 @@ def test_e6_e7_a_request_ends_the_loop_and_calls_its_action(
     assert player.done
     assert calls == expected
     assert source.polls < 3 * HALTEN_FRAMES
+    assert source.closed
 
 
 def test_p1_p2_bench_reports_pass_or_fail_lines(data_dir):

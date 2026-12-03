@@ -65,6 +65,9 @@ class InputSource(Protocol):
     def poll(self, now: float) -> list[RawEvent]:
         """The raw events since the last call."""
 
+    def close(self) -> None:
+        """Release the device; the player calls it once it closes."""
+
 
 class SceneCatalog(Protocol):
     """The director's catalog plus what the app needs (scenes.Catalog).
@@ -317,7 +320,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         return refresh
 
     def close(self) -> None:
-        """Stop the background thread and the loader, close the window.
+        """Stop the background thread, loader and source, close the window.
 
         Closing again does nothing.
         """
@@ -325,6 +328,8 @@ class Player:  # pylint: disable=too-many-instance-attributes
             return
         self._stop.set()
         self._upkeep_thread.join(_JOIN_TIMEOUT_S)
+        # Before the desktop action, which needs the buttons free (E7).
+        self._source.close()
         self._loader.close()
         self._renderer.close()
 

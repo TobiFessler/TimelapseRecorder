@@ -21,6 +21,8 @@ DEFAULT_DATA_DIR = Path("~/zeitmaschine-data")
 CONFIG_FILE = "config.toml"
 
 # The keys the Pi's gpio-key overlay sends (keycodes 30, 31, 32, 17, 18).
+# Key names give both the pygame keys (Config.keys) and the evdev codes
+# (inputs.evdev_codes), so one [keys] table configures both.
 DEFAULT_KEYS = {
     Button.BACK: "a",
     Button.PLAY: "s",
@@ -57,7 +59,8 @@ class CameraSettings:
 class Config:  # pylint: disable=too-many-instance-attributes
     """Everything the player and the recorder read at start.
 
-    keys maps pygame key codes to buttons.
+    key_names maps each button to its key's name; keys derives the pygame
+    key codes from it.
     """
 
     data_dir: Path
@@ -65,12 +68,17 @@ class Config:  # pylint: disable=too-many-instance-attributes
     params: Params = Params()
     workers: int = 3
     cache_mb: int = 512
-    keys: Mapping[int, Button] = field(
-        default_factory=lambda: _key_codes(DEFAULT_KEYS)
+    key_names: Mapping[Button, str] = field(
+        default_factory=lambda: dict(DEFAULT_KEYS)
     )
     camera: CameraSettings = CameraSettings()
     # Below this the recorder stops capturing, so the SD card never fills.
     min_free_mb: int = 500
+
+    @property
+    def keys(self) -> dict[int, Button]:
+        """pygame key codes to buttons."""
+        return _key_codes(self.key_names)
 
 
 def load_config(data_dir: Path) -> Config:
@@ -107,13 +115,15 @@ def _config(data_dir: Path, document: dict[str, Any]) -> Config:
         params = Params.from_mapping(document.get("params", {}))
     except ValueError as error:
         raise ValueError(f"params: {error}") from error
+    key_names = DEFAULT_KEYS | _buttons(document.get("keys", {}))
+    _key_codes(key_names)  # refuses unknown names and keys taken twice
     return Config(
         data_dir=data_dir,
         display=_display(display),
         params=params,
         workers=_positive_int("loader.workers", loader.get("workers", 3)),
         cache_mb=_positive_int("loader.cache_mb", loader.get("cache_mb", 512)),
-        keys=_key_codes(DEFAULT_KEYS | _buttons(document.get("keys", {}))),
+        key_names=key_names,
         camera=_camera(document.get("camera", {})),
         min_free_mb=_positive_int(
             "recorder.min_free_mb", recorder.get("min_free_mb", 500)

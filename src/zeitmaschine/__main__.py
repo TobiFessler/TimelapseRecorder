@@ -9,7 +9,7 @@ from zeitmaschine.app import Player, display_config, log_only_actions
 from zeitmaschine.bench import bench
 from zeitmaschine.config import DEFAULT_DATA_DIR, load_config
 from zeitmaschine.import_frames import import_frames
-from zeitmaschine.inputs import KeyboardSource
+from zeitmaschine.inputs import play_source
 from zeitmaschine.scenes import (
     DEFAULT_INTERVAL_S,
     MAX_INTERVAL_S,
@@ -48,7 +48,10 @@ def main(argv: list[str] | None = None) -> int:
         live_frisch_intervalle=config.params.live_frisch_intervalle,
     )
     if args.command == "play":
-        source = KeyboardSource(config.keys)
+        try:
+            source = play_source(config)
+        except ValueError as error:
+            parser.error(str(error))
         Player(config, catalog, display, source, log_only_actions()).run()
         return 0
     try:

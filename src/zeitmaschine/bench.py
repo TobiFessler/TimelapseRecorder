@@ -94,6 +94,9 @@ class _Script:
         """Nothing is held at start."""
         return set()
 
+    def close(self) -> None:
+        """Nothing to release."""
+
     def scrub(self, frame: int) -> None:
         """Hold Forward, and turn around once a ride is at a bound (Z12)."""
         if self.held is None:
