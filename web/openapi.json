@@ -58,6 +58,101 @@
         }
       }
     },
+    "/api/recording": {
+      "post": {
+        "summary": "Start Recording",
+        "description": "Start a new live scene; the one recording so far stops (L1).",
+        "operationId": "start_recording",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRecording"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recording"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Change Interval",
+        "description": "Change the live scene's capture interval; 409 if none is live.",
+        "operationId": "change_interval",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntervalChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recording"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/recording/stop": {
+      "post": {
+        "summary": "Stop Recording",
+        "description": "Stop the live scene; 409 if none is live.",
+        "operationId": "stop_recording",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recording"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "summary": "Get Health",
@@ -121,6 +216,19 @@
         "title": "DiskStatus",
         "description": "Free space on the data file system and how long it lasts."
       },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
       "Health": {
         "properties": {
           "ok": {
@@ -134,6 +242,45 @@
         ],
         "title": "Health",
         "description": "The service answers."
+      },
+      "IntervalChange": {
+        "properties": {
+          "interval_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "minimum": 1.0,
+            "title": "Interval S"
+          }
+        },
+        "type": "object",
+        "required": [
+          "interval_s"
+        ],
+        "title": "IntervalChange",
+        "description": "A new capture interval for the live scene."
+      },
+      "NewRecording": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "interval_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "minimum": 1.0,
+            "title": "Interval S"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "interval_s"
+        ],
+        "title": "NewRecording",
+        "description": "A scene to record from now on; the title is stored trimmed."
       },
       "PlayerStatus": {
         "properties": {
@@ -285,6 +432,20 @@
         "title": "RecorderStatus",
         "description": "What the recorder does, from recorder-status.json and the scenes."
       },
+      "Recording": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "Recording",
+        "description": "The scene a request started, stopped or changed."
+      },
       "Status": {
         "properties": {
           "recorder": {
@@ -408,6 +569,46 @@
         ],
         "title": "Throttled",
         "description": "The Pi's `vcgencmd get_throttled` flags: now, and since boot."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
       }
     }
   }

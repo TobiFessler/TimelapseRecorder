@@ -4,6 +4,32 @@ const injectedRtkApi = api.injectEndpoints({
     getStatus: build.query<GetStatusApiResponse, GetStatusApiArg>({
       query: () => ({ url: `/api/status` }),
     }),
+    startRecording: build.mutation<
+      StartRecordingApiResponse,
+      StartRecordingApiArg
+    >({
+      query: (queryArg) => ({
+        url: `/api/recording`,
+        method: "POST",
+        body: queryArg.newRecording,
+      }),
+    }),
+    changeInterval: build.mutation<
+      ChangeIntervalApiResponse,
+      ChangeIntervalApiArg
+    >({
+      query: (queryArg) => ({
+        url: `/api/recording`,
+        method: "PATCH",
+        body: queryArg.intervalChange,
+      }),
+    }),
+    stopRecording: build.mutation<
+      StopRecordingApiResponse,
+      StopRecordingApiArg
+    >({
+      query: () => ({ url: `/api/recording/stop`, method: "POST" }),
+    }),
     getHealth: build.query<GetHealthApiResponse, GetHealthApiArg>({
       query: () => ({ url: `/api/health` }),
     }),
@@ -13,6 +39,19 @@ const injectedRtkApi = api.injectEndpoints({
 export { injectedRtkApi as api };
 export type GetStatusApiResponse = /** status 200 Successful Response */ Status;
 export type GetStatusApiArg = void;
+export type StartRecordingApiResponse =
+  /** status 200 Successful Response */ Recording;
+export type StartRecordingApiArg = {
+  newRecording: NewRecording;
+};
+export type ChangeIntervalApiResponse =
+  /** status 200 Successful Response */ Recording;
+export type ChangeIntervalApiArg = {
+  intervalChange: IntervalChange;
+};
+export type StopRecordingApiResponse =
+  /** status 200 Successful Response */ Recording;
+export type StopRecordingApiArg = void;
 export type GetHealthApiResponse = /** status 200 Successful Response */ Health;
 export type GetHealthApiArg = void;
 export type RecorderStatus = {
@@ -67,7 +106,33 @@ export type Status = {
   system: SystemStatus;
   player: PlayerStatus;
 };
+export type Recording = {
+  id: string;
+};
+export type ValidationError = {
+  loc: (string | number)[];
+  msg: string;
+  type: string;
+  input?: any;
+  ctx?: object;
+};
+export type HttpValidationError = {
+  detail?: ValidationError[];
+};
+export type NewRecording = {
+  title: string;
+  interval_s: number;
+};
+export type IntervalChange = {
+  interval_s: number;
+};
 export type Health = {
   ok: boolean;
 };
-export const { useGetStatusQuery, useGetHealthQuery } = injectedRtkApi;
+export const {
+  useGetStatusQuery,
+  useStartRecordingMutation,
+  useChangeIntervalMutation,
+  useStopRecordingMutation,
+  useGetHealthQuery,
+} = injectedRtkApi;

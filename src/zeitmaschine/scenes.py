@@ -995,15 +995,7 @@ def update_scene_meta(scene_dir: Path, **changes: Any) -> SceneMeta:
     if "title" in changes and not changes["title"].strip():
         raise ValueError("title is empty")
     if "interval_s" in changes:
-        try:
-            interval_s = changes["interval_s"] = float(changes["interval_s"])
-        except OverflowError:  # a JSON int too large for a float
-            raise ValueError("interval_s is too large") from None
-        if not MIN_INTERVAL_S <= interval_s <= MAX_INTERVAL_S:
-            raise ValueError(
-                f"interval_s must be {MIN_INTERVAL_S} to {MAX_INTERVAL_S} s:"
-                f" {interval_s}"
-            )
+        changes["interval_s"] = _checked_interval(changes["interval_s"])
     # Resolved, as the parent of a relative path like "a" is not the data dir.
     with lock_file(scene_dir.resolve().parent.parent / META_LOCK):
         meta = replace(read_scene_meta(scene_dir / SCENE_FILE), **changes)
@@ -1011,18 +1003,23 @@ def update_scene_meta(scene_dir: Path, **changes: Any) -> SceneMeta:
     return meta
 
 
-def set_scene_order(data_dir: Path, ids: Sequence[str]) -> None:
+def set_scene_order(
+    data_dir: Path, ids: Sequence[str], listed: Sequence[str] | None = None
+) -> None:
     """Number the scenes 1, 2, … in the order of ids (L1).
 
     ids must hold each scene the catalog lists, hidden ones included,
     exactly once, else ValueError: a scene left out would keep an old
-    number among the new ones. Listed before taking the lock, as reading
-    every frame takes a while and the recorder must not wait for it.
+    number among the new ones. listed: those ids from a catalog the caller
+    just refreshed, which spares reading every frame again; without it a
+    new catalog lists them. Listed before taking the lock either way, as
+    reading every frame takes a while and the recorder must not wait.
     """
-    listed = {
-        info.id for info in Catalog(data_dir, include_hidden=True).scenes()
-    }
-    if len(set(ids)) != len(ids) or set(ids) != listed:
+    if listed is None:
+        listed = [
+            info.id for info in Catalog(data_dir, include_hidden=True).scenes()
+        ]
+    if len(set(ids)) != len(ids) or set(ids) != set(listed):
         raise ValueError(
             f"order must name each scene once: {sorted(listed)},"
             f" got {list(ids)}"
@@ -1040,26 +1037,12 @@ def stop_live(data_dir: Path) -> str | None:
 
     That is the one pick_live() chooses, as recorder and catalog do (L1).
     """
-    mtimes = {}
     with lock_file(data_dir / META_LOCK):
-        try:
-            folders = sorted((data_dir / SCENES_DIR).iterdir())
-        except FileNotFoundError:
-            folders = []  # no scene was ever made
-        for scene_dir in folders:
-            if scene_dir.name.startswith("."):
-                continue
-            try:
-                meta = read_scene_meta(scene_dir / SCENE_FILE)
-            except SceneError:
-                continue  # not a scene the catalog loads, so not live either
-            if not meta.live:
-                continue
-            sig = _signature(scene_dir / FRAMES_FILE)
-            mtimes[scene_dir.name] = 0.0 if sig is None else sig.mtime_ns / 1e9
+        live = _flagged_live(data_dir)
+        for scene_dir, meta, _ in live.values():
             write_scene_meta(scene_dir, replace(meta, live=False))
             logger.info("scene %s is no longer live", scene_dir.name)
-    return pick_live(mtimes)
+    return pick_live({name: mtime for name, (_, _, mtime) in live.items()})
 
 
 def live_scenes(data_dir: Path) -> list[tuple[Path, SceneMeta]]:
@@ -1136,3 +1119,60 @@ def new_scene(
                 logger.info("scene %s is no longer live", other.name)
         write_scene_meta(scene_dir, replace(meta, live=True))
         return scene_dir.name
+
+
+def retime_live(data_dir: Path, interval_s: float) -> str | None:
+    """Set the recording scene's capture interval; its id, None if none.
+
+    Picked and written under one lock: a scene that stops being live
+    meanwhile (L1) never gets the interval meant for the recording one.
+    """
+    interval_s = _checked_interval(interval_s)
+    with lock_file(data_dir / META_LOCK):
+        live = _flagged_live(data_dir)
+        scene_id = pick_live(
+            {name: mtime for name, (_, _, mtime) in live.items()}
+        )
+        if scene_id is None:
+            return None
+        scene_dir, meta, _ = live[scene_id]
+        write_scene_meta(scene_dir, replace(meta, interval_s=interval_s))
+    return scene_id
+
+
+def _flagged_live(data_dir: Path) -> dict[str, tuple[Path, SceneMeta, float]]:
+    """Each scene flagged live: folder, meta and frames.csv mtime.
+
+    Call it holding the meta lock, so what it read is still true.
+    """
+    live = {}
+    try:
+        folders = sorted((data_dir / SCENES_DIR).iterdir())
+    except FileNotFoundError:
+        folders = []  # no scene was ever made
+    for scene_dir in folders:
+        if scene_dir.name.startswith("."):
+            continue
+        try:
+            meta = read_scene_meta(scene_dir / SCENE_FILE)
+        except SceneError:
+            continue  # not a scene the catalog loads, so not live either
+        if meta.live:
+            sig = _signature(scene_dir / FRAMES_FILE)
+            mtime = 0.0 if sig is None else sig.mtime_ns / 1e9
+            live[scene_dir.name] = (scene_dir, meta, mtime)
+    return live
+
+
+def _checked_interval(interval_s: float) -> float:
+    """interval_s as a float within bounds, else ValueError."""
+    try:
+        interval_s = float(interval_s)
+    except OverflowError:  # a JSON int too large for a float
+        raise ValueError("interval_s is too large") from None
+    if not MIN_INTERVAL_S <= interval_s <= MAX_INTERVAL_S:
+        raise ValueError(
+            f"interval_s must be {MIN_INTERVAL_S} to {MAX_INTERVAL_S} s:"
+            f" {interval_s}"
+        )
+    return interval_s

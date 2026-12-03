@@ -2,6 +2,8 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { RecordingControls } from "@/features/recording/RecordingControls";
+import { formatInterval } from "@/features/recording/interval";
 import { type Status, useGetStatusQuery } from "@/shared/api/generated";
 import {
   type Label,
@@ -32,7 +34,13 @@ const ERROR_TIME = new Intl.DateTimeFormat("de-DE", {
 
 export function StatusPage() {
   const { data, isError } = useGetStatusQuery();
-  if (data) return <StatusView status={data} />;
+  if (data) {
+    return (
+      <StatusView status={data}>
+        <RecordingControls recorder={data.recorder} />
+      </StatusView>
+    );
+  }
   return (
     <p className="py-4 text-muted-foreground">
       {isError ? "Status nicht erreichbar." : "Lade Status …"}
@@ -40,7 +48,14 @@ export function StatusPage() {
   );
 }
 
-export function StatusView({ status }: { status: Status }) {
+/** children: the recording controls, which need the store. */
+export function StatusView({
+  status,
+  children,
+}: {
+  status: Status;
+  children?: ReactNode;
+}) {
   const { recorder, disk, system, player } = status;
   const warning = throttleWarning(system.throttled);
   const note = throttleNote(system.throttled);
@@ -51,9 +66,14 @@ export function StatusView({ status }: { status: Status }) {
           <CardTitle>Recorder</CardTitle>
           <StateBadge label={recorderLabel(recorder)} />
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
           <dl className="space-y-2">
             <Row term="Szene">{recorder.live_scene_title ?? "keine"}</Row>
+            {recorder.interval_s !== null && (
+              <Row term="Intervall" mono>
+                {formatInterval(recorder.interval_s)}
+              </Row>
+            )}
             <Row term="Letzte Aufnahme" mono>
               {recorder.last_capture_age_s === null
                 ? "noch keine"
@@ -70,6 +90,7 @@ export function StatusView({ status }: { status: Status }) {
               </Row>
             )}
           </dl>
+          {children}
         </CardContent>
       </Card>
 

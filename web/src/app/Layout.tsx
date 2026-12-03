@@ -1,6 +1,7 @@
 import { cn } from "cn";
 import { Activity, Camera, Film, Settings } from "lucide-react";
 import { NavLink, Outlet } from "react-router";
+import { Toaster } from "@/components/ui/sonner";
 import { useConnection } from "@/shared/api/events";
 
 const TABS = [
@@ -40,6 +41,8 @@ export function Layout() {
           ))}
         </div>
       </nav>
+      {/* At the top: the tab bar covers the bottom. */}
+      <Toaster position="top-center" />
     </div>
   );
 }

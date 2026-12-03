@@ -17,6 +17,7 @@ from zeitmaschine.director import FrameTime
 from zeitmaschine.recorder import Machine, Recorder
 from zeitmaschine.scenes import (
     FRAMES_FILE,
+    META_LOCK,
     SCENE_FILE,
     SCENES_DIR,
     VERSION_FILE,
@@ -28,9 +29,11 @@ from zeitmaschine.scenes import (
     create_frames_file,
     live_scenes,
     load_scene,
+    lock_file,
     new_scene,
     next_index,
     read_scene_meta,
+    retime_live,
     set_scene_order,
     stop_live,
     update_scene_meta,
@@ -806,3 +809,44 @@ def test_l1_stop_live_stops_every_live_scene_and_names_the_recording_one(
         os.utime(data_dir / SCENES_DIR / slug / FRAMES_FILE, (mtime, mtime))
     assert stop_live(data_dir) == recording
     assert live_scenes(data_dir) == []
+
+
+@pytest.mark.parametrize(
+    "live, retimed", [([], None), (["a"], "a")], ids=["none", "one"]
+)
+def test_retime_live_changes_only_the_live_scenes_interval(
+    data_dir, live, retimed
+):
+    for slug in ("a", "b"):
+        make_scene(
+            data_dir, slug, replace(META, live=slug in live), frames=[timed(0)]
+        )
+    assert retime_live(data_dir, 60.0) == retimed
+    assert [
+        read_scene_meta(data_dir / SCENES_DIR / slug / SCENE_FILE).interval_s
+        for slug in ("a", "b")
+    ] == [60.0 if retimed else 10.0, 10.0]
+
+
+def test_l1_retime_live_retimes_the_scene_live_when_it_gets_the_lock(
+    data_dir,
+):
+    make_scene(data_dir, "alt", replace(META, live=True), frames=[timed(0)])
+    retimed = []
+    with lock_file(data_dir / META_LOCK):
+        thread = threading.Thread(
+            target=lambda: retimed.append(retime_live(data_dir, 60.0))
+        )
+        thread.start()
+        thread.join(0.5)
+        assert thread.is_alive()  # waiting for the lock
+        # A start from another phone meanwhile, as new_scene() does it.
+        alt_dir = data_dir / SCENES_DIR / "alt"
+        write_scene_meta(alt_dir, META)
+        make_scene(data_dir, "neu", replace(META, live=True))
+    thread.join()
+
+    assert retimed == ["neu"]
+    assert read_scene_meta(alt_dir / SCENE_FILE).interval_s == 10.0
+    neu = read_scene_meta(data_dir / SCENES_DIR / "neu" / SCENE_FILE)
+    assert neu.interval_s == 60.0

@@ -14,8 +14,10 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -24,7 +26,7 @@ from starlette.responses import Response
 from starlette.types import Scope
 
 from zeitmaschine.config import Config
-from zeitmaschine.web import events, status
+from zeitmaschine.web import events, recording, status
 from zeitmaschine.web.events import STATUS_PERIOD_S, EventHub
 from zeitmaschine.web.status import StatusReader
 from zeitmaschine.web.system import System
@@ -80,9 +82,25 @@ def create_app(
         # Operation ids become the frontend's hook names (getStatus).
         generate_unique_id_function=_route_name,
     )
+    app.state.config = config
     app.state.hub = hub
     app.include_router(status.router)
     app.include_router(events.router)
+    app.include_router(recording.router)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(
+        _: Request, error: RequestValidationError
+    ) -> JSONResponse:
+        # As FastAPI's own, but without echoing each bad input: a NaN or
+        # infinity from the body cannot be written back as JSON (a 500).
+        errors = [
+            {key: value for key, value in item.items() if key != "input"}
+            for item in error.errors()
+        ]
+        return JSONResponse(
+            status_code=422, content={"detail": jsonable_encoder(errors)}
+        )
 
     @app.get("/api/health")
     async def get_health() -> Health:

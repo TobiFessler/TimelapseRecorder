@@ -61,7 +61,7 @@ process. Through the safe scene-meta writers in `scenes.py` (each under
   `interval_s`, and `live = false` only;
 - `set_scene_order`: `order` 1..n over all scenes;
 - `stop_live`: `live = false` on every live scene;
-- `recorder.new_scene()`: a new live scene (L1).
+- `scenes.new_scene()`: a new live scene (L1).
 
 The player picks the changes up on its catalog refresh. `hidden` and the
 writers come from zm/5-web step 5.1 (666769e); zm/5-service carries them by

@@ -25,7 +25,7 @@ SYSTEM_PERIOD_S = 5.0
 _NOTHING = object()
 
 
-class EventHub:
+class EventHub:  # pylint: disable=too-many-instance-attributes
     """The latest value of each event, and the clients waiting for changes.
 
     Clients are woken through one asyncio.Event each, and each sends what
@@ -45,6 +45,9 @@ class EventHub:
         self._system_status: SystemStatus | None = None
         self._latest: dict[str, Any] = {}
         self._closing = False
+        # The reader is not thread-safe; the poller and refresh_status()
+        # take turns.
+        self._status_lock = asyncio.Lock()
         self.clients: set[asyncio.Event] = set()
 
     def latest(self, name: str) -> Any:
@@ -92,6 +95,14 @@ class EventHub:
                 # One bad read must not end the stream for every client.
                 logger.exception("status poll failed")
 
+    async def refresh_status(self) -> None:
+        """Poll the status now, so phones see a change without waiting."""
+        try:
+            await self._poll_status()
+        except Exception:  # pylint: disable=broad-exception-caught
+            # The change is made; the next poll will show it.
+            logger.exception("status poll failed")
+
     async def stream(self) -> AsyncIterable[ServerSentEvent]:
         """A client's events until it disconnects or the hub closes."""
         wake = asyncio.Event()
@@ -109,8 +120,11 @@ class EventHub:
             self.clients.discard(wake)
 
     async def _poll_status(self) -> None:
-        status = await asyncio.to_thread(self._reader.read, self._system_status)
-        self.publish("status", status)
+        async with self._status_lock:
+            status = await asyncio.to_thread(
+                self._reader.read, self._system_status
+            )
+            self.publish("status", status)
 
 
 router = APIRouter(prefix="/api")
