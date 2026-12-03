@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PY_PATHS=(src tests)
+PY_PATHS=(src tests tools)
 
 usage() {
     echo "usage: $0 {init|run|test|test-slow|lint|fmt} [args...]" >&2
