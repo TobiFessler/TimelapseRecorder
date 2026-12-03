@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Provider } from "react-redux";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { makeStore } from "@/app/store";
 import { fakeServer, json } from "@/test/server";
@@ -10,6 +11,7 @@ const INFO = {
   version: "0.1.0 (abc1234)",
   host_name: "zeitmaschine",
   addresses: ["192.168.1.20", "fd00::20"],
+  buttons: [],
 };
 
 /** power: how the server answers a power action. */
@@ -21,7 +23,9 @@ function renderPage(
   );
   render(
     <Provider store={makeStore()}>
-      <SystemPage />
+      <MemoryRouter>
+        <SystemPage />
+      </MemoryRouter>
     </Provider>,
   );
   const powerRequests = () =>
@@ -42,11 +46,22 @@ describe("system page", () => {
 
     expect(await screen.findByText("0.1.0 (abc1234)")).not.toBeNull();
     expect(screen.queryByText("zeitmaschine")).not.toBeNull();
-    const links = screen.getAllByRole("link").map((a) => a.textContent);
+    const links = screen
+      .getAllByRole("link")
+      .filter((a) => a.getAttribute("href")?.startsWith("http"))
+      .map((a) => a.textContent);
     expect(links).toEqual([
       expect.stringMatching(/^http:\/\/192\.168\.1\.20[:/]/),
       expect.stringMatching(/^http:\/\/\[fd00::20\][:/]/),
     ]);
+  });
+
+  it("leads to the guide from a row at the top", () => {
+    renderPage();
+
+    const row = screen.getByRole("link", { name: "Anleitung" });
+    expect(row.getAttribute("href")).toBe("/system/anleitung");
+    expect(screen.getAllByRole("link")[0]).toBe(row);
   });
 
   it.each(ACTIONS)(

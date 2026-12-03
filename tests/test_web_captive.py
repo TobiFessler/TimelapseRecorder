@@ -40,6 +40,7 @@ def make_app(data_dir, static_dir):
         FakeSystem(),
         static_dir=static_dir,
         status_period_s=3600.0,
+        boot_config=data_dir / "none",
     )
 
 

@@ -24,14 +24,19 @@ def web(data_dir, *, system=None, static_dir=None, **options):
     """A running app over data_dir; options go to create_app.
 
     Unless options set status_period_s, the poller never ticks by itself:
-    a change seen after a request was published by the request.
+    a change seen after a request was published by the request. Unless
+    they set boot_config, there is no config.txt, as on the Mac.
     """
     write_data_version(data_dir)
+    defaults = {
+        "status_period_s": 3600.0,
+        "boot_config": data_dir / "no-config.txt",
+    }
     app = create_app(
         Config(data_dir),
         system or FakeSystem(),
         static_dir=static_dir or data_dir / "no-static",
-        **{"status_period_s": 3600.0} | options,
+        **defaults | options,
     )
     with TestClient(app, **OWN_PAGE) as client:
         yield client

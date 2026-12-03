@@ -21,18 +21,72 @@ def test_system_names_version_host_and_addresses(tmp_path):
     with web(tmp_path, system=system) as client:
         response = client.get("/api/system")
 
-    assert response.json() == {
+    body = response.json()
+    buttons = body.pop("buttons")
+    assert body == {
         "version": "0.1.0 (abc1234)",
         "host_name": socket.gethostname(),
         "addresses": ["192.168.1.20", "fd00::20"],
+        "config_txt": "missing",
     }
+    assert len(buttons) == 5
+
+
+def test_5_7c_system_names_the_button_pins_from_config_txt(tmp_path):
+    config_txt = tmp_path / "config.txt"
+    config_txt.write_text(
+        "[all]\ndtoverlay=gpio-key,gpio=18,keycode=18,label=e\n",
+        encoding="utf-8",
+    )
+
+    with web(tmp_path, boot_config=config_txt) as client:
+        buttons = client.get("/api/system").json()["buttons"]
+
+    assert buttons[-1] == {
+        "button": "next",
+        "symbol": "▶|",
+        "name": "Nächste",
+        "gpio": 18,
+        "keycode": 18,
+        "in_config": True,
+    }
+    assert [b["in_config"] for b in buttons] == [False] * 4 + [True]
+
+
+def test_5_7c_system_falls_back_without_config_txt(tmp_path):
+    with web(tmp_path, boot_config=tmp_path / "missing.txt") as client:
+        buttons = client.get("/api/system").json()["buttons"]
+
+    assert [(b["symbol"], b["gpio"], b["in_config"]) for b in buttons] == [
+        ("◀◀", 2, False),
+        ("▶/❚❚", 3, False),
+        ("▶▶", 4, False),
+        ("|◀", 17, False),
+        ("▶|", 27, False),
+    ]
+
+
+def test_5_7c_system_tells_an_unreadable_config_txt_from_a_missing_one(
+    tmp_path,
+):
+    # A directory: unreadable even for root, as tests may run on CI.
+    with web(tmp_path, boot_config=tmp_path) as client:
+        body = client.get("/api/system").json()
+
+    assert body["config_txt"] == "unreadable"
+    assert [b["in_config"] for b in body["buttons"]] == [False] * 5
 
 
 @pytest.mark.parametrize("action", ["shutdown", "reboot"])
 def test_power_action_runs_once_after_the_response(tmp_path, action):
     write_data_version(tmp_path)
     system = FakeSystem()
-    app = create_app(Config(tmp_path), system, static_dir=tmp_path / "none")
+    app = create_app(
+        Config(tmp_path),
+        system,
+        static_dir=tmp_path / "none",
+        boot_config=tmp_path / "none",
+    )
 
     async def note_response_sent(scope, receive, send):
         async def spy(message):

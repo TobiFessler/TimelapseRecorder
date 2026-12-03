@@ -20,6 +20,8 @@ from typing import Protocol
 from fastapi import APIRouter, BackgroundTasks, Request
 from pydantic import BaseModel, Field
 
+from zeitmaschine.web.buttons import ButtonPin, ConfigTxtState, read_buttons
+
 logger = logging.getLogger(__name__)
 
 _THERMAL_ZONE = Path("/sys/class/thermal/thermal_zone0/temp")
@@ -217,13 +219,22 @@ def _power(action: str) -> None:
 
 
 class SystemInfo(BaseModel):
-    """How to find the machine on the network, and what runs on it."""
+    """How to find the machine on the network, what runs on it, and how
+    its buttons are wired."""
 
     version: str = Field(description="Package version and git commit")
     host_name: str
     addresses: list[str] = Field(
         description="IPv4 and IPv6 addresses for a phone's browser;"
         " without loopback and link-local"
+    )
+    buttons: list[ButtonPin] = Field(
+        description="The five arcade buttons in machine order, with the"
+        " GPIO config.txt names for each"
+    )
+    config_txt: ConfigTxtState = Field(
+        description="Whether /boot/firmware/config.txt was read, is"
+        " missing, or exists but could not be read"
     )
 
 
@@ -232,15 +243,21 @@ router = APIRouter(prefix="/api/system")
 
 @router.get("")
 async def get_system(request: Request) -> SystemInfo:
-    """Version, host name and addresses."""
+    """Version, host name, addresses and the buttons' pins."""
     system: System = request.app.state.system
-    return await asyncio.to_thread(
-        lambda: SystemInfo(
+    boot_config: Path = request.app.state.boot_config
+
+    def info() -> SystemInfo:
+        buttons, config_txt = read_buttons(boot_config)
+        return SystemInfo(
             version=system.version(),
             host_name=socket.gethostname(),
             addresses=system.addresses(),
+            buttons=buttons,
+            config_txt=config_txt,
         )
-    )
+
+    return await asyncio.to_thread(info)
 
 
 # After the response, so the phone learns the action was taken before the

@@ -32,6 +32,7 @@ from zeitmaschine.config import Config
 from zeitmaschine.scenes import Catalog
 from zeitmaschine.web import camera, captive, events, recording, scenes, status
 from zeitmaschine.web import system as system_api
+from zeitmaschine.web.buttons import BOOT_CONFIG
 from zeitmaschine.web.events import STATUS_PERIOD_S, EventHub
 from zeitmaschine.web.status import StatusReader
 from zeitmaschine.web.system import System
@@ -52,15 +53,17 @@ PLACEHOLDER = """<!doctype html>
 """
 
 
-def create_app(
+def create_app(  # pylint: disable=too-many-arguments
     config: Config,
     system: System,
     *,
     static_dir: Path = STATIC_DIR,
     status_period_s: float = STATUS_PERIOD_S,
     clock: Callable[[], float] = time.time,
+    boot_config: Path = BOOT_CONFIG,
 ) -> FastAPI:
-    """The app; clock is the machine's wall clock, injected for tests."""
+    """The app; clock is the machine's wall clock and boot_config the Pi's
+    config.txt with the buttons' pins, both injected for tests."""
     # One catalog for status, scene list and thumbnails, refreshed by the
     # poller; hidden scenes are listed here (S11).
     catalog = Catalog(config.data_dir, wall_clock=clock, include_hidden=True)
@@ -96,6 +99,7 @@ def create_app(
     app.state.config = config
     app.state.clock = clock
     app.state.system = system
+    app.state.boot_config = boot_config
     app.state.hub = hub
     app.state.catalog = catalog
     app.state.thumbs = Thumbs()

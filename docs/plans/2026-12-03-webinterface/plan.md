@@ -78,6 +78,7 @@ pass on the Pi.
 | 16 | Stop recording = `live = false` on the live scene; resuming a stopped scene is not offered in P1; stop, shutdown and reboot ask for confirmation | Keeps L1 simple; the confirmation guards against a mis-tap | lead |
 | 17 | Phones joining the Pi's hotspot get the web interface as a captive portal: known probe paths redirect to it. Page GETs under a foreign host name redirect to the local address; /api answers 403 to a foreign Host | The user chose this knowing that phones then see the hotspot as 'no internet' and Android may send traffic over mobile data. The DNS wildcard that sends the probes to the Pi comes from zm/5-service | user + lead |
 | 18 | Drag & drop reorder with `@dnd-kit/react` by a handle replaces decision 12; the recorder card with its controls moves to the Szenen tab | User's choice after trying it on the phone | user |
+| 19 | A guide page (Anleitung) as a sub-page of System at `/system/anleitung`, reached by a row at the top of the System page; the tab bar keeps four tabs and System stays marked. The button pins come from config.txt on the device, with the defaults as fallback | The guide is rarely needed during operation; ▶\| is still open (GPIO 18 or 27), so the page shows the pins the Pi actually uses | user |
 
 ## Models
 
@@ -480,6 +481,78 @@ the rebase); step 5.9 none (mechanical).
 - Review: one round; a delta round only if a fix changes behaviour.
 - Mechanical: no
 
+### Step 5.7c: Guide page (Anleitung)
+
+- Goal: the team wires the five buttons to the right pins and knows how
+  to operate the machine, from the phone (decision 19).
+- Files: `src/zeitmaschine/web/buttons.py` (config.txt parser),
+  `src/zeitmaschine/web/system.py` (`buttons` in `SystemInfo`),
+  `src/zeitmaschine/web/app.py` (`boot_config` for `create_app`),
+  `web/openapi.json`, regenerated API, `web/src/features/guide/`,
+  `web/src/features/system/SystemPage.tsx` (entry row),
+  `web/src/app/router.tsx`, `static/`, `tests/test_web_buttons.py`,
+  `tests/test_web_system.py`, `tests/web_helpers.py`.
+- Interfaces: `GET /api/system` gains `buttons`, the five buttons in
+  machine order, each `{button, symbol, name, gpio, keycode, in_config}`.
+  The web service reads `/boot/firmware/config.txt` (path injectable as
+  `create_app(boot_config=…)`) in a thread: active `dtoverlay=gpio-key`
+  lines with `gpio=` and `keycode=`; keycodes 30/31/32/17/18 map to
+  ◀◀, ▶/❚❚, ▶▶, |◀, ▶|. Commented lines, other overlays, lines without
+  both parameters and other keycodes are skipped; extra parameters
+  (`label=e`) are ignored; with two lines for one key the first counts.
+  Each button without a line falls back alone to the default of
+  `deploy/config-txt.block` with `NEXT_GPIO=27` (2/3/4/17/27) and has
+  `in_config = false`; a missing or unreadable file gives all five
+  defaults. `[section]` filters are not evaluated.
+- Frontend/Behaviour:
+  - Route `/system/anleitung`; an entry row at the top of the System page
+    (`BookOpen`, „Anleitung“, `ChevronRight`), the whole row a link with a
+    visible focus ring. The page reads only `getSystem` and takes its
+    back link as a prop, so moving it into a tab of its own touches only
+    the router and Layout (and drops the entry row).
+  - Board illustration: a simplified top view of the Pi 4B as inline SVG,
+    no photo or copied artwork, with the positions of the official
+    mechanical drawing (RP-008343), turned 90° clockwise: header on the
+    right, USB and LAN pointing down, USB-C, HDMI and audio on the left,
+    microSD (underside) dashed at the top. Labels USB, LAN, Strom USB-C,
+    HDMI, microSD unten. The header is highlighted in amber, its pins in
+    the diagram's colours; one sentence says how to lay the Pi down.
+  - Pinout: the 2 × 20 header as inline SVG from a data table (gpiozero
+    `pinout`, Pi 4B), in the same orientation as the board: pin 1 (3V3,
+    inner row) top left, pin 2 (5V, edge row) top right. Each pin with
+    its number and BCM name; the button GPIOs with symbol and name; GND,
+    3V3 and 5V in their own colours, all other pins dimmed; a legend; a
+    table Taste / GPIO / Pin; the pins as a list for screen readers. No
+    square pad is mentioned: no official source states one.
+  - Notice „Standardbelegung, auf diesem Gerät nicht gefunden.“ when no
+    line was found; „Teilweise Standardbelegung: …“ naming the buttons
+    that fell back, which the table marks „(Standard)“.
+  - Wiring text: each button between its GPIO and any GND pin; no
+    resistor, the overlay switches on the internal pull-up and reacts
+    active-low; GPIO 2 and 3 have fixed 1.8 kΩ pull-ups (findings); the
+    12 V button LEDs are not connected to the Pi.
+  - „Tasten im Normalbetrieb“ (from interaction.md sections 3–5) and
+    „Servicemodus“ (from E6/E7 on `zm/5-service`) as compact term/text
+    lists in the display's symbols.
+- Acceptance criteria: the page shows the pins config.txt names, so ▶| on
+  GPIO 18 shows 18 (pin 12); without config.txt it shows the defaults and
+  says so; both drawings fit 360–430 px without horizontal scrolling with
+  legible pin numbers and BCM names; `./tool.sh lint` (incl. the
+  freshness check) stays green.
+- Tests: pytest, table-driven: active lines, NEXT on 18, commented lines,
+  missing and unreadable file → fallback, a partial set, extra parameters
+  and spaces, other overlays and unknown keycodes, hex values, a key
+  twice; the route with an injected config.txt. vitest: the page renders
+  the pins from the API (27 and 18), the fallback and partial notices,
+  pin 1 top left and pin 2 top right from the data and in both drawings,
+  the back link, the entry row links to `/system/anleitung`. No SVG
+  snapshot.
+- For step 5.8: a test that the fallback table equals
+  `deploy/config-txt.block` with `NEXT_GPIO=27`; compare the
+  Servicemodus text with the final E6/E7 after the rebase.
+- Review: one round; a delta round only if a fix changes behaviour.
+- Mechanical: no
+
 ### Step 5.8: Deployment on the Pi (after M4)
 
 - Precondition: the lead reports M4 accepted. The orchestrator rebases
@@ -499,7 +572,13 @@ the rebase); step 5.9 none (mechanical).
   web health check rolls back like a failing player; the player's health
   check is unchanged; `shellcheck` clean if available.
 - Tests: PATH-stub harness of M4 extended: install order, unit and polkit
-  file content, update with web health check pass and fail.
+  file content, update with web health check pass and fail. From step
+  5.7c: a test that the guide's fallback pins (`web/buttons.py`
+  `DEFAULTS`) equal `deploy/config-txt.block` rendered with
+  `NEXT_GPIO=27`.
+- Check from step 5.7c: compare the guide's Servicemodus text
+  (`web/src/features/guide/GuidePage.tsx`) with the final E6/E7 after the
+  rebase and adjust it.
 - Mechanical: no
 
 ### Step 5.9: Docs

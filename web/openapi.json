@@ -341,7 +341,7 @@
     "/api/system": {
       "get": {
         "summary": "Get System",
-        "description": "Version, host name and addresses.",
+        "description": "Version, host name, addresses and the buttons' pins.",
         "operationId": "get_system",
         "responses": {
           "200": {
@@ -413,6 +413,57 @@
   },
   "components": {
     "schemas": {
+      "ButtonPin": {
+        "properties": {
+          "button": {
+            "type": "string",
+            "enum": [
+              "back",
+              "play",
+              "forward",
+              "prev",
+              "next"
+            ],
+            "title": "Button"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol",
+            "description": "As on the display, e.g. ◀◀"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "German name, e.g. Zurück"
+          },
+          "gpio": {
+            "type": "integer",
+            "title": "Gpio",
+            "description": "BCM GPIO number"
+          },
+          "keycode": {
+            "type": "integer",
+            "title": "Keycode",
+            "description": "Linux key code the overlay sends"
+          },
+          "in_config": {
+            "type": "boolean",
+            "title": "In Config",
+            "description": "True: read from config.txt on this machine; false: no line found there, gpio is the default"
+          }
+        },
+        "type": "object",
+        "required": [
+          "button",
+          "symbol",
+          "name",
+          "gpio",
+          "keycode",
+          "in_config"
+        ],
+        "title": "ButtonPin",
+        "description": "One arcade button and the GPIO it is wired to."
+      },
       "DiskStatus": {
         "properties": {
           "free_mb": {
@@ -969,16 +1020,36 @@
             "type": "array",
             "title": "Addresses",
             "description": "IPv4 and IPv6 addresses for a phone's browser; without loopback and link-local"
+          },
+          "buttons": {
+            "items": {
+              "$ref": "#/components/schemas/ButtonPin"
+            },
+            "type": "array",
+            "title": "Buttons",
+            "description": "The five arcade buttons in machine order, with the GPIO config.txt names for each"
+          },
+          "config_txt": {
+            "type": "string",
+            "enum": [
+              "read",
+              "missing",
+              "unreadable"
+            ],
+            "title": "Config Txt",
+            "description": "Whether /boot/firmware/config.txt was read, is missing, or exists but could not be read"
           }
         },
         "type": "object",
         "required": [
           "version",
           "host_name",
-          "addresses"
+          "addresses",
+          "buttons",
+          "config_txt"
         ],
         "title": "SystemInfo",
-        "description": "How to find the machine on the network, and what runs on it."
+        "description": "How to find the machine on the network, what runs on it, and how\nits buttons are wired."
       },
       "SystemStatus": {
         "properties": {

@@ -225,12 +225,29 @@ export type Preview = {
   /** Counts the preview pictures; changes with each new one */
   preview_index: number | null;
 };
+export type ButtonPin = {
+  button: "back" | "play" | "forward" | "prev" | "next";
+  /** As on the display, e.g. ◀◀ */
+  symbol: string;
+  /** German name, e.g. Zurück */
+  name: string;
+  /** BCM GPIO number */
+  gpio: number;
+  /** Linux key code the overlay sends */
+  keycode: number;
+  /** True: read from config.txt on this machine; false: no line found there, gpio is the default */
+  in_config: boolean;
+};
 export type SystemInfo = {
   /** Package version and git commit */
   version: string;
   host_name: string;
   /** IPv4 and IPv6 addresses for a phone's browser; without loopback and link-local */
   addresses: string[];
+  /** The five arcade buttons in machine order, with the GPIO config.txt names for each */
+  buttons: ButtonPin[];
+  /** Whether /boot/firmware/config.txt was read, is missing, or exists but could not be read */
+  config_txt: "read" | "missing" | "unreadable";
 };
 export type Health = {
   ok: boolean;

@@ -1,4 +1,6 @@
+import { BookOpen, ChevronRight } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -26,6 +28,7 @@ export function SystemPage() {
   const { data, isError } = useGetSystemQuery();
   return (
     <div className="space-y-4">
+      <GuideRow />
       {data ? (
         <SystemCard info={data} />
       ) : (
@@ -35,6 +38,23 @@ export function SystemPage() {
       )}
       <PowerCard />
     </div>
+  );
+}
+
+/** The way to the guide: pins, wiring and how the buttons work. */
+function GuideRow() {
+  return (
+    <Link
+      to="/system/anleitung"
+      className="flex min-h-11 items-center gap-3 rounded-xl bg-card p-4 text-sm ring-1 ring-foreground/10 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      <BookOpen className="size-5 shrink-0 text-primary" aria-hidden />
+      <span className="flex-1 font-heading text-base">Anleitung</span>
+      <ChevronRight
+        className="size-5 shrink-0 text-muted-foreground"
+        aria-hidden
+      />
+    </Link>
   );
 }
 
