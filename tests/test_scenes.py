@@ -670,6 +670,17 @@ def test_s11_scene_hidden_at_runtime_leaves_and_rejoins_the_catalog(data_dir):
     assert ids(catalog) == ["shown", "toggled"]
 
 
+def test_s6_title_and_description_changed_from_the_web_reach_the_player(
+    data_dir,
+):
+    scene_dir = make_scene(data_dir, "garten", frames=[timed(0)])
+    catalog = Catalog(data_dir)
+    update_scene_meta(scene_dir, title="Neuer Titel", description="Neu")
+    catalog.refresh()
+    [info] = catalog.scenes()
+    assert (info.title, info.description) == ("Neuer Titel", "Neu")
+
+
 def test_visible_scene_toml_has_no_hidden_key(tmp_path):
     write_scene_meta(tmp_path, META)
     assert "hidden" not in (tmp_path / SCENE_FILE).read_text()

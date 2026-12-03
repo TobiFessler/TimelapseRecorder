@@ -38,7 +38,7 @@ TITLE_MAX = 80
 NO_RECORDING = "Es läuft keine Aufnahme."
 
 
-def _in_german(message: str) -> WrapValidator:
+def in_german(message: str) -> WrapValidator:
     """Any error of the field becomes message, whatever pydantic found."""
 
     def validate(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
@@ -55,12 +55,12 @@ Title = Annotated[
     StringConstraints(
         strip_whitespace=True, min_length=1, max_length=TITLE_MAX
     ),
-    _in_german(f"Der Titel muss 1 bis {TITLE_MAX} Zeichen lang sein."),
+    in_german(f"Der Titel muss 1 bis {TITLE_MAX} Zeichen lang sein."),
 ]
 Interval = Annotated[
     float,
     Field(ge=MIN_INTERVAL_S, le=MAX_INTERVAL_S, allow_inf_nan=False),
-    _in_german("Das Intervall muss zwischen 1 s und 24 h liegen."),
+    in_german("Das Intervall muss zwischen 1 s und 24 h liegen."),
 ]
 
 

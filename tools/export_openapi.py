@@ -9,6 +9,7 @@ committed; the same code always gives the same bytes.
 """
 
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -22,6 +23,8 @@ OUTPUT = Path(__file__).resolve().parents[1] / "web" / "openapi.json"
 def main() -> int:
     """Export the schema; the app is built but never started."""
     output = Path(sys.argv[1]) if len(sys.argv) > 1 else OUTPUT
+    # The app's catalog warns that the unused data dir holds no scenes.
+    logging.disable(logging.WARNING)
     app = create_app(Config(Path("unused")), LinuxSystem())
     text = json.dumps(app.openapi(), indent=2, ensure_ascii=False) + "\n"
     output.parent.mkdir(exist_ok=True)

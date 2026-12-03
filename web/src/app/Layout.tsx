@@ -27,7 +27,8 @@ export function Layout() {
             <NavLink
               key={to}
               to={to}
-              end
+              // Szenen stays marked on a scene's page.
+              end={to === "/"}
               className={({ isActive }) =>
                 cn(
                   "flex h-16 flex-col items-center justify-center gap-1 text-xs",

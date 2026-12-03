@@ -1,6 +1,6 @@
 import type { Dispatch } from "@reduxjs/toolkit";
 import { useSyncExternalStore } from "react";
-import { api, type Status } from "./generated";
+import { api, type SceneSummary, type Status } from "./generated";
 
 export type Connection = "connected" | "reconnecting";
 
@@ -50,5 +50,12 @@ export function startEvents(
       ]),
     );
   });
-  // `scenes` is written into the listScenes cache once step 5.6 adds it.
+  source.addEventListener("scenes", (event) => {
+    const scenes: SceneSummary[] = JSON.parse(event.data);
+    dispatch(
+      api.util.upsertQueryEntries([
+        { endpointName: "listScenes", arg: undefined, value: scenes },
+      ]),
+    );
+  });
 }

@@ -1,46 +1,26 @@
 """Recording controls: start, stop and retime the live scene (step 5.5)."""
 
-import contextlib
+import errno
 import json
 
 import pytest
-from fastapi.testclient import TestClient
+from web_helpers import web
 
-from zeitmaschine.config import Config
 from zeitmaschine.scenes import (
     SCENE_FILE,
     SCENES_DIR,
+    SceneError,
     SceneMeta,
     create_frames_file,
     read_scene_meta,
-    write_data_version,
     write_scene_meta,
 )
-from zeitmaschine.web.app import create_app
-from zeitmaschine.web.system import FakeSystem
 
 NO_RECORDING = "Es läuft keine Aufnahme."
 MESSAGES = {
     "title": "Der Titel muss 1 bis 80 Zeichen lang sein.",
     "interval_s": "Das Intervall muss zwischen 1 s und 24 h liegen.",
 }
-
-
-@contextlib.contextmanager
-def web(data_dir):
-    """A running app over data_dir whose poller never ticks by itself.
-
-    So a status that changes after a request was published by the request.
-    """
-    write_data_version(data_dir)
-    app = create_app(
-        Config(data_dir),
-        FakeSystem(),
-        static_dir=data_dir / "no-static",
-        status_period_s=3600.0,
-    )
-    with TestClient(app) as client:
-        yield client
 
 
 def make_scene(data_dir, slug, *, live, interval_s=30.0):
@@ -132,6 +112,83 @@ def test_stop_and_retime_without_live_scene_are_409(
     assert response.status_code == 409
     assert response.json() == {"detail": NO_RECORDING}
     assert meta(tmp_path, "gestoppt") == SceneMeta("Gestoppt", False, 30.0)
+
+
+@pytest.mark.parametrize(
+    "writer, error, method, path, body, reason",
+    [
+        (
+            "new_scene",
+            OSError(errno.ENOSPC, "No space left on device"),
+            "POST",
+            "/api/recording",
+            {"title": "Neu", "interval_s": 30},
+            "kein Platz mehr auf der SD-Karte.",
+        ),
+        (
+            "stop_live",
+            OSError(errno.EROFS, "Read-only file system"),
+            "POST",
+            "/api/recording/stop",
+            None,
+            "die SD-Karte ist nur lesbar eingebunden.",
+        ),
+        (
+            "stop_live",
+            OSError(errno.ENOENT, "No such file or directory"),
+            "POST",
+            "/api/recording/stop",
+            None,
+            "die Szene ist nicht mehr da.",
+        ),
+        (
+            "new_scene",
+            OSError(errno.EACCES, "Permission denied"),
+            "POST",
+            "/api/recording",
+            {"title": "Neu", "interval_s": 30},
+            "keine Schreibrechte.",
+        ),
+        (
+            "new_scene",
+            OSError(errno.EPERM, "Operation not permitted"),
+            "POST",
+            "/api/recording",
+            {"title": "Neu", "interval_s": 30},
+            "keine Schreibrechte.",
+        ),
+        (
+            "retime_live",
+            SceneError("scene.toml: bad"),
+            "PATCH",
+            "/api/recording",
+            {"interval_s": 60},
+            "eine Szenendatei ist nicht lesbar.",
+        ),
+        (
+            "retime_live",
+            OSError(errno.EIO, "Input/output error"),
+            "PATCH",
+            "/api/recording",
+            {"interval_s": 60},
+            "Ein-/Ausgabefehler. Ist die SD-Karte in Ordnung?",
+        ),
+    ],
+)
+def test_a_failed_write_is_explained_in_german(
+    tmp_path, monkeypatch, writer, error, method, path, body, reason
+):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def fail(*_args):
+        raise error
+
+    monkeypatch.setattr(f"zeitmaschine.web.recording.{writer}", fail)
+    make_scene(tmp_path, "garten", live=True)
+
+    with web(tmp_path) as client:
+        response = client.request(method, path, json=body)
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": f"Speichern fehlgeschlagen: {reason}"}
 
 
 def start_body(title='"a"', interval="30"):

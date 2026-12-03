@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeStore } from "@/app/store";
+import { makeScene } from "@/test/scenes";
 import { makeStatus } from "@/test/status";
 import { startEvents, useConnection } from "./events";
 import { api } from "./generated";
@@ -36,7 +37,9 @@ function connect() {
     return sources.at(-1) as unknown as EventSource;
   });
   const cached = () => api.endpoints.getStatus.select()(store.getState()).data;
-  return { source: sources[0], sources, cached };
+  const cachedScenes = () =>
+    api.endpoints.listScenes.select()(store.getState()).data;
+  return { source: sources[0], sources, cached, cachedScenes };
 }
 
 describe("events", () => {
@@ -60,6 +63,13 @@ describe("events", () => {
     source.emit("status", makeStatus({ state: "camera_error" }));
 
     expect(cached()?.recorder.state).toBe("camera_error");
+  });
+
+  it("writes a scenes event into the listScenes cache", () => {
+    const { source, cachedScenes } = connect();
+    const scenes = [makeScene({ id: "a" }), makeScene({ id: "b" })];
+    source.emit("scenes", scenes);
+    expect(cachedScenes()).toEqual(scenes);
   });
 
   it("reopens a closed stream after 3 s and is connected once it opens", () => {

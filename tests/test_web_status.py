@@ -1,16 +1,15 @@
 """The web service's skeleton and status contract (step 5.3)."""
 
-import contextlib
 import json
 import os
 import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi.testclient import TestClient
+import web_helpers
+from web_helpers import EVENT_WAIT_S, read_events
 
 from zeitmaschine.app import HEARTBEAT_FILE
-from zeitmaschine.config import Config
 from zeitmaschine.scenes import (
     SCENES_DIR,
     STATUS_FILE,
@@ -18,33 +17,25 @@ from zeitmaschine.scenes import (
     SceneMeta,
     append_frame,
     create_frames_file,
-    write_data_version,
     write_scene_meta,
 )
-from zeitmaschine.web.app import create_app
 from zeitmaschine.web.status import forecast_days
 from zeitmaschine.web.system import FakeSystem
 
 NOW = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=2)))
 MB = 1024 * 1024
 POLL_S = 0.02
-# Long enough for many polls, short of FastAPI's 15 s keep-alive.
-EVENT_WAIT_S = 5.0
 
 
-@contextlib.contextmanager
 def web(data_dir, *, system=None, static_dir=None):
     """A running app over data_dir, its clock fixed at NOW."""
-    write_data_version(data_dir)
-    app = create_app(
-        Config(data_dir),
-        system or FakeSystem(),
-        static_dir=static_dir or data_dir / "no-static",
+    return web_helpers.web(
+        data_dir,
+        system=system,
+        static_dir=static_dir,
         status_period_s=POLL_S,
         clock=NOW.timestamp,
     )
-    with TestClient(app) as client:
-        yield client
 
 
 def write_file(path, text, age_s):
@@ -70,22 +61,6 @@ def make_scene(data_dir, slug, *, live, interval_s=30.0, frame_sizes=()):
         (scene_dir / name).write_bytes(b"\xff" * size)
         entry = FrameEntry(index, name, index * interval_s, None, False, False)
         append_frame(scene_dir, entry)
-
-
-def read_events(response):
-    """The stream's events as (name, payload), until the deadline."""
-    deadline = time.monotonic() + EVENT_WAIT_S
-    name = data = None
-    for line in response.iter_lines():
-        if time.monotonic() > deadline:
-            pytest.fail("no expected event before the deadline")
-        if line.startswith("event: "):
-            name = line.removeprefix("event: ")
-        elif line.startswith("data: "):
-            data = json.loads(line.removeprefix("data: "))
-        elif line == "" and name is not None:
-            yield name, data
-            name = data = None
 
 
 # --- Status ------------------------------------------------------------------

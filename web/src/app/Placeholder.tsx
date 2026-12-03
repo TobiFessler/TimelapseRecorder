@@ -1,4 +1,4 @@
-// Stands in for the pages of steps 5.6 (Szenen) and 5.7 (Kamera, System).
+// Stands in for the pages of step 5.7 (Kamera, System).
 export function Placeholder({ title }: { title: string }) {
   return (
     <section className="space-y-2 py-4">

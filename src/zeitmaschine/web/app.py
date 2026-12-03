@@ -26,10 +26,12 @@ from starlette.responses import Response
 from starlette.types import Scope
 
 from zeitmaschine.config import Config
-from zeitmaschine.web import events, recording, status
+from zeitmaschine.scenes import Catalog
+from zeitmaschine.web import events, recording, scenes, status
 from zeitmaschine.web.events import STATUS_PERIOD_S, EventHub
 from zeitmaschine.web.status import StatusReader
 from zeitmaschine.web.system import System
+from zeitmaschine.web.thumbs import Thumbs
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +57,12 @@ def create_app(
     clock: Callable[[], float] = time.time,
 ) -> FastAPI:
     """The app; clock is the machine's wall clock, injected for tests."""
-    hub = EventHub(StatusReader(config, clock), system, status_period_s)
+    # One catalog for status, scene list and thumbnails, refreshed by the
+    # poller; hidden scenes are listed here (S11).
+    catalog = Catalog(config.data_dir, wall_clock=clock, include_hidden=True)
+    hub = EventHub(
+        StatusReader(config, catalog, clock), catalog, system, status_period_s
+    )
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -84,9 +91,12 @@ def create_app(
     )
     app.state.config = config
     app.state.hub = hub
+    app.state.catalog = catalog
+    app.state.thumbs = Thumbs()
     app.include_router(status.router)
     app.include_router(events.router)
     app.include_router(recording.router)
+    app.include_router(scenes.router)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(

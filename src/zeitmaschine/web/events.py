@@ -13,6 +13,8 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
+from zeitmaschine.scenes import Catalog
+from zeitmaschine.web.scenes import SceneSummary, scene_summaries
 from zeitmaschine.web.status import StatusReader, SystemStatus
 from zeitmaschine.web.status import read_system as probe_system
 from zeitmaschine.web.system import System
@@ -36,17 +38,19 @@ class EventHub:  # pylint: disable=too-many-instance-attributes
     def __init__(
         self,
         reader: StatusReader,
+        catalog: Catalog,
         system: System,
         status_period_s: float = STATUS_PERIOD_S,
     ) -> None:
         self._reader = reader
+        self._catalog = catalog
         self._system = system
         self._status_period_s = status_period_s
         self._system_status: SystemStatus | None = None
         self._latest: dict[str, Any] = {}
         self._closing = False
-        # The reader is not thread-safe; the poller and refresh_status()
-        # take turns.
+        # Reader and catalog are not thread-safe; the poller and
+        # refresh_status() take turns.
         self._status_lock = asyncio.Lock()
         self.clients: set[asyncio.Event] = set()
 
@@ -70,8 +74,6 @@ class EventHub:  # pylint: disable=too-many-instance-attributes
 
     async def poll(self) -> None:
         """Read everything once; done before the first client connects."""
-        # Filled by the catalog poll in step 5.6.
-        self.publish("scenes", [])
         self._system_status = await asyncio.to_thread(
             probe_system, self._system
         )
@@ -96,7 +98,7 @@ class EventHub:  # pylint: disable=too-many-instance-attributes
                 logger.exception("status poll failed")
 
     async def refresh_status(self) -> None:
-        """Poll the status now, so phones see a change without waiting."""
+        """Poll status and scenes now, so phones see a change at once."""
         try:
             await self._poll_status()
         except Exception:  # pylint: disable=broad-exception-caught
@@ -121,10 +123,19 @@ class EventHub:  # pylint: disable=too-many-instance-attributes
 
     async def _poll_status(self) -> None:
         async with self._status_lock:
+            # Scenes first: a status that cannot be built must not keep
+            # the scene list from the phones.
+            scenes = await asyncio.to_thread(self._read_scenes)
+            self.publish("scenes", scenes)
             status = await asyncio.to_thread(
                 self._reader.read, self._system_status
             )
             self.publish("status", status)
+
+    def _read_scenes(self) -> list[SceneSummary]:
+        # The status is read from this refresh too: one catalog, one read.
+        self._catalog.refresh()
+        return scene_summaries(self._catalog)
 
 
 router = APIRouter(prefix="/api")

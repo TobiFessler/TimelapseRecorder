@@ -153,6 +153,157 @@
         }
       }
     },
+    "/api/scenes": {
+      "get": {
+        "summary": "List Scenes",
+        "description": "Every scene, hidden ones included, live scene first (L1).",
+        "operationId": "list_scenes",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SceneSummary"
+                  },
+                  "type": "array",
+                  "title": "Response List Scenes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scenes/order": {
+      "put": {
+        "summary": "Order Scenes",
+        "description": "Number the scenes in this order; 409 if the list has changed since.",
+        "operationId": "order_scenes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SceneOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scenes/{scene_id}": {
+      "patch": {
+        "summary": "Change Scene",
+        "description": "Rename, describe, hide or show a scene; 404 for an unknown id.",
+        "operationId": "change_scene",
+        "parameters": [
+          {
+            "name": "scene_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scene Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SceneChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scenes/{scene_id}/frames/{index}/thumb": {
+      "get": {
+        "summary": "Get Thumb",
+        "description": "A frame scaled down to at least w pixels wide, as JPEG.",
+        "operationId": "get_thumb",
+        "parameters": [
+          {
+            "name": "scene_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scene Id"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          },
+          {
+            "name": "w",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ThumbWidth"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/jpeg": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "summary": "Get Health",
@@ -446,6 +597,182 @@
         "title": "Recording",
         "description": "The scene a request started, stopped or changed."
       },
+      "SceneChange": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "hidden": {
+            "type": "boolean",
+            "title": "Hidden"
+          }
+        },
+        "type": "object",
+        "title": "SceneChange",
+        "description": "What a request changes; a field left out stays as it is.\n\ntitle and hidden have no usable default: null is refused like any bad\nvalue, while leaving the field out keeps it."
+      },
+      "SceneOrder": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "title": "SceneOrder",
+        "description": "Every scene of the list, hidden ones included, in the new order."
+      },
+      "SceneSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "The folder name (slug)"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "order": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order",
+            "description": "Position set by the last reordering; the live scene comes first whatever it says (L1)"
+          },
+          "live": {
+            "type": "boolean",
+            "title": "Live"
+          },
+          "live_fresh": {
+            "type": "boolean",
+            "title": "Live Fresh",
+            "description": "The live scene's newest frame is recent (L6)"
+          },
+          "hidden": {
+            "type": "boolean",
+            "title": "Hidden",
+            "description": "Left out of the player's show (S11)"
+          },
+          "frame_count": {
+            "type": "integer",
+            "title": "Frame Count"
+          },
+          "real_duration_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Real Duration S",
+            "description": "Recorded time from first to last frame; null without time stamps"
+          },
+          "first_wall": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Wall"
+          },
+          "first_wall_confirmed": {
+            "type": "boolean",
+            "title": "First Wall Confirmed",
+            "description": "first_wall was taken on a confirmed clock"
+          },
+          "last_wall": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Wall"
+          },
+          "last_wall_confirmed": {
+            "type": "boolean",
+            "title": "Last Wall Confirmed"
+          },
+          "thumb_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumb Index",
+            "description": "The frame to show as the thumbnail (the newest); null without frames"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "description",
+          "order",
+          "live",
+          "live_fresh",
+          "hidden",
+          "frame_count",
+          "real_duration_s",
+          "first_wall",
+          "first_wall_confirmed",
+          "last_wall",
+          "last_wall_confirmed",
+          "thumb_index"
+        ],
+        "title": "SceneSummary",
+        "description": "A scene as the scene list shows it; also the `scenes` event."
+      },
       "Status": {
         "properties": {
           "recorder": {
@@ -569,6 +896,16 @@
         ],
         "title": "Throttled",
         "description": "The Pi's `vcgencmd get_throttled` flags: now, and since boot."
+      },
+      "ThumbWidth": {
+        "type": "integer",
+        "enum": [
+          160,
+          320,
+          640
+        ],
+        "title": "ThumbWidth",
+        "description": "Thumbnail widths; the image is at least this wide."
       },
       "ValidationError": {
         "properties": {

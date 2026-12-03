@@ -160,24 +160,20 @@ def read_system(system: System) -> SystemStatus:
 class StatusReader:  # pylint: disable=too-few-public-methods
     """Reads the files behind Status; blocks, so call it off the loop.
 
-    Keeps a catalog, which reloads only what changed, so a read costs a
-    few stats. Not thread-safe: one poller calls it.
+    Reads the catalog as the poller last refreshed it, which reloads only
+    what changed, so a read costs a few stats. Not thread-safe: one poller
+    calls it.
     """
 
-    def __init__(self, config: Config, clock: Callable[[], float]) -> None:
+    def __init__(
+        self, config: Config, catalog: Catalog, clock: Callable[[], float]
+    ) -> None:
         self._config = config
+        self._catalog = catalog
         self._clock = clock
-        self._catalog: Catalog | None = None
 
     def read(self, system: SystemStatus) -> Status:
         """The status now, with the system part as last probed."""
-        data_dir = self._config.data_dir
-        if self._catalog is None:
-            self._catalog = Catalog(
-                data_dir, wall_clock=self._clock, include_hidden=True
-            )
-        else:
-            self._catalog.refresh()
         live = _live_scene(self._catalog)
         free_mb = self._free_mb()
         forecast = None

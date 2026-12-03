@@ -30,6 +30,23 @@ const injectedRtkApi = api.injectEndpoints({
     >({
       query: () => ({ url: `/api/recording/stop`, method: "POST" }),
     }),
+    listScenes: build.query<ListScenesApiResponse, ListScenesApiArg>({
+      query: () => ({ url: `/api/scenes` }),
+    }),
+    orderScenes: build.mutation<OrderScenesApiResponse, OrderScenesApiArg>({
+      query: (queryArg) => ({
+        url: `/api/scenes/order`,
+        method: "PUT",
+        body: queryArg.sceneOrder,
+      }),
+    }),
+    changeScene: build.mutation<ChangeSceneApiResponse, ChangeSceneApiArg>({
+      query: (queryArg) => ({
+        url: `/api/scenes/${queryArg.sceneId}`,
+        method: "PATCH",
+        body: queryArg.sceneChange,
+      }),
+    }),
     getHealth: build.query<GetHealthApiResponse, GetHealthApiArg>({
       query: () => ({ url: `/api/health` }),
     }),
@@ -52,6 +69,18 @@ export type ChangeIntervalApiArg = {
 export type StopRecordingApiResponse =
   /** status 200 Successful Response */ Recording;
 export type StopRecordingApiArg = void;
+export type ListScenesApiResponse =
+  /** status 200 Successful Response */ SceneSummary[];
+export type ListScenesApiArg = void;
+export type OrderScenesApiResponse = unknown;
+export type OrderScenesApiArg = {
+  sceneOrder: SceneOrder;
+};
+export type ChangeSceneApiResponse = unknown;
+export type ChangeSceneApiArg = {
+  sceneId: string;
+  sceneChange: SceneChange;
+};
 export type GetHealthApiResponse = /** status 200 Successful Response */ Health;
 export type GetHealthApiArg = void;
 export type RecorderStatus = {
@@ -126,6 +155,37 @@ export type NewRecording = {
 export type IntervalChange = {
   interval_s: number;
 };
+export type SceneSummary = {
+  /** The folder name (slug) */
+  id: string;
+  title: string;
+  description: string | null;
+  /** Position set by the last reordering; the live scene comes first whatever it says (L1) */
+  order: number | null;
+  live: boolean;
+  /** The live scene's newest frame is recent (L6) */
+  live_fresh: boolean;
+  /** Left out of the player's show (S11) */
+  hidden: boolean;
+  frame_count: number;
+  /** Recorded time from first to last frame; null without time stamps */
+  real_duration_s: number | null;
+  first_wall: string | null;
+  /** first_wall was taken on a confirmed clock */
+  first_wall_confirmed: boolean;
+  last_wall: string | null;
+  last_wall_confirmed: boolean;
+  /** The frame to show as the thumbnail (the newest); null without frames */
+  thumb_index: number | null;
+};
+export type SceneOrder = {
+  ids: string[];
+};
+export type SceneChange = {
+  title?: string;
+  description?: string | null;
+  hidden?: boolean;
+};
 export type Health = {
   ok: boolean;
 };
@@ -134,5 +194,8 @@ export const {
   useStartRecordingMutation,
   useChangeIntervalMutation,
   useStopRecordingMutation,
+  useListScenesQuery,
+  useOrderScenesMutation,
+  useChangeSceneMutation,
   useGetHealthQuery,
 } = injectedRtkApi;

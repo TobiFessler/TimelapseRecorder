@@ -1,0 +1,199 @@
+"""`/api/scenes`: list, rename, describe, reorder and hide scenes (S11).
+
+Scenes are looked up in the catalog by id, never by building a path from
+the id a request sent. Bad fields are answered as in recording.py.
+"""
+
+from datetime import datetime
+from enum import IntEnum
+from typing import Annotated, Any
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
+
+from zeitmaschine.scenes import (
+    Catalog,
+    Scene,
+    set_scene_order,
+    update_scene_meta,
+)
+from zeitmaschine.web.recording import Title, in_german, written
+
+# Shown under the title on the display's preview card (S6): a short text.
+DESCRIPTION_MAX = 300
+UNKNOWN_SCENE = "Diese Szene gibt es nicht."
+ORDER_OUTDATED = (
+    "Die Reihenfolge passt nicht mehr zur Sammlung. Bitte neu laden."
+)
+# A frame file never changes once written (decision 14), and the URL names
+# it by its own index, which no reload shifts.
+THUMB_CACHE_CONTROL = "public, max-age=31536000, immutable"
+
+Description = Annotated[
+    str | None,
+    StringConstraints(strip_whitespace=True, max_length=DESCRIPTION_MAX),
+    # An empty description is none: the display shows no empty line.
+    AfterValidator(lambda text: text or None),
+    in_german(
+        f"Die Beschreibung darf höchstens {DESCRIPTION_MAX} Zeichen lang sein."
+    ),
+]
+
+
+class SceneSummary(BaseModel):
+    """A scene as the scene list shows it; also the `scenes` event."""
+
+    id: str = Field(description="The folder name (slug)")
+    title: str
+    description: str | None
+    order: int | None = Field(
+        description="Position set by the last reordering; the live scene"
+        " comes first whatever it says (L1)"
+    )
+    live: bool
+    live_fresh: bool = Field(
+        description="The live scene's newest frame is recent (L6)"
+    )
+    hidden: bool = Field(description="Left out of the player's show (S11)")
+    frame_count: int
+    real_duration_s: float | None = Field(
+        description="Recorded time from first to last frame; null without"
+        " time stamps"
+    )
+    first_wall: datetime | None
+    first_wall_confirmed: bool = Field(
+        description="first_wall was taken on a confirmed clock"
+    )
+    last_wall: datetime | None
+    last_wall_confirmed: bool
+    thumb_index: int | None = Field(
+        description="The index column of the frame to show as the"
+        " thumbnail (the newest); null without frames"
+    )
+
+
+class SceneChange(BaseModel):
+    """What a request changes; a field left out stays as it is.
+
+    title and hidden have no usable default: null is refused like any bad
+    value, while leaving the field out keeps it.
+    """
+
+    title: Title = Field(default=None)
+    description: Description = None
+    hidden: bool = Field(default=None)
+
+
+class SceneOrder(BaseModel):
+    """Every scene of the list, hidden ones included, in the new order."""
+
+    ids: list[str]
+
+
+class ThumbWidth(IntEnum):
+    """Thumbnail widths; the image is at least this wide."""
+
+    SMALL = 160
+    MEDIUM = 320
+    LARGE = 640
+
+
+def scene_summaries(catalog: Catalog) -> list[SceneSummary]:
+    """The catalog's scenes in its order; reads memory only."""
+    summaries = []
+    for info in catalog.scenes():
+        scene = catalog.scene(info.id)
+        assert scene is not None  # listed by the same refresh
+        first = scene.frames[0] if scene.frames else None
+        last = scene.frames[-1] if scene.frames else None
+        summaries.append(
+            SceneSummary(
+                id=info.id,
+                title=info.title,
+                description=info.description,
+                order=scene.meta.order,
+                live=info.is_live,
+                live_fresh=info.live_fresh,
+                hidden=info.hidden,
+                frame_count=info.frame_count,
+                real_duration_s=info.real_duration_s,
+                first_wall=first.wall if first else None,
+                first_wall_confirmed=first.wall_confirmed if first else False,
+                last_wall=last.wall if last else None,
+                last_wall_confirmed=last.wall_confirmed if last else False,
+                thumb_index=last.index if last else None,
+            )
+        )
+    return summaries
+
+
+router = APIRouter(prefix="/api")
+
+
+@router.get("/scenes")
+async def list_scenes(request: Request) -> list[SceneSummary]:
+    """Every scene, hidden ones included, live scene first (L1)."""
+    return request.app.state.hub.latest("scenes") or []
+
+
+@router.put("/scenes/order", status_code=204)
+async def order_scenes(body: SceneOrder, request: Request) -> None:
+    """Number the scenes in this order; 409 if the list has changed since."""
+    hub = request.app.state.hub
+    # Checked against the disk as it is now, not as of the last poll.
+    await hub.refresh_status()
+    listed = [info.id for info in request.app.state.catalog.scenes()]
+    try:
+        await written(
+            set_scene_order, request.app.state.config.data_dir, body.ids, listed
+        )
+    except ValueError:
+        raise HTTPException(409, detail=ORDER_OUTDATED) from None
+    await hub.refresh_status()
+
+
+@router.patch("/scenes/{scene_id}", status_code=204)
+async def change_scene(
+    scene_id: str, body: SceneChange, request: Request
+) -> None:
+    """Rename, describe, hide or show a scene; 404 for an unknown id."""
+    scene = _listed(request, scene_id)
+    changes: dict[str, Any] = body.model_dump(exclude_unset=True)
+    await written(update_scene_meta, scene.path, **changes)
+    await request.app.state.hub.refresh_status()
+
+
+@router.get(
+    "/scenes/{scene_id}/frames/{index}/thumb",
+    response_class=Response,
+    responses={200: {"content": {"image/jpeg": {}}}},
+)
+async def get_thumb(
+    scene_id: str, index: int, w: ThumbWidth, request: Request
+) -> Response:
+    """Frame index (its index column) scaled to at least w px, as JPEG."""
+    scene = _listed(request, scene_id)
+    # Newest first: the thumbnail the list asks for is the last frame.
+    # reversed() keeps the list it started on; a reload may replace it.
+    frame = next((f for f in reversed(scene.frames) if f.index == index), None)
+    if frame is None:
+        raise HTTPException(404, detail="Dieses Bild gibt es nicht.")
+    path = scene.path / frame.file
+    jpeg = await request.app.state.thumbs.get(path, w)
+    if jpeg is None:
+        raise HTTPException(404, detail="Dieses Bild ist nicht lesbar.")
+    return Response(
+        jpeg,
+        media_type="image/jpeg",
+        headers={"Cache-Control": THUMB_CACHE_CONTROL},
+    )
+
+
+def _listed(request: Request, scene_id: str) -> Scene:
+    """The scene the catalog lists under this id, else a 404."""
+    catalog: Catalog = request.app.state.catalog
+    scene = catalog.scene(scene_id)
+    if scene is None or all(i.id != scene_id for i in catalog.scenes()):
+        raise HTTPException(404, detail=UNKNOWN_SCENE)
+    return scene
