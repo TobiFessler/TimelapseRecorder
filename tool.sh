@@ -6,8 +6,8 @@ cd "$(dirname "$0")"
 PY_PATHS=(src tests tools)
 
 usage() {
-    echo "usage: $0 {init|run|test|test-slow|lint|fmt|lock|test-install}" \
-        "[args...]" >&2
+    echo "usage: $0 {init|run|test|test-slow|lint|fmt|lock|test-install" \
+        "|openapi} [args...]" >&2
     exit 2
 }
 
@@ -73,6 +73,10 @@ case "$command" in
             cat /boot/firmware/config.txt
             ls /etc/xdg/autostart /etc/systemd/system
         '
+        ;;
+    openapi)
+        # The web API's schema, which the frontend's types come from.
+        poetry run python tools/export_openapi.py
         ;;
     *)
         usage

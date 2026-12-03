@@ -1,4 +1,5 @@
-"""Configuration of player and recorder: the data dir and its config.toml.
+"""Configuration of player, recorder and web service: the data dir and its
+config.toml.
 
 A missing config.toml means the defaults. An unknown section or key, or a
 bad value, raises ValueError naming it, so a typo on site is loud.
@@ -56,8 +57,17 @@ class CameraSettings:
 
 
 @dataclass(frozen=True)
+class WebSettings:
+    """The [web] section: where the web service listens."""
+
+    host: str = "0.0.0.0"
+    # Below 1024: the systemd unit grants CAP_NET_BIND_SERVICE.
+    port: int = 80
+
+
+@dataclass(frozen=True)
 class Config:  # pylint: disable=too-many-instance-attributes
-    """Everything the player and the recorder read at start.
+    """Everything player, recorder and web service read at start.
 
     key_names maps each button to its key's name; keys derives the pygame
     key codes from it.
@@ -74,6 +84,7 @@ class Config:  # pylint: disable=too-many-instance-attributes
     camera: CameraSettings = CameraSettings()
     # Below this the recorder stops capturing, so the SD card never fills.
     min_free_mb: int = 500
+    web: WebSettings = WebSettings()
 
     @property
     def keys(self) -> dict[int, Button]:
@@ -98,7 +109,15 @@ def load_config(data_dir: Path) -> Config:
 
 
 def _config(data_dir: Path, document: dict[str, Any]) -> Config:
-    sections = {"display", "params", "loader", "keys", "camera", "recorder"}
+    sections = {
+        "display",
+        "params",
+        "loader",
+        "keys",
+        "camera",
+        "recorder",
+        "web",
+    }
     for name, value in document.items():
         if name not in sections:
             raise ValueError(f"unknown section: {name}")
@@ -128,6 +147,7 @@ def _config(data_dir: Path, document: dict[str, Any]) -> Config:
         min_free_mb=_positive_int(
             "recorder.min_free_mb", recorder.get("min_free_mb", 500)
         ),
+        web=_web(document.get("web", {})),
     )
 
 
@@ -186,6 +206,18 @@ def _camera(table: dict[str, Any]) -> CameraSettings:
         width=_positive_int("camera.width", table.get("width", 1920)),
         height=_positive_int("camera.height", table.get("height", 1080)),
     )
+
+
+def _web(table: dict[str, Any]) -> WebSettings:
+    defaults = WebSettings()
+    _check_keys("web", table, {f.name for f in dataclasses.fields(defaults)})
+    host = table.get("host", defaults.host)
+    if not isinstance(host, str) or not host:
+        raise ValueError(f"web.host: expected an address, got {host!r}")
+    port = table.get("port", defaults.port)
+    if not _is_positive_int(port) or port > 65535:
+        raise ValueError(f"web.port: expected 1 to 65535, got {port!r}")
+    return WebSettings(host=host, port=port)
 
 
 def _buttons(table: dict[str, Any]) -> dict[Button, str]:

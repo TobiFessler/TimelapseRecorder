@@ -1,0 +1,414 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Zeitmaschine",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/status": {
+      "get": {
+        "summary": "Get Status",
+        "description": "The latest status the poller read; 503 before its first good read.",
+        "operationId": "get_status",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/events": {
+      "get": {
+        "summary": "Events",
+        "description": "Named events `status` (a Status) and `scenes` (a list of scenes).\n\nThe payloads are those of `GET /api/status` and the scene list.",
+        "operationId": "events",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "summary": "Get Health",
+        "description": "Answers while the service runs.",
+        "operationId": "get_health",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "DiskStatus": {
+        "properties": {
+          "free_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Mb",
+            "description": "Free MiB; null if unreadable"
+          },
+          "min_free_mb": {
+            "type": "integer",
+            "title": "Min Free Mb",
+            "description": "The recorder stops capturing below this"
+          },
+          "forecast_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast Days",
+            "description": "Days of recording left at the live scene's rate; null without a live scene, with fewer than 2 frames or with empty frames"
+          }
+        },
+        "type": "object",
+        "required": [
+          "free_mb",
+          "min_free_mb",
+          "forecast_days"
+        ],
+        "title": "DiskStatus",
+        "description": "Free space on the data file system and how long it lasts."
+      },
+      "Health": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "title": "Health",
+        "description": "The service answers."
+      },
+      "PlayerStatus": {
+        "properties": {
+          "heartbeat_age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat Age S",
+            "description": "Seconds since the player's last heartbeat (every 5 s); null without a readable heartbeat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "heartbeat_age_s"
+        ],
+        "title": "PlayerStatus",
+        "description": "Whether the player runs, from its heartbeat file."
+      },
+      "RecorderStatus": {
+        "properties": {
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State",
+            "description": "recording, no_live_scene, disk_low, disk_error, camera_error, write_error, error or stopped; null without a readable status file or before the recorder's first step"
+          },
+          "reporting": {
+            "type": "boolean",
+            "title": "Reporting",
+            "description": "The status file is readable and was rewritten within the last 180 s; false means the recorder hangs or does not run"
+          },
+          "live_scene_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Scene Id"
+          },
+          "live_scene_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Scene Title"
+          },
+          "interval_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval S",
+            "description": "The live scene's capture interval, bounded to 1 s … 1 day"
+          },
+          "last_capture_age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Capture Age S",
+            "description": "Seconds since the last stored frame"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error",
+            "description": "The latest problem, kept after it is resolved"
+          },
+          "last_error_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error At"
+          },
+          "camera_width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Width"
+          },
+          "camera_height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Height"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "reporting",
+          "live_scene_id",
+          "live_scene_title",
+          "interval_s",
+          "last_capture_age_s",
+          "last_error",
+          "last_error_at",
+          "camera_width",
+          "camera_height"
+        ],
+        "title": "RecorderStatus",
+        "description": "What the recorder does, from recorder-status.json and the scenes."
+      },
+      "Status": {
+        "properties": {
+          "recorder": {
+            "$ref": "#/components/schemas/RecorderStatus"
+          },
+          "disk": {
+            "$ref": "#/components/schemas/DiskStatus"
+          },
+          "system": {
+            "$ref": "#/components/schemas/SystemStatus"
+          },
+          "player": {
+            "$ref": "#/components/schemas/PlayerStatus"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recorder",
+          "disk",
+          "system",
+          "player"
+        ],
+        "title": "Status",
+        "description": "Everything the status page shows; also the `status` event."
+      },
+      "SystemStatus": {
+        "properties": {
+          "cpu_temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Temperature C"
+          },
+          "throttled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Throttled"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uptime_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime S"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Package version and git commit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cpu_temperature_c",
+          "throttled",
+          "uptime_s",
+          "version"
+        ],
+        "title": "SystemStatus",
+        "description": "Health of the machine; a probe that fails gives null."
+      },
+      "Throttled": {
+        "properties": {
+          "under_voltage": {
+            "type": "boolean",
+            "title": "Under Voltage"
+          },
+          "freq_capped": {
+            "type": "boolean",
+            "title": "Freq Capped"
+          },
+          "throttled": {
+            "type": "boolean",
+            "title": "Throttled"
+          },
+          "soft_temp_limit": {
+            "type": "boolean",
+            "title": "Soft Temp Limit"
+          },
+          "under_voltage_occurred": {
+            "type": "boolean",
+            "title": "Under Voltage Occurred"
+          },
+          "freq_capped_occurred": {
+            "type": "boolean",
+            "title": "Freq Capped Occurred"
+          },
+          "throttled_occurred": {
+            "type": "boolean",
+            "title": "Throttled Occurred"
+          },
+          "soft_temp_limit_occurred": {
+            "type": "boolean",
+            "title": "Soft Temp Limit Occurred"
+          }
+        },
+        "type": "object",
+        "required": [
+          "under_voltage",
+          "freq_capped",
+          "throttled",
+          "soft_temp_limit",
+          "under_voltage_occurred",
+          "freq_capped_occurred",
+          "throttled_occurred",
+          "soft_temp_limit_occurred"
+        ],
+        "title": "Throttled",
+        "description": "The Pi's `vcgencmd get_throttled` flags: now, and since boot."
+      }
+    }
+  }
+}

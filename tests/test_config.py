@@ -8,6 +8,7 @@ from zeitmaschine.config import (
     CameraSettings,
     Config,
     DisplaySettings,
+    WebSettings,
     load_config,
 )
 from zeitmaschine.events import Button
@@ -63,6 +64,10 @@ height = 720
 
 [recorder]
 min_free_mb = 200
+
+[web]
+host = "127.0.0.1"
+port = 8000
 """,
     )
 
@@ -77,6 +82,7 @@ min_free_mb = 200
     assert pygame.K_s not in config.keys
     assert config.camera == CameraSettings(1, "v4l2", 1280, 720)
     assert config.min_free_mb == 200
+    assert config.web == WebSettings("127.0.0.1", 8000)
 
 
 @pytest.mark.parametrize(
@@ -107,6 +113,11 @@ min_free_mb = 200
         ("[camera]\nwidth = 0", "camera.width"),
         ("[recorder]\nmin_free_mb = 0", "recorder.min_free_mb"),
         ("[recorder]\nmin_free = 500", "recorder.min_free"),
+        ("[web]\nport = 0", "web.port"),
+        ("[web]\nport = 65536", "web.port"),
+        ('[web]\nport = "80"', "web.port"),
+        ('[web]\nhost = ""', "web.host"),
+        ("[web]\nbind = 80", "web.bind"),
         ("[display\n", CONFIG_FILE),
     ],
 )

@@ -1,6 +1,7 @@
 """Command line: `python -m zeitmaschine <command>`, see --help."""
 
 import argparse
+import contextlib
 import logging
 import sys
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 from zeitmaschine import watcher
 from zeitmaschine.app import Player, display_config, log_only_actions
 from zeitmaschine.bench import bench
-from zeitmaschine.config import DEFAULT_DATA_DIR, load_config
+from zeitmaschine.config import DEFAULT_DATA_DIR, Config, load_config
 from zeitmaschine.import_frames import import_frames
 from zeitmaschine.import_legacy import DEFAULT_LEGACY_DIR, import_legacy
 from zeitmaschine.inputs import play_source
@@ -23,6 +24,8 @@ from zeitmaschine.scenes import (
     SceneError,
 )
 from zeitmaschine.system import linux_actions
+
+_WEB_SHUTDOWN_S = 3.0
 
 
 # pylint: disable-next=too-many-return-statements
@@ -55,6 +58,8 @@ def main(argv: list[str] | None = None) -> int:
         return _migrate(args, config.data_dir)
     if args.command == "watch-desktop":
         return watcher.run(config)
+    if args.command == "web":
+        return _web(args, config)
     display = display_config(config.display, args.windowed)
     catalog = Catalog(
         config.data_dir,
@@ -86,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     return 0 if result.passed else 1
 
 
+# One local per subcommand's parser.
+# pylint: disable-next=too-many-locals
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="zeitmaschine")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -97,6 +104,15 @@ def _parser() -> argparse.ArgumentParser:
         "record", help="capture camera frames into the live scene"
     )
     scene_parser = commands.add_parser("scene", help="create or list scenes")
+    web_parser = commands.add_parser(
+        "web", help="serve the web interface (status, scenes, camera)"
+    )
+    web_parser.add_argument(
+        "--host", help="address to listen on (default: [web] host, 0.0.0.0)"
+    )
+    web_parser.add_argument(
+        "--port", type=int, help="port to listen on (default: [web] port, 80)"
+    )
     scene_commands = scene_parser.add_subparsers(dest="action", required=True)
     new_parser = scene_commands.add_parser(
         "new", help="create a scene and make it the only live one"
@@ -142,7 +158,13 @@ def _parser() -> argparse.ArgumentParser:
         help="while the desktop runs, |< and >| held return to the player"
         " (Linux)",
     )
-    data_parsers = (play_parser, bench_parser, record_parser, new_parser)
+    data_parsers = (
+        play_parser,
+        bench_parser,
+        record_parser,
+        web_parser,
+        new_parser,
+    )
     for sub in (
         *data_parsers,
         watch_parser,
@@ -208,6 +230,34 @@ def _scene(
         print(
             f"{info.id}\t{info.title}\t{live}\t{info.frame_count}\t{interval}"
         )
+    return 0
+
+
+def _web(args: argparse.Namespace, config: Config) -> int:
+    # Here, not at the top: player and recorder need not load FastAPI.
+    # pylint: disable=import-outside-toplevel
+    import uvicorn
+
+    from zeitmaschine.web.app import Server, create_app
+    from zeitmaschine.web.system import LinuxSystem
+
+    server = Server(
+        uvicorn.Config(
+            create_app(config, LinuxSystem()),
+            host=args.host or config.web.host,
+            port=config.web.port if args.port is None else args.port,
+            # Keep the logging set up in main() instead of uvicorn's own.
+            log_config=None,
+            # Server ends the event streams; this is the backstop for a
+            # response that still hangs.
+            timeout_graceful_shutdown=_WEB_SHUTDOWN_S,
+        )
+    )
+    # As uvicorn.run(): the shutdown on Ctrl-C is already clean, but
+    # uvicorn re-raises the captured SIGINT afterwards. A failed start
+    # does not return here; uvicorn exits with code 3.
+    with contextlib.suppress(KeyboardInterrupt):
+        server.run()
     return 0
 
 
