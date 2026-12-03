@@ -73,7 +73,7 @@ line is the header; then one line per frame, in recording order.
 | `elapsed_s` | Seconds since the recording start (float), empty when unknown. Never decreases within a scene (L8) |
 | `wall` | Wall time of the capture, ISO 8601 with the local UTC offset, empty when unknown |
 | `wall_confirmed` | `1` if the clock was confirmed by network time when the frame was taken, else `0`. Only confirmed wall times are shown (L9, O6) |
-| `gap_before` | `1` if the recorder restarted before this frame with an unreliable clock and counted on from the last frame (L8), else `0` |
+| `gap_before` | `1` if frames are missing before this one: the recorder restarted, or more than two intervals passed since the last frame of the same run (L8), else `0` |
 
 A frame's index for the player is its position among the loaded lines, not
 the `index` column.

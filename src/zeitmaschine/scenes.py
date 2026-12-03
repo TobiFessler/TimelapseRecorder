@@ -77,7 +77,7 @@ class FrameEntry:
     """One line of frames.csv.
 
     elapsed_s counts from the recording start; gap_before marks a frame
-    after a restart with an unreliable clock (L8).
+    after missing ones: after a restart or over two intervals late (L8).
     """
 
     index: int
