@@ -11,6 +11,7 @@ bench.
 """
 
 import copy
+import os
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -20,12 +21,14 @@ from zeitmaschine.app import (
     Player,
     Refresh,
     SceneCatalog,
+    frame_oriented_size,
     log_only_actions,
     percentiles,
 )
 from zeitmaschine.config import Config
 from zeitmaschine.director import FrameTime, SceneInfo
 from zeitmaschine.events import Button, RawEvent
+from zeitmaschine.frames import jpeg_decoder
 from zeitmaschine.inputs import KeyboardSource
 from zeitmaschine.params import Params
 from zeitmaschine.renderer import DisplayConfig
@@ -257,8 +260,32 @@ def bench(  # pylint: disable=too-many-arguments
             _p1_line(one_x, p1_seconds),
             at_max.line(why_short),
             _interval_line(intervals),
+            _cache_line(config.cache_mb, catalog.scene(info.id), display),
         ],
         _p1_passed(one_x, p1_seconds) and at_max.passed,
+    )
+
+
+def _cache_line(
+    cache_mb: int, scene: Scene | None, display: DisplayConfig
+) -> str:
+    """Total RAM, cache_mb and how many decoded frames of the scene fit.
+
+    The frame is decoded as the player decodes it, for this display.
+    """
+    ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    head = f"RAM {ram / 2**20:.0f} MB, cache_mb {cache_mb}"
+    if scene is None:
+        return f"{head}; the scene is gone"
+    try:
+        data = scene.frame_path(0).read_bytes()
+        pixels, _ = jpeg_decoder(*frame_oriented_size(display))(data)
+    except (OSError, ValueError, IndexError) as error:
+        return f"{head}; frame 0 not decoded: {error}"
+    fit = cache_mb * 2**20 // pixels.nbytes
+    return (
+        f"{head}: {fit} decoded frames of {pixels.nbytes / 2**20:.1f} MB fit"
+        f" in the cache, the scene has {len(scene.frames)}"
     )
 
 

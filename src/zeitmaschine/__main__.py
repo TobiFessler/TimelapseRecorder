@@ -5,6 +5,7 @@ import logging
 import sys
 from pathlib import Path
 
+from zeitmaschine import watcher
 from zeitmaschine.app import Player, display_config, log_only_actions
 from zeitmaschine.bench import bench
 from zeitmaschine.config import DEFAULT_DATA_DIR, load_config
@@ -16,11 +17,15 @@ from zeitmaschine.scenes import (
     DEFAULT_INTERVAL_S,
     MAX_INTERVAL_S,
     MIN_INTERVAL_S,
+    SCENE_FILE,
+    SCENES_DIR,
     Catalog,
     SceneError,
 )
+from zeitmaschine.system import linux_actions
 
 
+# pylint: disable-next=too-many-return-statements
 def main(argv: list[str] | None = None) -> int:
     """Run a subcommand; returns the exit code."""
     parser = _parser()
@@ -48,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
         return _import_legacy(args, config.data_dir)
     if args.command == "migrate":
         return _migrate(args, config.data_dir)
+    if args.command == "watch-desktop":
+        return watcher.run(config)
     display = display_config(config.display, args.windowed)
     catalog = Catalog(
         config.data_dir,
@@ -58,7 +65,10 @@ def main(argv: list[str] | None = None) -> int:
             source = play_source(config)
         except ValueError as error:
             parser.error(str(error))
-        Player(config, catalog, display, source, log_only_actions()).run()
+        actions = (
+            linux_actions() if sys.platform == "linux" else log_only_actions()
+        )
+        Player(config, catalog, display, source, actions).run()
         return 0
     try:
         result = bench(
@@ -127,9 +137,15 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument(
             "--dry-run", action="store_true", help="only list what it would do"
         )
+    watch_parser = commands.add_parser(
+        "watch-desktop",
+        help="while the desktop runs, |< and >| held return to the player"
+        " (Linux)",
+    )
     data_parsers = (play_parser, bench_parser, record_parser, new_parser)
     for sub in (
         *data_parsers,
+        watch_parser,
         list_parser,
         import_parser,
         legacy_parser,
@@ -248,11 +264,18 @@ def _import_legacy(args: argparse.Namespace, data_dir: Path) -> int:
         if result.error is not None:
             print(f"{result.project}: refused: {result.error}")
             continue
+        skipped = f"{result.skipped} skipped"
+        if result.unstamped:
+            skipped += f" ({result.unstamped} without a readable time stamp)"
+        scene_file = data_dir / SCENES_DIR / result.scene_id / SCENE_FILE
+        if not (result.new_scene or scene_file.exists()):
+            print(f"{result.project}: no scene, nothing importable, {skipped}")
+            continue
         scene = "new" if result.new_scene else "existing"
         print(
             f"{result.project}: {scene} scene {result.scene_id},"
             f" {result.imported} frames {done} ({result.copied} copied),"
-            f" {result.skipped} skipped"
+            f" {skipped}"
         )
     return 1 if any(result.error for result in results) else 0
 

@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import subprocess
 import time
 
 import numpy as np
@@ -161,6 +162,15 @@ def heartbeat_time(data_dir):
     return json.loads(path.read_text())["monotonic"]
 
 
+def heartbeat_of(player, data_dir):
+    """The next heartbeat after one more refresh."""
+    path = data_dir / HEARTBEAT_FILE
+    before = path.read_text() if path.exists() else None
+    player.step()
+    wait_until(lambda: path.exists() and path.read_text() != before)
+    return json.loads(path.read_text())
+
+
 @pytest.fixture(name="calls")
 def fixture_calls():
     """Names of the actions the player called, in order."""
@@ -197,13 +207,14 @@ def fixture_make_player(data_dir, calls):
 
 
 def test_loop_plays_scrubs_and_switches_scenes_for_300_frames(
-    make_player, data_dir
-):
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
     # The preview of scene a ends at frame 180; then Forward, then Next.
     script = hold(Button.FORWARD, 200, 30) | hold(Button.NEXT, 260, 5)
     player = make_player(ScriptedSource(script))
 
     refreshes = [player.step() for _ in range(300)]
+    wait_until((data_dir / HEARTBEAT_FILE).exists)
     player.close()
 
     frames_a = [r.view.frame for r in refreshes if r.view.scene_id == "a"]
@@ -222,13 +233,14 @@ def test_o1_mouse_cursor_is_hidden(make_player):
 
 def test_e6_service_screen_shows_the_status_lines(make_player, data_dir):
     player = make_player(ScriptedSource(open_service_script()))
+    views = [player.step().view]
     # The background thread sets the status lines before the heartbeat.
     deadline = time.monotonic() + 5.0
     while not (data_dir / HEARTBEAT_FILE).exists():
         assert time.monotonic() < deadline
         time.sleep(0.01)
 
-    views = [player.step().view for _ in range(HALTEN_FRAMES + 2)]
+    views += [player.step().view for _ in range(HALTEN_FRAMES + 1)]
 
     lines = views[-1].service.lines
     assert [line.split()[0] for line in lines] == [
@@ -305,11 +317,34 @@ def test_p1_p2_bench_reports_pass_or_fail_lines(data_dir):
     finally:
         pygame.quit()
 
-    p1, p2, interval = result.lines
+    p1, p2, interval, _ = result.lines
     assert p1.startswith(("P1 PASS: ", "P1 FAIL: "))
     assert p2.startswith(("P2 PASS: ", "P2 FAIL: ", "P2 NOT MEASURED "))
     assert interval.startswith("frame interval p50 16.7 ms")
     assert result.passed == ("PASS" in p1 and "PASS" in p2)
+
+
+def test_bench_reports_ram_cache_and_the_decoded_frames_that_fit(data_dir):
+    clock = FakeClock()
+    try:
+        result = bench(
+            Config(data_dir, cache_mb=1),
+            Catalog(data_dir),
+            DISPLAY,
+            p1_seconds=0.1,
+            p2_seconds=0.1,
+            scene_id="b",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+    finally:
+        pygame.quit()
+
+    # The 64x36 frames are smaller than the display: decoded whole, RGB.
+    fit = 2**20 // (64 * 36 * 3)
+    assert result.lines[-1].startswith("RAM ")
+    assert f"cache_mb 1: {fit} decoded frames" in result.lines[-1]
+    assert result.lines[-1].endswith("the scene has 20")
 
 
 def test_the_bench_player_keeps_its_background_upkeep_running(data_dir, caplog):
@@ -355,6 +390,7 @@ def test_heartbeat_stops_while_the_render_loop_stalls_and_resumes_with_it(
     make_player, data_dir, fast_upkeep
 ):  # pylint: disable=unused-argument
     player = make_player(ScriptedSource())
+    player.step()
     first = heartbeat_time(data_dir)
 
     time.sleep(0.2)  # twenty heartbeat periods without a refresh
@@ -365,20 +401,78 @@ def test_heartbeat_stops_while_the_render_loop_stalls_and_resumes_with_it(
     wait_until(lambda: heartbeat_time(data_dir) != first)
 
 
+def test_no_heartbeat_before_the_first_frame(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    player = make_player(ScriptedSource())
+
+    time.sleep(0.2)  # twenty heartbeat periods before the first refresh
+    assert not (data_dir / HEARTBEAT_FILE).exists()
+    player.step()
+
+    wait_until((data_dir / HEARTBEAT_FILE).exists)
+    assert json.loads((data_dir / HEARTBEAT_FILE).read_text())["beats"] == 1
+
+
+@pytest.fixture(name="checkout")
+def fixture_checkout(tmp_path, monkeypatch):
+    """A git repo with one commit as the package's checkout; its HEAD."""
+    repo = tmp_path / "checkout"
+    repo.mkdir()
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run(
+        [*git, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "one"],
+        check=True,
+    )
+    monkeypatch.setattr(app, "PACKAGE_DIR", repo)
+    return subprocess.run(
+        [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def test_heartbeat_names_the_commit_and_start_of_the_running_player(
+    make_player, data_dir, fast_upkeep, checkout
+):  # pylint: disable=unused-argument
+    before = time.time()
+    player = make_player(ScriptedSource())
+    first = heartbeat_of(player, data_dir)
+
+    second = heartbeat_of(player, data_dir)
+
+    assert first["commit"] == second["commit"] == checkout
+    assert before <= first["started"] == second["started"] <= time.time()
+    assert second["beats"] == first["beats"] + 1
+
+
+def test_player_outside_git_beats_with_commit_unknown(
+    make_player, data_dir, fast_upkeep, tmp_path, monkeypatch
+):  # pylint: disable=unused-argument
+    export = tmp_path / "export"
+    export.mkdir()
+    monkeypatch.setattr(app, "PACKAGE_DIR", export)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+
+    player = make_player(ScriptedSource())
+
+    assert app.running_commit() == "unknown"
+    assert heartbeat_of(player, data_dir)["commit"] == "unknown"
+
+
 def test_upkeep_thread_survives_an_exception(
     make_player, data_dir, fast_upkeep, monkeypatch
 ):  # pylint: disable=unused-argument
     write = app.write_heartbeat
     attempts = []
 
-    def fails_once(path, version):
+    def fails_once(path, *args):
         attempts.append(path)
         if len(attempts) == 1:
             raise OSError("disk full")
-        write(path, version)
+        write(path, *args)
 
     monkeypatch.setattr(app, "write_heartbeat", fails_once)
-    make_player(ScriptedSource())
+    make_player(ScriptedSource()).step()
 
     heartbeat_time(data_dir)
     assert len(attempts) >= 2
@@ -393,7 +487,7 @@ def test_a_reread_frame_list_makes_the_loader_forget_the_scene(
         "forget",
         lambda _, scene_id: forgotten.append(scene_id),
     )
-    make_player(ScriptedSource())
+    make_player(ScriptedSource()).step()
     heartbeat_time(data_dir)  # the catalog was read once
 
     scene_dir = data_dir / SCENES_DIR / "b"

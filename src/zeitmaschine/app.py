@@ -11,6 +11,7 @@ import math
 import os
 import shutil
 import socket
+import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -257,7 +258,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         # a stamp border, so the cut frame still about covers the screen.
         self._loader = FrameLoader(
             self._frame_path,
-            jpeg_decoder(*_frame_oriented_size(display)),
+            jpeg_decoder(*frame_oriented_size(display)),
             config.workers,
             config.cache_mb * 2**20,
             display_hz=hz,
@@ -265,6 +266,9 @@ class Player:  # pylint: disable=too-many-instance-attributes
         self._gate = InputGate(config.params, source.initially_down())
         self._director = Director(catalog, config.params, self._gate)
         self._version = _version()
+        # zm update checks that the player it started runs the new commit.
+        self._commit = running_commit()
+        self._started = time.time()
         # Swapped whole by the background thread, read by the render loop.
         self._status_lines: tuple[str, ...] = ()
         self._end: Callable[[], None] | None = None
@@ -381,6 +385,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         generations: dict[str, tuple[Scene, int]] = {}
         next_refresh = next_heartbeat = 0.0
         beat_steps: int | None = None
+        beats = 0
         while True:
             now = time.monotonic()
             # Nothing that goes wrong here may stop the thread: without it
@@ -390,17 +395,24 @@ class Player:  # pylint: disable=too-many-instance-attributes
                     next_refresh = now + CATALOG_REFRESH_S
                     self._refresh_catalog(generations)
                     self._status_lines = self._read_status()
-                if now >= next_heartbeat:
+                # A player that fails on its first frame, or a frozen
+                # screen, must not look healthy: the first beat comes
+                # after the first frame, each next one only if the render
+                # loop went on since.
+                if now >= next_heartbeat and self._steps:
                     next_heartbeat = now + HEARTBEAT_S
-                    # A frozen screen must not look healthy: no beat
-                    # unless the render loop went on since the last one.
                     steps = self._steps
                     if steps == beat_steps:
                         logger.warning("render loop stalled, no heartbeat")
                     else:
                         write_heartbeat(
-                            self._data_dir / HEARTBEAT_FILE, self._version
+                            self._data_dir / HEARTBEAT_FILE,
+                            self._version,
+                            self._commit,
+                            self._started,
+                            beats + 1,
                         )
+                        beats += 1
                         beat_steps = steps
             except Exception:  # pylint: disable=broad-exception-caught
                 logger.exception("background upkeep failed")
@@ -508,13 +520,22 @@ def _gigabytes(size: int) -> str:
     return f"{size / 1e9:.1f} GB".replace(".", ",")
 
 
-def write_heartbeat(path: Path, version: str) -> None:
-    """Write the heartbeat atomically; `zm update` checks its mtime."""
+def write_heartbeat(
+    path: Path, version: str, commit: str, started: float, beats: int
+) -> None:
+    """Write the heartbeat atomically.
+
+    `zm update` checks that commit is the new one, started (epoch
+    seconds) after its restart, and beats counts on.
+    """
     data = {
         "pid": os.getpid(),
         "monotonic": time.monotonic(),
         "wall": datetime.now().astimezone().isoformat(timespec="seconds"),
         "version": version,
+        "commit": commit,
+        "started": started,
+        "beats": beats,
     }
     tmp = path.with_name(f".{path.name}.tmp")
     # No fsync: after a power cut a stale or missing heartbeat is right.
@@ -551,12 +572,30 @@ def percentiles(values: Sequence[float]) -> tuple[float, float]:
     return at(0.5), at(0.99)
 
 
-def _frame_oriented_size(display: DisplayConfig) -> tuple[int, int]:
+def frame_oriented_size(display: DisplayConfig) -> tuple[int, int]:
     """The screen's size turned into a recorded frame's own orientation."""
     width, height = display.size
     if (display.rotation + display.frame_rotation) % 180:
         return height, width
     return width, height
+
+
+# zm installs the package editable, so its checkout is the code running.
+PACKAGE_DIR = Path(__file__).parent
+
+
+def running_commit() -> str:
+    """The commit checked out in PACKAGE_DIR, "unknown" outside git."""
+    try:
+        return subprocess.run(
+            ["git", "-C", str(PACKAGE_DIR), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
 
 
 def _version() -> str:

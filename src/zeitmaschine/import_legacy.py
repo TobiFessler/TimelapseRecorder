@@ -71,12 +71,13 @@ _INTERVAL_SAMPLE = 5
 
 
 @dataclass(frozen=True)
-class ProjectResult:
+class ProjectResult:  # pylint: disable=too-many-instance-attributes
     """What a run did, or with dry_run would do, with one project folder.
 
     copied counts the imported frames that could not be hard-linked;
-    skipped the unreadable ones left out. error says why the project was
-    refused or stopped.
+    skipped the unreadable ones left out, unstamped those of them without
+    a readable time stamp. error says why the project was refused or
+    stopped.
     """
 
     project: str
@@ -86,6 +87,7 @@ class ProjectResult:
     copied: int
     skipped: int
     error: str | None = None
+    unstamped: int = 0
 
 
 @dataclass(frozen=True)
@@ -198,6 +200,7 @@ def import_project(
         imported,
         copied,
         len(numbers) - imported,
+        unstamped=unstamped,
     )
 
 

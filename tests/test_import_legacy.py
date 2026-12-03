@@ -542,6 +542,55 @@ def test_a_project_without_a_readable_frame_gets_no_new_scene(tmp_path):
     assert not (tmp_path / "data" / SCENES_DIR / "buehne").exists()
 
 
+def with_unreadable(projects_dir, stamps, broken=(), without_stamp=()):
+    """A project with broken frames and frames that carry no stamp."""
+    folder = projects_dir / "Bühne"
+    folder.mkdir(parents=True)
+    if stamps:
+        project(projects_dir, "Bühne", stamps)
+    for number in broken:
+        (folder / f"image_{number}.jpg").write_bytes(b"broken")
+    for number in without_stamp:
+        (folder / f"image_{number}.jpg").write_bytes(
+            simplejpeg.encode_jpeg(unstamped(number), quality=80)
+        )
+
+
+@pytest.mark.parametrize(
+    ("frames", "line"),
+    [
+        pytest.param(
+            ({0: 100, 4: 220}, (1,), (2, 3)),
+            "Bühne: new scene buehne, 2 frames imported (0 copied),"
+            " 3 skipped (2 without a readable time stamp)",
+            id="some-without-stamp",
+        ),
+        pytest.param(
+            ({}, (0,), ()),
+            "Bühne: no scene, nothing importable, 1 skipped",
+            id="nothing-readable",
+        ),
+        pytest.param(
+            ({}, (), (0, 1)),
+            "Bühne: no scene, nothing importable,"
+            " 2 skipped (2 without a readable time stamp)",
+            id="nothing-stamped",
+        ),
+    ],
+)
+def test_the_project_line_counts_frames_without_a_stamp_and_names_no_scene(
+    tmp_path, capsys, frames, line
+):
+    with_unreadable(tmp_path / "projects", *frames)
+
+    main(
+        ["import-legacy", str(tmp_path / "projects")]
+        + ["--data-dir", str(tmp_path / "data")]
+    )
+
+    assert capsys.readouterr().out.splitlines() == [line]
+
+
 def test_a_dry_run_lists_new_frames_and_leaves_the_scenes_alone(
     tmp_path, capsys
 ):
