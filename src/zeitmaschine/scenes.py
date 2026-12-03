@@ -107,9 +107,9 @@ class FrameEntry:
 # --- Writers ---------------------------------------------------------------
 
 
-def write_data_version(data_dir: Path) -> None:
-    """Write VERSION with the current format version, atomically."""
-    _write_atomic(data_dir / VERSION_FILE, f"{FORMAT_VERSION}\n")
+def write_data_version(data_dir: Path, version: int = FORMAT_VERSION) -> None:
+    """Write VERSION, by default the current format version, atomically."""
+    _write_atomic(data_dir / VERSION_FILE, f"{version}\n")
 
 
 def write_scene_meta(scene_dir: Path, meta: SceneMeta) -> None:
@@ -341,6 +341,23 @@ def read_scene_meta(path: Path) -> SceneMeta:
             except ValueError as error:
                 logger.warning("%s: %s ignored: %s", path, key, error)
     return SceneMeta(title, live, interval_s, **optional)
+
+
+def read_data_version(data_dir: Path) -> int | None:
+    """The number in VERSION, None if there is none.
+
+    Raises ValueError if it holds no number.
+    """
+    try:
+        text = (data_dir / VERSION_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    try:
+        return int(text.strip())
+    except ValueError:
+        raise ValueError(
+            f"{data_dir / VERSION_FILE} holds no version number: {text!r}"
+        ) from None
 
 
 def capture_interval(interval_s: float) -> float:

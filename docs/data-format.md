@@ -23,8 +23,21 @@ text, append-only where it grows, and tolerant of a half-written last line.
 
 ## `VERSION`
 
-One integer and a newline. Data migrations (step 4.2) read it, apply
-the pending migrations in order and write the new number after each one.
+One integer and a newline. `python -m zeitmaschine migrate [--dry-run]`
+(`zm install` and `zm update` call it) reads it, applies the pending
+migrations of `src/zeitmaschine/migrations/` in order and writes the new
+number after each one, so a failed migration leaves the number of the last
+one that succeeded and the next run starts there. A missing `VERSION` is
+taken as 1 and written. A number newer than the code knows, or no number,
+is refused with a message and a non-zero exit; nothing is migrated.
+`--dry-run` lists the steps and writes nothing. Format 1 is current, so
+today there is no migration to apply.
+
+**Rule for migrations:** a migration must leave the data readable by the
+previous version. `zm update` rolls the code back when an update fails, but
+never the data, so the older code must still read what the migration wrote
+(see Compatibility). A migration is also idempotent and never modifies or
+deletes image data.
 
 ## `scene.toml`
 
@@ -68,7 +81,7 @@ line is the header; then one line per frame, in recording order.
 
 | Column | Content |
 | ------ | ------- |
-| `index` | Integer, the number in the JPEG's file name |
+| `index` | Integer, the number in the JPEG's file name. Increases along the file, but may skip numbers: `import-legacy` keeps the old image numbers |
 | `file` | File name of the JPEG inside the scene folder (a plain name, no path) |
 | `elapsed_s` | Seconds since the recording start (float), empty when unknown. Never decreases within a scene (L8) |
 | `wall` | Wall time of the capture, ISO 8601 with the local UTC offset, empty when unknown |
@@ -115,6 +128,13 @@ All writes go through `scenes.py`:
   recorder only creates new files under new indices. Its lines have
   `elapsed_s` = the still's position among the folder's JPEG names ×
   `interval_s`, an empty `wall` and `wall_confirmed` 0.
+
+- `import-legacy` (step 4.2, below) writes in the same order as `scene
+  import-frames`, with the old image number as the index. It never writes
+  over an existing frame file: one left by an interrupted run (a JPEG
+  without its line) is kept if it holds the source's bytes.
+- Both imports first end a last line that lacks its newline, so the frame
+  of a complete line that lost only its newline is not imported twice.
 
 ## Reading and tolerance
 
@@ -232,6 +252,62 @@ scene); until then it takes the system time minus the mtime of
   add columns to `frames.csv` (readers find columns by header name and
   ignore unknown keys and columns), but must not rename, remove or change
   the meaning of existing ones.
+
+## Legacy import (`import-legacy`)
+
+`python -m zeitmaschine import-legacy [PATH] [--dry-run] [--data-dir D]`
+(`zm import-legacy` passes it through) brings the old installation's
+recordings into this format. PATH is the old `projects/` folder, by default
+`~/TimelapseRecorder/projects`; from a USB stick, for example
+`/media/xstage/<STICK>/projects`. It is not a migration: it runs whenever
+called, so frames on a stick can be imported after `zm install`.
+
+- The old layout is `projects/<name>/image_<n>.jpg`, n counted from 0
+  without leading zeros. Each project folder becomes the scene of
+  `slugify(<name>)`, titled `<name>`, not live; no other scene's `live`
+  changes. A project without a readable frame gets no scene.
+- Each frame `image_<n>.jpg` becomes `<n:06d>.jpg` with `index` n,
+  hard-linked or, where no link can be made (another file system, a
+  read-only stick), copied. The sources are only read. A hard-linked frame
+  is the same file as its source: if the old recorder still runs and
+  rewrites an image number in place, the imported frame changes too, so
+  stop the old recorder before importing, or import again after.
+- Re-runnable: a run imports the numbers above the scene's highest index,
+  so new frames of a project are appended and a second run on the same
+  source changes nothing. Frames that were skipped as unreadable are not
+  retried once a later frame is in.
+- A scene of that slug is only continued if it is not live, has the
+  legacy crop, and its newest frame whose source is still there is the
+  project's image of the same number (same inode or bytes). Sources
+  deleted or rewritten since are passed over. If no source of any of its
+  frames is left, it is continued if its title is the folder name and the
+  folder's lowest number above its highest index follows that index
+  directly, or there is none; a scene without a frame yet, if its title is
+  the folder name. Otherwise, and for a project whose folder cannot be
+  read, or whose slug an earlier project of the same run has or gets a
+  scene under, the project is refused with a log line and the exit code is
+  1; the other projects are imported.
+- `elapsed_s` comes from the old pixel stamp: four 15 px squares down the
+  left edge (days, hours as v × 10 + 4; minutes, seconds as v × 4 + 2), the
+  last three repeated along the top edge. A frame whose squares hold no
+  such values, or whose repeated squares differ, has no readable stamp
+  (frames from before 2024-02-27 had another one) and is skipped; each
+  project logs how many. The old Pi's numpy wrapped days × 10 + 4 at 256
+  from day 26 on; adding the multiple of 256 that makes it end in 4
+  recovers days 0 to 127, and from day 128 on the days read wrong. Where
+  the stamp steps back (the old Pi's clock was set back after a power
+  cut), the frame counts on 1 s from the last one and is marked
+  `gap_before`; later frames follow the stamp's steps until it catches up
+  (L8). Missing numbers and steps over two intervals are gaps as well.
+- `wall` is the file's mtime, `wall_confirmed` 0 (L9). `interval_s` is the
+  first step forward among the first five stamps, as the old player
+  inferred it, else 30 s.
+- `crop = { left = 16, top = 16, right = 0, bottom = 0 }`: the 15 px stamp
+  plus its JPEG artefacts, which reach the next 16 px block boundary.
+- Missing or unreadable frames are skipped and logged; the rest is
+  imported. `--dry-run` writes nothing (no `VERSION`, no scene folder) and
+  prints per project: new or existing scene, frames to import, frames
+  skipped.
 
 ## Demo data
 

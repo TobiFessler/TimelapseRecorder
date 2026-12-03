@@ -74,7 +74,13 @@ def import_frames(
     interval_s given, or its last frame is not from source_dir.
     """
     files = _jpeg_files(source_dir)
-    scene = load_scene(_open_scene(data_dir, title, interval_s))
+    interval = DEFAULT_INTERVAL_S if interval_s is None else interval_s
+    scene = open_scene(data_dir, SceneMeta(title, False, interval))
+    if interval_s is not None and interval_s != scene.meta.interval_s:
+        raise ValueError(
+            f"scene {scene.id} has an interval of {scene.meta.interval_s:g} s,"
+            f" not {interval_s:g} s"
+        )
     return _append(scene, _pending(scene, files, source_dir))
 
 
@@ -89,7 +95,7 @@ def _append(scene: Scene, pending: list[tuple[int, Path]]) -> ImportResult:
             skipped, gap = skipped + 1, True
             continue
         name = f"{index:06d}.jpg"
-        if _place(source, data, scene.path / name):
+        if place(source, data, scene.path / name):
             linked += 1
         else:
             copied += 1
@@ -124,34 +130,50 @@ def _jpeg_files(source_dir: Path) -> list[Path]:
     return files
 
 
-def _open_scene(data_dir: Path, title: str, interval_s: float | None) -> Path:
-    """The folder of the scene for title, created if missing, never live.
+def open_scene(data_dir: Path, meta: SceneMeta) -> Scene:
+    """The scene for meta.title, created with meta if missing; never live.
 
     Only what is missing is written, so a run after a crash completes the
-    scene and a run on an existing one changes nothing here.
+    scene and a run on an existing one changes nothing here. Raises
+    ValueError if the scene is live.
     """
-    scene_dir = data_dir / SCENES_DIR / slugify(title)
+    scene_dir = data_dir / SCENES_DIR / slugify(meta.title)
     scene_dir.mkdir(parents=True, exist_ok=True)
     # As `scene new` does, so the two never write scene.toml files at once.
     with lock_file(data_dir / META_LOCK):
         if not (data_dir / VERSION_FILE).exists():
             write_data_version(data_dir)
         if not (scene_dir / SCENE_FILE).exists():
-            interval = DEFAULT_INTERVAL_S if interval_s is None else interval_s
-            write_scene_meta(scene_dir, SceneMeta(title, False, interval))
-        meta = read_scene_meta(scene_dir / SCENE_FILE)
-    if meta.live:
+            write_scene_meta(scene_dir, meta)
+        live = read_scene_meta(scene_dir / SCENE_FILE).live
+    if live:
         raise ValueError(
             f"scene {scene_dir.name} is live; import under another title"
         )
-    if interval_s is not None and interval_s != meta.interval_s:
-        raise ValueError(
-            f"scene {scene_dir.name} has an interval of {meta.interval_s:g} s,"
-            f" not {interval_s:g} s"
-        )
     if not (scene_dir / FRAMES_FILE).exists():
         create_frames_file(scene_dir)
-    return scene_dir
+    end_last_line(scene_dir)
+    return load_scene(scene_dir)
+
+
+def end_last_line(scene_dir: Path) -> bool:
+    """End a last line of frames.csv that lacks its newline; True if so.
+
+    A power cut can take just the newline. The reader leaves that line out
+    until it ends, so an import would add its frame again, and its own
+    append would then end the line: the frame twice. A truly partial line,
+    once ended, is skipped by the reader, as after any append.
+    """
+    with (scene_dir / FRAMES_FILE).open("r+b") as file:
+        if file.seek(0, os.SEEK_END) == 0:
+            return False
+        file.seek(-1, os.SEEK_END)
+        if file.read(1) == b"\n":
+            return False
+        file.write(b"\n")
+        file.flush()
+        os.fsync(file.fileno())
+    return True
 
 
 def _pending(
@@ -212,7 +234,7 @@ def _read_jpeg(source: Path) -> bytes | None:
     return data
 
 
-def _place(source: Path, data: bytes, target: Path) -> bool:
+def place(source: Path, data: bytes, target: Path) -> bool:
     """Put source's bytes at target, whole; True if hard-linked.
 
     Linked straight to the final name, never to a temp name: a temp name

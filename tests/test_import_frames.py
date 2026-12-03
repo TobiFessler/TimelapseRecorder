@@ -155,6 +155,23 @@ def test_l8_a_rerun_imports_only_files_after_the_last_imported_one(
         assert warning in caplog.text
 
 
+def test_a_last_line_that_lost_its_newline_is_imported_once(tmp_path):
+    source = stills(tmp_path / "src", ["a.jpg", "b.jpg"])
+    import_frames(tmp_path, source, "Test", interval_s=10)
+    frames_csv = tmp_path / SCENES_DIR / "test" / FRAMES_FILE
+    frames_csv.write_bytes(frames_csv.read_bytes().rstrip(b"\n"))
+    (source / "c.jpg").write_bytes(jpeg(40))
+
+    import_frames(tmp_path, source, "Test")
+
+    scene = load_scene(tmp_path / SCENES_DIR / "test")
+    assert [(f.index, f.elapsed_s) for f in scene.frames] == [
+        (0, 0.0),
+        (1, 10.0),
+        (2, 20.0),
+    ]
+
+
 @pytest.mark.parametrize(
     ("name", "content", "expected"),
     [
@@ -264,7 +281,7 @@ def test_import_rejects_an_interval_outside_one_second_to_one_day(
     [
         ("write_scene_meta", 1, False),
         ("create_frames_file", 1, False),
-        ("_place", 2, True),  # an orphan JPEG without its line
+        ("place", 2, True),  # an orphan JPEG without its line
         ("append_frame", 2, False),
         ("append_frame", 2, True),
     ],

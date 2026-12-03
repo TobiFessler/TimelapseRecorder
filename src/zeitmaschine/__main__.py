@@ -1,4 +1,4 @@
-"""Command line: `python -m zeitmaschine play|bench|record|scene`."""
+"""Command line: `python -m zeitmaschine <command>`, see --help."""
 
 import argparse
 import logging
@@ -9,7 +9,9 @@ from zeitmaschine.app import Player, display_config, log_only_actions
 from zeitmaschine.bench import bench
 from zeitmaschine.config import DEFAULT_DATA_DIR, load_config
 from zeitmaschine.import_frames import import_frames
+from zeitmaschine.import_legacy import DEFAULT_LEGACY_DIR, import_legacy
 from zeitmaschine.inputs import play_source
+from zeitmaschine.migrations import MigrationError, migrate
 from zeitmaschine.scenes import (
     DEFAULT_INTERVAL_S,
     MAX_INTERVAL_S,
@@ -42,6 +44,10 @@ def main(argv: list[str] | None = None) -> int:
         return record(config)
     if args.command == "scene":
         return _scene(args, config.data_dir, parser)
+    if args.command == "import-legacy":
+        return _import_legacy(args, config.data_dir)
+    if args.command == "migrate":
+        return _migrate(args, config.data_dir)
     display = display_config(config.display, args.windowed)
     catalog = Catalog(
         config.data_dir,
@@ -103,8 +109,32 @@ def _parser() -> argparse.ArgumentParser:
             metavar="S",
             help="seconds between frames, at least 1 (default 30)",
         )
+    legacy_parser = commands.add_parser(
+        "import-legacy",
+        help="import the old installation's projects as scenes that are not"
+        " live, or add their new frames",
+    )
+    legacy_parser.add_argument(
+        "path",
+        nargs="?",
+        type=Path,
+        help=f"the old projects folder (default {DEFAULT_LEGACY_DIR})",
+    )
+    migrate_parser = commands.add_parser(
+        "migrate", help="bring the data folder to the current format"
+    )
+    for sub in (legacy_parser, migrate_parser):
+        sub.add_argument(
+            "--dry-run", action="store_true", help="only list what it would do"
+        )
     data_parsers = (play_parser, bench_parser, record_parser, new_parser)
-    for sub in (*data_parsers, list_parser, import_parser):
+    for sub in (
+        *data_parsers,
+        list_parser,
+        import_parser,
+        legacy_parser,
+        migrate_parser,
+    ):
         sub.add_argument(
             "--data-dir", type=Path, default=DEFAULT_DATA_DIR, metavar="D"
         )
@@ -193,6 +223,50 @@ def _import_frames(args: argparse.Namespace, data_dir: Path) -> int:
             f" ({result.linked} linked, {result.copied} copied),"
             f" {result.skipped} skipped"
         )
+    return 0
+
+
+def _import_legacy(args: argparse.Namespace, data_dir: Path) -> int:
+    path = (args.path or DEFAULT_LEGACY_DIR).expanduser()
+    if not path.is_dir():
+        if args.path is None:
+            print(
+                f"Kein altes Projektverzeichnis unter {path} gefunden. Vom"
+                " USB-Stick: zm import-legacy /media/xstage/<STICK>/projects",
+                file=sys.stderr,
+            )
+        else:
+            print(f"Verzeichnis {path} nicht gefunden.", file=sys.stderr)
+        return 1
+    try:
+        results = import_legacy(data_dir, path, args.dry_run)
+    except OSError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    done = "to import" if args.dry_run else "imported"
+    for result in results:
+        if result.error is not None:
+            print(f"{result.project}: refused: {result.error}")
+            continue
+        scene = "new" if result.new_scene else "existing"
+        print(
+            f"{result.project}: {scene} scene {result.scene_id},"
+            f" {result.imported} frames {done} ({result.copied} copied),"
+            f" {result.skipped} skipped"
+        )
+    return 1 if any(result.error for result in results) else 0
+
+
+def _migrate(args: argparse.Namespace, data_dir: Path) -> int:
+    try:
+        lines = migrate(data_dir, args.dry_run)
+    except MigrationError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    if not lines:
+        print("data format is current")
+    for line in lines:
+        print(f"dry run: {line}" if args.dry_run else line)
     return 0
 
 
