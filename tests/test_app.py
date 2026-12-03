@@ -1,6 +1,7 @@
 """The player loop on the offscreen driver (step 2.4): E6, E7, O1, P1, P2."""
 
 import json
+import logging
 import os
 import time
 
@@ -231,8 +232,9 @@ def test_e6_service_screen_shows_the_status_lines(make_player, data_dir):
         "Frei:",
         "Verlorene",
         "Netzwerk:",
+        "Recorder-Status",
     ]
-    assert lines[-1] == f"Netzwerk: {app.UNKNOWN}"
+    assert lines[-2] == f"Netzwerk: {app.UNKNOWN}"
 
 
 def _escape(source, player):
@@ -302,6 +304,27 @@ def test_p1_p2_bench_reports_pass_or_fail_lines(data_dir):
     assert p2.startswith(("P2 PASS: ", "P2 FAIL: ", "P2 NOT MEASURED "))
     assert interval.startswith("frame interval p50 16.7 ms")
     assert result.passed == ("PASS" in p1 and "PASS" in p2)
+
+
+def test_the_bench_player_keeps_its_background_upkeep_running(data_dir, caplog):
+    clock = FakeClock()
+    # The upkeep's first pass runs as the player starts; close() waits for it.
+    with caplog.at_level(logging.ERROR, logger="zeitmaschine.app"):
+        try:
+            bench(
+                Config(data_dir),
+                Catalog(data_dir),
+                DISPLAY,
+                p1_seconds=0.1,
+                p2_seconds=0.1,
+                scene_id="b",
+                clock=clock,
+                sleep=clock.sleep,
+            )
+        finally:
+            pygame.quit()
+
+    assert "background upkeep failed" not in caplog.text
 
 
 def test_e7_forward_hold_is_cancelled_when_the_service_mode_closes(

@@ -24,6 +24,7 @@ from zeitmaschine.recorder import (
     META_LOCK,
     RECORDER_LOCK,
     STATUS_FILE,
+    STATUS_REWRITE_S,
     Recorder,
     clock_confirmed,
     lock_file,
@@ -554,6 +555,43 @@ def test_a_failing_camera_is_retried_with_backoff_without_exiting(
     camera.unplugged = False
     rec.tick()
     assert len(frames(tmp_path, scene)) == 2
+
+
+def test_l6_a_new_live_scene_clears_the_previous_scenes_capture(
+    tmp_path, machine
+):
+    new_scene(tmp_path, "Erste", interval_s=10)
+    camera = FakeCamera()
+    rec = Recorder(tmp_path, camera, machine=machine)
+    rec.tick()
+    second = new_scene(tmp_path, "Zweite", interval_s=10)
+    camera.unplugged = True
+
+    rec.tick()
+
+    expected = {
+        "live_scene": second,
+        "last_capture_index": None,
+        "last_capture_wall": None,
+        "last_capture_wall_confirmed": None,
+    }
+    assert {key: status(tmp_path)[key] for key in expected} == expected
+
+
+def test_e6_status_is_rewritten_unchanged_every_rewrite_period(
+    tmp_path, machine
+):
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()  # no live scene: nothing in the status changes from here
+    path = tmp_path / STATUS_FILE
+    rewrites = []
+    for _ in range(2):
+        os.utime(path, (0, 0))
+        machine.advance(STATUS_REWRITE_S / 2)
+        rec.tick()
+        rewrites.append(path.stat().st_mtime != 0)
+
+    assert rewrites == [False, True]
 
 
 def free_space_unknown(machine, _camera):

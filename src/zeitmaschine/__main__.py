@@ -36,7 +36,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "scene":
         return _scene(args, config.data_dir, parser)
     display = display_config(config.display, args.windowed)
-    catalog = Catalog(config.data_dir)
+    catalog = Catalog(
+        config.data_dir,
+        live_frisch_intervalle=config.params.live_frisch_intervalle,
+    )
     if args.command == "play":
         source = KeyboardSource(config.keys)
         Player(config, catalog, display, source, log_only_actions()).run()

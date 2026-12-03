@@ -48,6 +48,8 @@ class _OneScene:
     def __init__(self, catalog: SceneCatalog, scene_id: str) -> None:
         self._catalog = catalog
         self._id = scene_id
+        self.recorder_status = catalog.recorder_status
+        self.live_age_s = catalog.live_age_s
 
     def scenes(self) -> Sequence[SceneInfo]:
         """The benched scene, if it is still there."""
@@ -64,6 +66,9 @@ class _OneScene:
     def refresh(self) -> None:
         """As the catalog does it."""
         self._catalog.refresh()
+        # Copied, not properties: the protocol declares plain attributes.
+        self.recorder_status = self._catalog.recorder_status
+        self.live_age_s = self._catalog.live_age_s
 
 
 class _Script:

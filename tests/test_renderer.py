@@ -287,6 +287,35 @@ def test_e6_service_screen_replaces_everything_else(make_renderer):
     assert drawn.sum() == text.sum() + (shutdown_bar > 40).sum()
 
 
+LONG_ERROR = "Letzter Fehler: frame not written: " + "/sehr/langer/pfad" * 30
+
+
+def test_e6_a_long_service_line_wraps_within_the_margins(make_renderer):
+    view = View(service=ServiceView(lines=(LONG_ERROR,), shutdown_progress=0))
+
+    lit = shot(make_renderer(), view).mean(axis=-1) > 40
+
+    margin = math.ceil(WIDTH * 0.06)
+    assert lit[:, margin:-margin].sum() > 100
+    assert not lit[:, -margin:].any()
+
+
+def test_e6_a_long_service_line_takes_at_most_three_lines(
+    make_renderer, rendered
+):
+    view = View(
+        service=ServiceView(
+            lines=(LONG_ERROR, "Netzwerk: —"), shutdown_progress=0
+        )
+    )
+
+    make_renderer().draw(view, None, None)
+
+    assert len(rendered) == 4
+    assert rendered[2].endswith("…")
+    assert rendered[3] == "Netzwerk: —"
+
+
 def test_missing_font_names_the_file(make_renderer):
     with pytest.raises(FileNotFoundError, match="NoSuchFont.ttf"):
         make_renderer(title_font="NoSuchFont.ttf")

@@ -38,13 +38,18 @@ from zeitmaschine.recording_clock import (
 )
 from zeitmaschine.scenes import (
     FRAMES_FILE,
+    MAX_INTERVAL_S,
+    MIN_INTERVAL_S,
     SCENE_FILE,
     SCENES_DIR,
+    STATUS_FILE,
+    STATUS_REWRITE_S,
     VERSION_FILE,
     FrameEntry,
     SceneError,
     SceneMeta,
     append_frame,
+    capture_interval,
     create_frames_file,
     fsync_dir,
     next_index,
@@ -56,16 +61,12 @@ from zeitmaschine.scenes import (
 
 logger = logging.getLogger(__name__)
 
-STATUS_FILE = "recorder-status.json"
 # Held for the recorder's lifetime: a second one would reuse indices.
 RECORDER_LOCK = ".recorder.lock"
 # Held around every read-modify-write of a scene.toml.
 META_LOCK = ".meta.lock"
 JPEG_QUALITY = 80  # as the old recorder
 DEFAULT_INTERVAL_S = 30.0
-# Shorter would capture faster than a frame is stored on the Pi's SD card.
-MIN_INTERVAL_S = 1.0
-MAX_INTERVAL_S = 86400.0  # a day
 # How often the recorder looks again for a (new) live scene, at the latest.
 IDLE_RECHECK_S = 5.0
 # Camera retries wait 1, 2, 4 ... seconds, at most this long.
@@ -385,6 +386,7 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
             )
         )
         self._written_status: dict[str, Any] = {}
+        self._status_due = -math.inf
 
     def stop(self) -> None:
         """Ask run() to return after the step under way; signal-safe."""
@@ -505,10 +507,17 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         self._scene_dir = scene[0] if scene else None
         self._scene_id = scene[0].name if scene else None
         self._due, self._index, self._last_mono = -math.inf, None, None
-        self.status["live_scene"] = self._scene_id
+        # The capture keys describe a frame of the live scene; another
+        # scene's index would read as a new frame here (L6).
+        self.status.update(
+            live_scene=self._scene_id,
+            last_capture_wall=None,
+            last_capture_wall_confirmed=None,
+            last_capture_index=None,
+        )
 
     def _interval(self, interval_s: float) -> float:
-        interval = min(max(interval_s, MIN_INTERVAL_S), MAX_INTERVAL_S)
+        interval = capture_interval(interval_s)
         if interval_s not in (interval, self._clamped_interval):
             logger.warning(
                 "interval_s %g outside %g..%g s; capturing every %g s",
@@ -666,12 +675,14 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         )
 
     def _write_status(self) -> None:
-        """Replace the status file when it changed; atomic, not fsynced.
+        """Replace the status file when it changed or is due; atomic.
 
-        It only describes the moment: after a power cut the next tick
-        writes it anew.
+        Not fsynced: it only describes the moment, and after a power cut
+        the next tick writes it anew. Rewritten unchanged every
+        STATUS_REWRITE_S, so its mtime tells a reader the recorder runs.
         """
-        if self.status == self._written_status:
+        now = self._machine.monotonic()
+        if self.status == self._written_status and now < self._status_due:
             return
         path = self._data_dir / STATUS_FILE
         tmp = path.with_name(f".{STATUS_FILE}.tmp")
@@ -682,6 +693,7 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
             logger.warning("%s not written: %s", path, error)
             return
         self._written_status = dict(self.status)
+        self._status_due = now + STATUS_REWRITE_S
 
 
 def serve(recorder: Recorder) -> int:

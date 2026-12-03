@@ -8,10 +8,12 @@ calls in the render loop never touch the disk (S10, L1, L7).
 import csv
 import errno
 import io
+import json
 import logging
 import math
 import os
 import re
+import time
 import tomllib
 import uuid
 from collections.abc import Callable, Sequence
@@ -21,6 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from zeitmaschine.director import FrameTime, SceneInfo
+from zeitmaschine.params import Params
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +43,14 @@ FRAME_COLUMNS = (
 _JPEG_NAME = re.compile(r"([0-9]+)\.jpg")
 # Above this an index is corrupt: <index:06d>.jpg would grow without bound.
 _MAX_INDEX = 999_999_999
+# Written by the recorder, read by the player (docs/data-format.md).
+STATUS_FILE = "recorder-status.json"
+# The recorder rewrites it at least this often while it runs, unchanged or
+# not; an older one is from a recorder that hangs or died (E6).
+STATUS_REWRITE_S = 60.0
+# Shorter would capture faster than a frame is stored on the Pi's SD card.
+MIN_INTERVAL_S = 1.0
+MAX_INTERVAL_S = 86400.0  # a day
 
 
 class SceneError(Exception):
@@ -299,6 +310,24 @@ def read_scene_meta(path: Path) -> SceneMeta:
     return SceneMeta(title, live, interval_s, **optional)
 
 
+def capture_interval(interval_s: float) -> float:
+    """The interval the recorder captures at: interval_s within the bounds."""
+    return min(max(interval_s, MIN_INTERVAL_S), MAX_INTERVAL_S)
+
+
+def read_recorder_status(data_dir: Path) -> dict[str, Any] | None:
+    """recorder-status.json; None if missing, empty or not a JSON object.
+
+    Its values may be stale, missing or of any type: check each one.
+    """
+    try:
+        text = (data_dir / STATUS_FILE).read_text(encoding="utf-8")
+        status = json.loads(text)
+    except (OSError, ValueError):
+        return None
+    return status if isinstance(status, dict) else None
+
+
 def _typed(
     table: dict[str, Any], key: str, *kinds: type, optional: bool = False
 ) -> Any:
@@ -400,12 +429,17 @@ class Scene:  # pylint: disable=too-many-instance-attributes
     a frame's position in this list is its index for the director.
     generation grows with every full read of frames.csv, not with appended
     lines: a position may then hold another frame than before.
+    since_start holds each frame's shown seconds since the recording
+    start (L8), built with frames so the render thread only looks it up.
     """
 
     def __init__(self, path: Path) -> None:
         """Load the folder; raises SceneError if scene.toml is unusable."""
         self.path = path
         self.frames: list[FrameEntry] = []
+        self.since_start: list[float | None] = []
+        # Shown minus elapsed seconds at the last confirmed frame (L8).
+        self._correction = 0.0
         self._meta_sig = _signature(path / SCENE_FILE)
         self.meta = read_scene_meta(path / SCENE_FILE)
         self._frames_sig: _FileSig | None = None
@@ -445,7 +479,10 @@ class Scene:  # pylint: disable=too-many-instance-attributes
         if meta_sig != self._meta_sig:
             meta = read_scene_meta(self.path / SCENE_FILE)
             changed = meta != self.meta
+            start_changed = meta.start_wall != self.meta.start_wall
             self.meta, self._meta_sig = meta, meta_sig
+            if start_changed:
+                self.since_start = self._times(self.frames, 0.0)
         return self._read_frames() or changed
 
     def _read_frames(self) -> bool:
@@ -460,6 +497,9 @@ class Scene:  # pylint: disable=too-many-instance-attributes
             and self._tail_intact()
         ):
             new = self._with_jpeg(self._read_lines(), self._has_file)
+            # Times first: the render thread looks up a frame's time only
+            # for an index both lists hold.
+            self.since_start.extend(self._times(new, self._correction))
             self.frames.extend(new)
             changed = bool(new)
         else:
@@ -467,19 +507,42 @@ class Scene:  # pylint: disable=too-many-instance-attributes
             self.generation += 1
             self._offset, self._header, self._line_number = 0, None, 0
             self._tail = b""
-            if sig is None:
-                self.frames = []
-            else:
+            frames = []
+            if sig is not None:
                 lines = self._read_lines()
                 # Listed after reading: the recorder renames each JPEG
                 # before appending its line, so every line read has its
                 # JPEG in this listing. One listing, not a stat per frame.
                 names = set(os.listdir(self.path))
-                self.frames = self._with_jpeg(lines, names.__contains__)
+                frames = self._with_jpeg(lines, names.__contains__)
+            self.since_start = self._times(frames, 0.0)
+            self.frames = frames
             changed = self.frames != previous
         # Only after a successful read, so a failed one is tried again.
         self._frames_sig = sig
         return changed
+
+    def _times(
+        self, entries: list[FrameEntry], correction: float
+    ) -> list[float | None]:
+        """L8: the shown seconds since the start, never running backwards.
+
+        A confirmed frame shows its wall time since the start. elapsed_s
+        lags behind by an outage counted without a confirmed clock, so a
+        later unconfirmed frame adds the lag of the confirmed one before
+        it: elapsed_s alone could show an earlier day than that frame.
+        """
+        start, times = self.meta.start_wall, []
+        for entry in entries:
+            shown = _wall_since_start(start, entry)
+            if shown is None:
+                if entry.elapsed_s is not None:
+                    shown = entry.elapsed_s + correction
+            elif entry.elapsed_s is not None:
+                correction = shown - entry.elapsed_s
+            times.append(shown)
+        self._correction = correction
+        return times
 
     def _has_file(self, name: str) -> bool:
         return (self.path / name).is_file()
@@ -557,18 +620,76 @@ def load_scene(path: Path) -> Scene:
 # --- Catalog ---------------------------------------------------------------
 
 
-class Catalog:
+class NewestFrameAge:  # pylint: disable=too-few-public-methods
+    """Age of the live scene's newest frame on the player's own clock (L6).
+
+    Counted from when the player first saw it: the scene's frame count grew
+    or the recorder's last_capture_index changed. Until the first such
+    sighting the caller's estimate stands in. No wall clock is trusted
+    beyond that estimate, which compares two times of the same clock.
+    """
+
+    def __init__(self) -> None:
+        self._scene_id: str | None = None
+        self._frame_count = 0
+        self._capture_index: int | None = None
+        self._seen_at: float | None = None
+
+    def update(  # pylint: disable=too-many-arguments
+        self,
+        scene_id: str,
+        frame_count: int,
+        capture_index: int | None,
+        now: float,
+        estimate_s: float,
+    ) -> float:
+        """The age at now, from the live scene as it is now.
+
+        capture_index is None when the status names no frame of this scene.
+        """
+        if scene_id != self._scene_id:
+            self._scene_id, self._seen_at = scene_id, None
+            self._capture_index = capture_index
+        elif frame_count > self._frame_count or capture_index not in (
+            None,
+            self._capture_index,
+        ):
+            self._seen_at = now
+        self._frame_count = frame_count
+        if capture_index is not None:
+            self._capture_index = capture_index
+        return estimate_s if self._seen_at is None else now - self._seen_at
+
+
+class Catalog:  # pylint: disable=too-many-instance-attributes
     """The director's catalog of the scenes in a data folder.
 
     The constructor and refresh() read the disk; scenes() and frame_time()
     only read memory. Problems are logged when they first appear.
+    recorder_status and live_age_s are as the last refresh() found them.
+    clock is monotonic, wall_clock the system clock; both for tests.
     """
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(
+        self,
+        data_dir: Path,
+        *,
+        live_frisch_intervalle: float = Params.live_frisch_intervalle,
+        clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._data_dir = data_dir
         self._scenes_dir = data_dir / SCENES_DIR
         self._scenes: dict[str, Scene] = {}
         self._infos: tuple[SceneInfo, ...] = ()
         self._problems: set[str] = set()
+        self._live_frisch_intervalle = live_frisch_intervalle
+        self._clock = clock
+        self._wall_clock = wall_clock
+        self._newest_age = NewestFrameAge()
+        self.recorder_status: dict[str, Any] | None = None
+        # Seconds since the live scene's newest frame; None without one.
+        self.live_age_s: float | None = None
         _check_version(data_dir)
         self.refresh()
 
@@ -580,14 +701,15 @@ class Catalog:
         """Time info of a frame, None without a known elapsed time."""
         scene = self._scenes.get(scene_id)
         # Bound once: a full reload in the background thread may replace
-        # the list between the check and the lookup.
+        # the lists between the check and the lookup.
         frames = scene.frames if scene is not None else []
-        if not 0 <= index < len(frames):
+        times = scene.since_start if scene is not None else []
+        if not 0 <= index < min(len(frames), len(times)):
             return None
-        entry = frames[index]
-        if entry.elapsed_s is None:
+        entry, since_start = frames[index], times[index]
+        if since_start is None:
             return None
-        return FrameTime(entry.elapsed_s, entry.wall, entry.wall_confirmed)
+        return FrameTime(since_start, entry.wall, entry.wall_confirmed)
 
     def scene(self, scene_id: str) -> Scene | None:
         """The loaded scene with this id, for frame paths and live reloads."""
@@ -595,6 +717,7 @@ class Catalog:
 
     def refresh(self) -> None:
         """Rescan the scenes folder and reload the scenes that changed."""
+        problems: set[str] = set()
         try:
             folders = sorted(
                 p
@@ -603,9 +726,15 @@ class Catalog:
             )
         except OSError as error:
             # Keep what is loaded: a passing error must not empty the show.
-            self._report({f"scenes not listed, kept as they were: {error}"})
-            return
-        problems: set[str] = set()
+            # The status and the freshness are still reread below (L6).
+            problems.add(f"scenes not listed, kept as they were: {error}")
+        else:
+            self._reload(folders, problems)
+        self.recorder_status = read_recorder_status(self._data_dir)
+        self._infos = self._build_infos(problems)
+        self._report(problems)
+
+    def _reload(self, folders: list[Path], problems: set[str]) -> None:
         slugs = {path.name for path in folders}
         for slug in self._scenes.keys() - slugs:
             del self._scenes[slug]
@@ -618,8 +747,6 @@ class Catalog:
             except (SceneError, OSError) as error:
                 self._scenes.pop(path.name, None)
                 problems.add(f"scene {path.name} skipped: {error}")  # S10
-        self._infos = self._build_infos(problems)
-        self._report(problems)
 
     def _report(self, problems: set[str]) -> None:
         """Log the problems that are new since the last refresh."""
@@ -629,6 +756,8 @@ class Catalog:
 
     def _build_infos(self, problems: set[str]) -> tuple[SceneInfo, ...]:
         live = _live_scene(list(self._scenes.values()), problems)
+        self.live_age_s = None
+        fresh = live is not None and self._live_fresh(live)
         shown = []
         for scene in self._scenes.values():
             # A live scene without frames still counts: it gets frames (L7).
@@ -637,7 +766,32 @@ class Catalog:
             else:
                 problems.add(f"scene {scene.id} skipped: no readable frames")
         shown.sort(key=lambda scene: _sort_key(scene, scene is live))
-        return tuple(_info(scene, scene is live) for scene in shown)
+        return tuple(
+            _info(scene, scene is live, fresh and scene is live)
+            for scene in shown
+        )
+
+    def _live_fresh(self, live: Scene) -> bool:
+        """L6: the newest frame is younger than LIVE_FRISCH."""
+        status = self.recorder_status or {}
+        index = status.get("last_capture_index")
+        if (
+            status.get("live_scene") != live.id
+            or isinstance(index, bool)
+            or not isinstance(index, int)
+        ):
+            index = None
+        age = self._newest_age.update(
+            live.id,
+            len(live.frames),
+            index,
+            self._clock(),
+            # One clock on both sides, so it need not be confirmed.
+            self._wall_clock() - live.frames_mtime,
+        )
+        self.live_age_s = age if live.frames else None
+        interval = capture_interval(live.meta.interval_s)
+        return age < self._live_frisch_intervalle * interval
 
 
 def _check_version(data_dir: Path) -> None:
@@ -702,19 +856,37 @@ def _sort_key(scene: Scene, is_live: bool) -> tuple[Any, ...]:
     )
 
 
-def _info(scene: Scene, is_live: bool) -> SceneInfo:
+def _wall_since_start(
+    start: datetime | None, entry: FrameEntry
+) -> float | None:
+    """Seconds from the recording start to a frame on the confirmed clock.
+
+    None unless the start and the frame's wall time are both confirmed.
+    After a restart with an unconfirmed clock elapsed_s lags behind (L8);
+    a confirmed clock next to a day count that lags would be wrong.
+    """
+    if start is None or not entry.wall_confirmed or entry.wall is None:
+        return None
+    # Timestamps, not datetimes: two times sharing one tzinfo subtract as
+    # naive ones, an hour off across a DST change. A clock corrected back
+    # a little after the start must not give day 0.
+    return max(0.0, entry.wall.timestamp() - start.timestamp())
+
+
+def _info(scene: Scene, is_live: bool, live_fresh: bool) -> SceneInfo:
     duration = None
-    if scene.frames:
-        first, last = scene.frames[0].elapsed_s, scene.frames[-1].elapsed_s
-        if first is not None and last is not None:
-            duration = last - first
+    times = scene.since_start
+    if times:
+        first, duration = times[0], times[-1]
+        # Without a start the first frame stands in for it.
+        if scene.meta.start_wall is None:
+            duration = None if None in (first, duration) else duration - first
     return SceneInfo(
         id=scene.id,
         title=scene.meta.title,
         description=scene.meta.description,
         frame_count=len(scene.frames),
         is_live=is_live,
-        # Step 3.3 sets freshness from the recorder status (L6).
-        live_fresh=False,
+        live_fresh=live_fresh,
         real_duration_s=duration,
     )

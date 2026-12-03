@@ -129,6 +129,10 @@ All writes go through `scenes.py`:
 - A scene without any readable frame is left out (S10), except the live
   scene: it is listed with 0 frames and the player skips it until frames
   arrive (L7).
+- Time since the recording start (the day in O6, the duration in S6): when
+  a frame's `wall` is confirmed and the scene has a `start_wall`, it is
+  `wall` − `start_wall`, else `elapsed_s`. After a restart with an
+  unconfirmed clock `elapsed_s` lags behind (L8).
 
 ## Ordering
 
@@ -156,11 +160,16 @@ scene without `frames.csv` gets one from the recorder.
 
 The recorder (step 3.2) keeps `<data_dir>/recorder-status.json` up to date
 for the service screen (E6) and the live check (L6). It is replaced
-atomically (temp file, rename) whenever its content changes, but not
-fsynced: it describes the moment, and the recorder writes it anew after a
-restart. So after a power cut it can also be empty or not valid JSON;
-readers must treat that like a missing file. Readers must expect it
-missing, stale or from an older recorder, and ignore unknown keys.
+atomically (temp file, rename) whenever its content changes, and at least
+every 60 s unchanged, but not fsynced: it describes the moment, and the
+recorder writes it anew after a restart. So after a power cut it can also
+be empty or not valid JSON; readers must treat that like a missing file.
+Readers must expect it missing, stale or from an older recorder, and
+ignore unknown keys. Only a clean exit writes `stopped`; after a crash or
+a hang the last state stays. So the service screen takes a file whose
+mtime is more than 180 s (three rewrites) behind the system clock as
+stale and says the recorder does not report; both sides are the one
+system clock, so it need not be confirmed.
 
 ```json
 {
@@ -192,6 +201,18 @@ missing, stale or from an older recorder, and ignore unknown keys.
 | `camera_backend`, `camera_width`, `camera_height` | OpenCV backend (`v4l2`, `avfoundation`) and the resolution the camera delivers |
 
 Values not known yet are `null`.
+
+The three `last_capture_*` keys describe a frame of `live_scene`: they are
+`null` again whenever the recorder takes up another live scene, until its
+first frame there.
+
+The player takes the live scene as live (L6) while its newest frame is
+younger than `live_frisch_intervalle` × the scene's `interval_s`, bounded
+to 1 s … 86400 s as the recorder bounds it. It times that age on its own
+monotonic clock from when it first sees the scene's frame count grow or
+`last_capture_index` change (counted only while `live_scene` names the
+scene); until then it takes the system time minus the mtime of
+`frames.csv`.
 
 ## Compatibility
 

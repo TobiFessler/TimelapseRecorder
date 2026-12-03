@@ -134,6 +134,9 @@ class Director:  # pylint: disable=too-many-instance-attributes
         self._fade_from: float | None = None
         # Start of the hold at the end of the scene (Z14).
         self._end_since: float | None = None
+        # O7: the newest frame of a fresh live scene was reached at 1x and
+        # playback has not left 1x since, so it is catching up with JETZT.
+        self._at_now = False
         # No press yet: attract mode from the start (A1).
         self._last_press_t: float | None = None
         self._attract = True
@@ -295,6 +298,24 @@ class Director:  # pylint: disable=too-many-instance-attributes
             if was_riding and not transport.riding:
                 self._last_activity = t  # O2: the end of a ride is activity
         self._t = t
+        self._track_now()
+
+    def _track_now(self) -> None:
+        """O7: once at the newest frame, JETZT stays while 1x catches up.
+
+        Runs before the catalog's new frame count is taken, so the end is
+        seen even when new frames arrive within the same refresh.
+        """
+        transport, scene = self._transport, self._scene
+        if (
+            transport is None
+            or not transport.playing
+            or transport.riding
+            or not (scene.is_live and scene.live_fresh)
+        ):
+            self._at_now = False
+        elif transport.at_end:
+            self._at_now = True
 
     def _check_end(self, now: float) -> None:
         """Start or drop the hold at the end of the scene (Z14, Z15, L4)."""
@@ -556,13 +577,10 @@ class Director:  # pylint: disable=too-many-instance-attributes
 
     def _time_label(self, frame: int) -> str | None:
         """O6, O7, L9."""
-        scene, transport = self._scene, self._transport
+        scene = self._scene
         if scene.is_live and scene.live_fresh:
-            # Playing at 1x, the frame before the newest is left within a
-            # frame; so a new frame does not flash a clock time for it.
-            newest = scene.frame_count - 1
-            catching_up = transport.playing and not transport.riding
-            if frame == newest or (frame == newest - 1 and catching_up):
+            # Catching up at 1x with new frames does not flash clock times.
+            if frame == scene.frame_count - 1 or self._at_now:
                 return NOW_LABEL
         frame_time = self._catalog.frame_time(scene.id, frame)
         if frame_time is None:

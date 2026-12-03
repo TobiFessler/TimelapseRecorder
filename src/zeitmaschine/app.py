@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from importlib import metadata
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import pygame
 
@@ -28,8 +28,8 @@ from zeitmaschine.events import Button, RawEvent
 from zeitmaschine.frames import Frame, FrameLoader, jpeg_decoder
 from zeitmaschine.input_gate import InputGate
 from zeitmaschine.renderer import DisplayConfig, Renderer
-from zeitmaschine.scenes import Crop, Scene
-from zeitmaschine.view import View
+from zeitmaschine.scenes import STATUS_FILE, STATUS_REWRITE_S, Crop, Scene
+from zeitmaschine.view import View, ago_text
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,13 @@ class InputSource(Protocol):
 
 
 class SceneCatalog(Protocol):
-    """The director's catalog plus what the app needs (scenes.Catalog)."""
+    """The director's catalog plus what the app needs (scenes.Catalog).
+
+    recorder_status and live_age_s are as the last refresh found them.
+    """
+
+    recorder_status: dict[str, Any] | None
+    live_age_s: float | None
 
     def scenes(self) -> Sequence[SceneInfo]:
         """The current scenes, from memory."""
@@ -104,11 +110,15 @@ def log_only_actions() -> Actions:
 
 @dataclass(frozen=True)
 class Refresh:
-    """One pass of the loop: its time, the view and the frame drawn."""
+    """One pass of the loop: its time, the view and the frame drawn.
+
+    end is the index of the scene's last frame, None without a scene.
+    """
 
     t: float
     view: View
     frame: Frame | None
+    end: int | None = None
 
 
 @dataclass
@@ -119,14 +129,15 @@ class LostFrames:  # pylint: disable=too-many-instance-attributes
     paused, no service screen; seconds is the time they cover. That
     includes the ENDE_HALTEN hold at the end of each loop and the live
     edge, where the transport keeps speed GRUND_FPS and nothing can be
-    lost. Lost are a
-    refresh without the wanted frame (wrong: a fallback or none), indices
-    passed over (skipped) and refresh intervals over JUDDER_PERIODS
-    display periods (judder). After a jump (another scene, the frame going
-    back as in the Z14 restart, or 1x starting) the loader holds the
-    previous picture until the new frame is decoded, by design: refreshes
-    until the first hit are start-up refreshes, not lost, for at most
-    STARTUP_MAX_S; every refresh after that without a hit is wrong.
+    lost. Lost are a refresh without the wanted frame (wrong: a fallback
+    or none), indices passed over (skipped) and refresh intervals over
+    JUDDER_PERIODS display periods (judder). After a jump (another scene,
+    the frame going back as in the Z14 restart, 1x starting, or the first
+    step past the end playback sat at, onto a frame new in the live scene)
+    the loader holds the previous picture until the new frame is decoded,
+    by design: refreshes until the first hit are start-up refreshes, not
+    lost, for at most STARTUP_MAX_S; every refresh after that without a
+    hit is wrong.
     """
 
     grund_fps: int
@@ -141,6 +152,8 @@ class LostFrames:  # pylint: disable=too-many-instance-attributes
     _run: int | None = None
     _run_start: float = 0.0
     _last: Refresh | None = None
+    # The scene's last frame when playback last sat on it, until a jump.
+    _edge: int | None = None
 
     @property
     def lost(self) -> int:
@@ -164,10 +177,15 @@ class LostFrames:  # pylint: disable=too-many-instance-attributes
             last is None
             or last.view.scene_id != view.scene_id
             or view.frame < last.view.frame
+            # The loader hears of a new live frame only once it arrives.
+            or (self._edge is not None and view.frame > self._edge)
         ):
             self._run, self._run_start = 0, refresh.t
+            self._edge = None
         else:
             self.seconds += refresh.t - last.t
+        if view.frame == refresh.end:
+            self._edge = view.frame
         if self._run is not None:
             if hit:
                 self._run = None
@@ -282,14 +300,18 @@ class Player:  # pylint: disable=too-many-instance-attributes
             self._director.handle(event)
         self._director.set_status_lines(self._status_lines)
         view = self._director.view(t)
-        frame, crop = self._frame(view)
+        info = next(
+            (s for s in self._catalog.scenes() if s.id == view.scene_id), None
+        )
+        frame, crop = self._frame(view, info)
         self._renderer.draw(view, frame, crop)
         self._renderer.present()
         self._pace(t)
         self._timing.presented(self._clock())
         if self._end is None:
             self._end = self._ending(view)
-        refresh = Refresh(t, view, frame)
+        end = None if info is None else info.frame_count - 1
+        refresh = Refresh(t, view, frame, end)
         self.lost_frames.add(refresh)
         self._steps += 1
         return refresh
@@ -306,12 +328,11 @@ class Player:  # pylint: disable=too-many-instance-attributes
         self._loader.close()
         self._renderer.close()
 
-    def _frame(self, view: View) -> tuple[Frame | None, Crop | None]:
+    def _frame(
+        self, view: View, info: SceneInfo | None
+    ) -> tuple[Frame | None, Crop | None]:
         """Ask the loader for the view's frame and those after it."""
         scene_id = view.scene_id
-        info = next(
-            (s for s in self._catalog.scenes() if s.id == scene_id), None
-        )
         if info is None:
             return None, None
         direction = -1 if view.speed < 0 else 1
@@ -398,16 +419,88 @@ class Player:  # pylint: disable=too-many-instance-attributes
     def _read_status(self) -> tuple[str, ...]:
         """System status for the service screen (E6), in German."""
         try:
-            free = shutil.disk_usage(self._data_dir).free
-            free_text = f"{free / 1e9:.1f} GB".replace(".", ",")
+            free_text = _gigabytes(shutil.disk_usage(self._data_dir).free)
         except OSError:
             free_text = UNKNOWN
+        try:
+            # mtime and time.time() are one clock, which need not be confirmed.
+            status_age_s = time.time() - (
+                (self._data_dir / STATUS_FILE).stat().st_mtime
+            )
+        except OSError:
+            status_age_s = None
         return (
             f"Version {self._version}",
             f"Frei: {free_text}",
             f"Verlorene Frames: {self.lost_frames.lost}",
             f"Netzwerk: {network_address()}",
+            *recorder_lines(
+                self._catalog.recorder_status,
+                status_age_s,
+                self._catalog.live_age_s,
+            ),
         )
+
+
+# A few missed rewrites, so a slow tick is not taken for a dead recorder.
+_STATUS_STALE_S = 3 * STATUS_REWRITE_S
+
+_RECORDER_STATES = {
+    "recording": "nimmt auf",
+    "no_live_scene": "keine Live-Szene",
+    "disk_low": "pausiert, Speicher knapp",
+    "disk_error": "pausiert, freier Speicher unbekannt",
+    "camera_error": "Kamerafehler",
+    "write_error": "Schreibfehler",
+    "error": "Fehler",
+    "stopped": "beendet",
+}
+
+
+def recorder_lines(
+    status: dict[str, Any] | None,
+    status_age_s: float | None,
+    age_s: float | None,
+) -> tuple[str, ...]:
+    """The recorder's status for the service screen (E6), in German.
+
+    status is recorder-status.json, None if it is missing or unreadable,
+    status_age_s the age of that file; age_s is how long ago the live
+    scene's newest frame arrived.
+    """
+    if status is None:
+        return ("Recorder-Status fehlt",)
+    state, scene = status.get("state"), status.get("live_scene")
+    free, error = status.get("free_disk_mb"), status.get("last_error")
+    # A state of a newer recorder is shown as it is.
+    state_text = (
+        _RECORDER_STATES.get(state, state) if isinstance(state, str) else None
+    )
+    free_text = UNKNOWN
+    if isinstance(free, int) and not isinstance(free, bool):
+        free_text = _gigabytes(free * 2**20)
+    state_text = state_text or UNKNOWN
+    # A recorder that hangs or died leaves its last state in the file;
+    # only a clean exit says so itself.
+    if (
+        state != "stopped"
+        and status_age_s is not None
+        and status_age_s > _STATUS_STALE_S
+    ):
+        state_text = f"meldet sich nicht (zuletzt: {state_text})"
+    lines = [
+        f"Recorder: {state_text}",
+        f"Live-Szene: {scene if isinstance(scene, str) else UNKNOWN}",
+        f"Letzte Aufnahme: {UNKNOWN if age_s is None else ago_text(age_s)}",
+        f"Frei laut Recorder: {free_text}",
+    ]
+    if isinstance(error, str) and error:
+        lines.append(f"Letzter Fehler: {error}")
+    return tuple(lines)
+
+
+def _gigabytes(size: int) -> str:
+    return f"{size / 1e9:.1f} GB".replace(".", ",")
 
 
 def write_heartbeat(path: Path, version: str) -> None:

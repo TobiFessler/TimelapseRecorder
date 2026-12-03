@@ -7,6 +7,7 @@ a render-target texture, which is copied rotated onto the physical screen.
 
 import logging
 import math
+import textwrap
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,6 +54,9 @@ _PAUSE_CORNER_SIZE = 0.022
 _SHADOW_ALPHA = 0.5
 _PREVIEW_CENTRE = 0.45  # vertical centre of the card text, of the height
 _LINE_GAP = 0.6  # between card lines, in units of the small text height
+# A long service line (an error with a path) wraps, but may not push the
+# lines below it or the shutdown bar off the screen.
+_SERVICE_MAX_LINES = 3
 
 # Text textures kept, least recently used dropped first: at full speed
 # the time label changes every refresh.
@@ -308,9 +312,17 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         width, height = self._logical
         margin = width * _MARGIN
         top = margin
+        # The small font is monospaced, so a character count is a width.
+        columns = int((width - 2 * margin) / self._fonts["small"].size("0")[0])
         for line in service.lines:
-            rect = self._text("small", line, 1.0, topleft=(margin, top))
-            top = rect.bottom + rect.height * 0.3
+            for part in textwrap.wrap(
+                line,
+                max(columns, 1),
+                max_lines=_SERVICE_MAX_LINES,
+                placeholder=" …",
+            ):
+                rect = self._text("small", part, 1.0, topleft=(margin, top))
+                top = rect.bottom + rect.height * 0.3
         if service.shutdown_progress > 0:
             bar_h = height * _BAR_HEIGHT * 3
             bar_y = height - margin - bar_h

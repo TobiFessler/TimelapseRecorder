@@ -107,6 +107,11 @@ def live_text(real_s: float) -> str:
     return f"seit {_span(real_s, dative=True)} · live"
 
 
+def ago_text(seconds: float) -> str:
+    """How long ago, e.g. `vor 3 Minuten`."""
+    return f"vor {_span(seconds, dative=True)}"
+
+
 def time_label(elapsed_s: float, wall: datetime | None) -> str:
     """Real time at a frame (O6), e.g. `Tag 03 · 14:32` or `Tag 03 · 14 h`.
 
