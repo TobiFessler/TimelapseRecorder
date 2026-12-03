@@ -12,6 +12,9 @@ text, append-only where it grows, and tolerant of a half-written last line.
 ```
 <data_dir>/                 default ~/zeitmaschine-data, outside the code
   VERSION                   format version, one integer: 1
+  recorder-status.json      what the recorder does now
+  preview-request           touched to ask the recorder for a preview
+  preview.jpg               the latest preview frame
   scenes/
     <slug>/                 one folder per scene; the slug is the scene id
       scene.toml            title and settings
@@ -229,7 +232,9 @@ system clock, so it need not be confirmed.
   "free_disk_mb": 41230,
   "camera_backend": "v4l2",
   "camera_width": 1920,
-  "camera_height": 1080
+  "camera_height": 1080,
+  "preview_active": false,
+  "preview_index": 0
 }
 ```
 
@@ -244,6 +249,8 @@ system clock, so it need not be confirmed.
 | `last_error`, `last_error_wall` | Text and wall time of the latest problem; kept after it is resolved |
 | `free_disk_mb` | Free space on the data file system at the last check, in MiB |
 | `camera_backend`, `camera_width`, `camera_height` | OpenCV backend (`v4l2`, `avfoundation`) and the resolution the camera delivers |
+| `preview_active` | Whether a preview is requested now (see below); `false` from the start |
+| `preview_index` | Counts the preview frames written since the recorder started, from 0; a reader that sees it change knows `preview.jpg` is new |
 
 Values not known yet are `null`.
 
@@ -258,6 +265,28 @@ monotonic clock from when it first sees the scene's frame count grow or
 `last_capture_index` change (counted only while `live_scene` names the
 scene); until then it takes the system time minus the mtime of
 `frames.csv`.
+
+## `preview-request` and `preview.jpg`
+
+Only the recorder opens the camera, so it also makes the live picture for
+aiming the camera. A reader (the web service) asks for it by touching
+`<data_dir>/preview-request`; its content does not matter. While the
+file's mtime is less than 10 s from the system clock (either way, so a
+clock set back does not keep the camera busy), the recorder replaces
+`<data_dir>/preview.jpg` about once a second: the camera frame scaled to
+at most 960 px on its long side (never enlarged), JPEG quality 70. It is
+replaced atomically (temp file, rename) but not fsynced, like the status
+file. Without a live scene the recorder opens the camera for the preview
+and closes it again once the request is older than 10 s.
+
+A preview frame never goes into a scene and never moves a capture; a
+camera error during a preview counts as a `camera_error`, retried with a
+backoff of its own on the same steps. The next good preview frame gives
+back the state the error replaced (`recording`, `disk_low`,
+`no_live_scene` ...) unless a capture or disk check set a newer one
+meanwhile; without a live scene a request that lapses does so too. Both
+files may be missing; `preview.jpg` may be old, so readers go by
+`preview_active` and `preview_index` in the status file.
 
 ## Compatibility
 

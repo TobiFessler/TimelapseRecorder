@@ -49,6 +49,10 @@ _JPEG_NAME = re.compile(r"([0-9]+)\.jpg")
 _MAX_INDEX = 999_999_999
 # Written by the recorder, read by the player (docs/data-format.md).
 STATUS_FILE = "recorder-status.json"
+# Touched by the web service to ask the recorder, the only process that
+# opens the camera, for a preview; the recorder answers in PREVIEW_FILE.
+PREVIEW_REQUEST_FILE = "preview-request"
+PREVIEW_FILE = "preview.jpg"
 # The recorder rewrites it at least this often while it runs, unchanged or
 # not; an older one is from a recorder that hangs or died (E6).
 STATUS_REWRITE_S = 60.0

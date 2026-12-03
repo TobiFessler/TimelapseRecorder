@@ -1,3 +1,5 @@
+# One module per service, as the source is; its rules share the fakes.
+# pylint: disable=too-many-lines
 """Recorder service (step 3.2): FakeCamera, fake clocks, a temp data dir."""
 
 import dataclasses
@@ -23,6 +25,7 @@ from zeitmaschine.config import Config
 from zeitmaschine.recorder import (
     IDLE_RECHECK_S,
     META_LOCK,
+    PREVIEW_WINDOW_S,
     RECORDER_LOCK,
     STATUS_FILE,
     STATUS_REWRITE_S,
@@ -38,14 +41,16 @@ from zeitmaschine.recorder import (
 from zeitmaschine.recording_clock import MIN_RESTART_STEP_S
 from zeitmaschine.scenes import (
     FRAMES_FILE,
+    PREVIEW_FILE,
+    PREVIEW_REQUEST_FILE,
     SCENE_FILE,
     SCENES_DIR,
     Catalog,
     SceneError,
     SceneMeta,
-    read_scene_meta,
-    write_scene_meta,
 )
+from zeitmaschine.scenes import next_index as next_free_index
+from zeitmaschine.scenes import read_scene_meta, write_scene_meta
 
 MB = 1024 * 1024
 START = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=2)))
@@ -353,6 +358,8 @@ def test_status_reports_capture_camera_and_disk(tmp_path, machine):
         "camera_backend": "fake",
         "camera_width": 64,
         "camera_height": 48,
+        "preview_active": False,
+        "preview_index": 0,
     }
 
 
@@ -927,3 +934,253 @@ def test_l8_naive_start_wall_is_ignored_with_a_log_line(
     # Without a usable start the restart counts on the least step (L8).
     assert frames(tmp_path, scene)[-1].elapsed_s == MIN_RESTART_STEP_S
     assert "without UTC offset" in caplog.text
+
+
+# --- Preview -----------------------------------------------------------------
+
+
+def request_preview(data_dir, machine, age=0.0):
+    """Touch the request file as the web service does, age seconds ago."""
+    path = data_dir / PREVIEW_REQUEST_FILE
+    path.touch()
+    stamp = machine.wall.timestamp() - age
+    os.utime(path, (stamp, stamp))
+
+
+def run_for(rec, machine, seconds, before_tick=lambda: None):
+    """Tick for seconds of fake time, each tick waited on the fake clock."""
+    end = machine.mono + seconds
+    while machine.mono < end:
+        before_tick()
+        machine.advance(rec.tick())
+
+
+def test_preview_frames_appear_once_per_period_without_a_live_scene(
+    tmp_path, machine
+):
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    request_preview(tmp_path, machine)
+
+    assert tick_and_wait(rec, machine, 5) == [1.0] * 5
+    assert status(tmp_path)["preview_active"]
+    assert status(tmp_path)["preview_index"] == 5
+    assert status(tmp_path)["state"] == "no_live_scene"
+    assert (tmp_path / PREVIEW_FILE).exists()
+
+
+@pytest.mark.parametrize(
+    ("camera_size", "preview_size"),
+    [
+        ((1920, 1080), (960, 540)),
+        ((1080, 1920), (540, 960)),
+        ((1000, 750), (960, 720)),
+        ((640, 480), (640, 480)),
+    ],
+)
+def test_preview_is_at_most_960_px_on_the_long_side_and_never_upscaled(
+    tmp_path, machine, camera_size, preview_size
+):
+    rec = Recorder(tmp_path, FakeCamera(*camera_size), machine=machine)
+    request_preview(tmp_path, machine)
+    rec.tick()
+
+    image = simplejpeg.decode_jpeg((tmp_path / PREVIEW_FILE).read_bytes())
+    assert (image.shape[1], image.shape[0]) == preview_size
+
+
+class SlowCamera(FakeCamera):
+    """A camera whose reads take time on the fake clock, as real ones do."""
+
+    def __init__(self, machine, read_s):
+        super().__init__()
+        self.machine, self.read_s = machine, read_s
+
+    def read(self):
+        self.machine.advance(self.read_s)
+        return super().read()
+
+
+@pytest.mark.parametrize("read_s", [0.0, 0.05], ids=["instant", "50ms-reads"])
+def test_preview_never_delays_or_moves_a_capture(tmp_path, read_s):
+    def frame_times(data_dir, preview):
+        machine = FakeMachine()
+        scene = new_scene(data_dir, "Live", interval_s=7)
+        rec = Recorder(data_dir, SlowCamera(machine, read_s), machine=machine)
+
+        def ask():
+            if preview:
+                request_preview(data_dir, machine)
+
+        run_for(rec, machine, 300, ask)
+        return [(f.index, f.elapsed_s) for f in frames(data_dir, scene)]
+
+    with_preview = frame_times(tmp_path / "a", preview=True)
+
+    assert with_preview == frame_times(tmp_path / "b", preview=False)
+    assert len(with_preview) == 43
+    assert status(tmp_path / "a")["preview_index"] >= 250
+
+
+def test_preview_frames_never_enter_the_live_scene(tmp_path, machine):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    scene_dir = tmp_path / SCENES_DIR / scene
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+
+    run_for(rec, machine, 25, lambda: request_preview(tmp_path, machine))
+
+    assert status(tmp_path)["preview_index"] == 25
+    assert [f.index for f in frames(tmp_path, scene)] == [0, 1, 2]
+    assert next_free_index(scene_dir) == 3
+    assert sorted(p.name for p in scene_dir.glob("*.jpg")) == [
+        "000000.jpg",
+        "000001.jpg",
+        "000002.jpg",
+    ]
+
+
+def test_without_a_live_scene_the_camera_closes_once_the_request_is_stale(
+    tmp_path, machine
+):
+    camera = FakeCamera()
+    rec = Recorder(tmp_path, camera, machine=machine)
+    request_preview(tmp_path, machine)
+
+    tick_and_wait(rec, machine, int(PREVIEW_WINDOW_S))
+    assert camera.is_open
+
+    assert rec.tick() == IDLE_RECHECK_S
+    assert not camera.is_open
+    assert camera.opens == 1
+    assert not status(tmp_path)["preview_active"]
+
+
+def test_a_camera_error_during_a_preview_backs_off_and_recovers(
+    tmp_path, machine
+):
+    camera = FakeCamera()
+    rec = Recorder(tmp_path, camera, machine=machine)
+    camera.unplugged = True
+
+    delays = []
+    for _ in range(3):
+        request_preview(tmp_path, machine)
+        delays.append(rec.tick())
+        machine.advance(delays[-1])
+    assert delays == [1, 2, 4]
+    assert camera.opens == 3
+    assert status(tmp_path)["state"] == "camera_error"
+    assert "unplugged" in status(tmp_path)["last_error"]
+
+    camera.unplugged = False
+    request_preview(tmp_path, machine)
+    rec.tick()
+    assert status(tmp_path)["preview_index"] == 1
+    assert status(tmp_path)["state"] == "no_live_scene"
+
+
+def test_preview_error_never_moves_a_due_capture(tmp_path, machine):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    camera = FakeCamera()
+    rec = Recorder(tmp_path, camera, machine=machine)
+    rec.tick()
+    camera.unplugged = True
+    run_for(rec, machine, 10, lambda: request_preview(tmp_path, machine))
+
+    camera.unplugged = False
+    rec.tick()
+    assert len(frames(tmp_path, scene)) == 2
+    assert frames(tmp_path, scene)[1].elapsed_s == 10
+
+
+def test_preview_ending_without_live_scene_restores_no_live_scene(
+    tmp_path, machine
+):
+    camera = FakeCamera()
+    rec = Recorder(tmp_path, camera, machine=machine)
+    camera.unplugged = True
+    request_preview(tmp_path, machine)
+    run_for(rec, machine, PREVIEW_WINDOW_S)
+    assert status(tmp_path)["state"] == "camera_error"
+
+    rec.tick()  # the request is stale now
+    assert not status(tmp_path)["preview_active"]
+    assert status(tmp_path)["state"] == "no_live_scene"
+
+    # No backoff left over: a new request gets a frame at once.
+    camera.unplugged = False
+    request_preview(tmp_path, machine)
+    rec.tick()
+    assert status(tmp_path)["preview_index"] == 1
+
+
+@pytest.mark.parametrize(
+    ("scene", "free_mb", "state"),
+    [
+        (True, 10_000, "recording"),
+        (True, 1, "disk_low"),
+        (False, 10_000, "no_live_scene"),
+    ],
+)
+def test_a_good_preview_frame_restores_the_state_a_preview_error_hid(
+    tmp_path, machine, scene, free_mb, state
+):
+    if scene:
+        new_scene(tmp_path, "Live", interval_s=3600)
+    camera = FakeCamera()
+    rec = Recorder(tmp_path, camera, machine=machine)
+    machine.free = free_mb * MB
+    rec.tick()
+    camera.unplugged = True
+    request_preview(tmp_path, machine)
+    machine.advance(rec.tick())
+    assert status(tmp_path)["state"] == "camera_error"
+
+    camera.unplugged = False
+    request_preview(tmp_path, machine)
+    rec.tick()
+    assert status(tmp_path)["preview_index"] == 1
+    assert status(tmp_path)["state"] == state
+
+
+@pytest.mark.parametrize(
+    "age",
+    [None, PREVIEW_WINDOW_S, -PREVIEW_WINDOW_S - 3600],
+    ids=["absent", "stale", "from-a-clock-set-back"],
+)
+@pytest.mark.parametrize(
+    ("interval", "expected"), [(None, IDLE_RECHECK_S), (10, 10.0)]
+)
+def test_an_absent_or_stale_request_leaves_the_waits_unchanged(
+    tmp_path, machine, age, interval, expected
+):
+    if interval is not None:
+        new_scene(tmp_path, "Live", interval_s=interval)
+    camera = FakeCamera()
+    rec = Recorder(tmp_path, camera, machine=machine)
+    if age is not None:
+        request_preview(tmp_path, machine, age)
+
+    assert tick_and_wait(rec, machine, 3) == [expected] * 3
+    assert not (tmp_path / PREVIEW_FILE).exists()
+    assert camera.reads == (0 if interval is None else 3)
+
+
+def test_sigterm_during_a_preview_exits_0_with_the_camera_closed(
+    tmp_path, machine, monkeypatch
+):
+    camera = FakeCamera()
+    rec = Recorder(tmp_path, camera, machine=machine)
+    request_preview(tmp_path, machine)
+    real_replace = os.replace
+
+    def replace_after_sigterm(source, target):
+        if str(target).endswith(PREVIEW_FILE):
+            os.kill(os.getpid(), signal.SIGTERM)
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", replace_after_sigterm)
+
+    assert serve(rec) == 0
+    assert (tmp_path / PREVIEW_FILE).exists()
+    assert not camera.is_open
+    assert status(tmp_path)["state"] == "stopped"

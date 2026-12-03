@@ -39,6 +39,8 @@ from zeitmaschine.scenes import (
     MAX_INTERVAL_S,
     META_LOCK,
     MIN_INTERVAL_S,
+    PREVIEW_FILE,
+    PREVIEW_REQUEST_FILE,
     SCENE_FILE,
     SCENES_DIR,
     STATUS_FILE,
@@ -69,6 +71,13 @@ JPEG_QUALITY = 80  # as the old recorder
 IDLE_RECHECK_S = 5.0
 # Camera retries wait 1, 2, 4 ... seconds, at most this long.
 MAX_BACKOFF_S = 60.0
+# A preview runs while the request file's mtime is this close to the clock.
+PREVIEW_WINDOW_S = 10.0
+# About one preview frame per this many seconds: enough to aim the camera.
+PREVIEW_PERIOD_S = 1.0
+# Enough for a phone screen, small enough to fetch once a second.
+PREVIEW_MAX_SIDE = 960
+PREVIEW_JPEG_QUALITY = 70
 TIMEDATECTL_TIMEOUT_S = 2.0
 _MB = 1024 * 1024
 # Stands in for a frame line's missing or naive wall time. next_stamp
@@ -339,6 +348,14 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         self._clamped_interval: float | None = None
         self._several_live = ""
         self._start_error = ""
+        self._preview_error = ""
+        self._preview_due = -math.inf
+        # Apart from the capture's, so a preview error never moves a capture.
+        self._preview_backoff = 0.0
+        self._preview_retry_at = -math.inf
+        # The state a preview's camera_error hides, given back once the
+        # camera works for the preview again.
+        self._before_preview_error: str | None = None
         self.status: dict[str, Any] = dict.fromkeys(
             (
                 "state",
@@ -355,6 +372,7 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
                 "camera_height",
             )
         )
+        self.status.update(preview_active=False, preview_index=0)
         self._written_status: dict[str, Any] = {}
         self._status_due = -math.inf
 
@@ -382,7 +400,8 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
             delay = self._step()
             if self._start_pending:
                 self._start_pending = not self._write_start_wall()
-            return delay
+            # After the capture, so a preview grab never delays one due now.
+            return self._preview(delay)
         except Exception as error:  # pylint: disable=broad-exception-caught
             # The last resort: an error nobody foresaw must not end the
             # service, or the installation stops recording unnoticed.
@@ -413,11 +432,9 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         try:
             frame = self._read_frame()
         except CameraError as error:
-            self._camera.close()
-            self._camera_open = False
-            self._backoff = min(2 * self._backoff or 1.0, MAX_BACKOFF_S)
+            self._before_preview_error = None  # the capture's error now
+            self._backoff = self._camera_failed(error, self._backoff)
             self._retry_at = now + self._backoff
-            self._problem("camera_error", f"camera: {error}")
             return self._backoff
         self._backoff, self._retry_at = 0.0, -math.inf
         wall, mono = self._machine.wall_now(), self._machine.monotonic()
@@ -427,6 +444,110 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         stamp = self._stamp(meta.start_wall, interval, wall, confirmed, mono)
         self._capture(scene_dir, frame, stamp, mono)
         return interval
+
+    def _camera_failed(self, error: CameraError, backoff: float) -> float:
+        """Close the camera and report; returns the next, doubled backoff."""
+        self._close_camera()
+        self._problem("camera_error", f"camera: {error}")
+        return min(2 * backoff or 1.0, MAX_BACKOFF_S)
+
+    def _close_camera(self) -> None:
+        self._camera.close()
+        self._camera_open = False
+
+    def _preview(self, delay: float) -> float:
+        """Grab a preview frame if requested and due; returns the wait.
+
+        Never through _capture, so no preview frame reaches a scene. Without
+        a request the wait is the capture's, unchanged.
+        """
+        requested = self._preview_requested()
+        if requested != self.status["preview_active"]:
+            logger.info("preview %s", "on" if requested else "off")
+            self.status["preview_active"] = requested
+            self._preview_backoff, self._preview_retry_at = 0.0, -math.inf
+            if not requested and self._scene_id is None:
+                self._close_camera()  # opened for the preview alone
+                self._end_preview_error()
+        if not requested:
+            return delay
+        now = self._machine.monotonic()
+        if now >= self._next_grab():
+            self._preview_due = now + PREVIEW_PERIOD_S
+            try:
+                frame = self._read_frame()
+            except CameraError as error:
+                if self.status["state"] != "camera_error":
+                    self._before_preview_error = self.status["state"]
+                self._preview_backoff = self._camera_failed(
+                    error, self._preview_backoff
+                )
+                self._preview_retry_at = now + self._preview_backoff
+            else:
+                self._preview_backoff, self._preview_retry_at = 0.0, -math.inf
+                self._end_preview_error()
+                self._write_preview(frame)
+        # The capture's delay was measured before the grab; without taking
+        # the grab off, every capture would come that much later.
+        later = self._machine.monotonic()
+        return max(0.0, min(delay - (later - now), self._next_grab() - later))
+
+    def _next_grab(self) -> float:
+        # A capture error holds off grabs too: it closed the camera.
+        return max(self._preview_due, self._retry_at, self._preview_retry_at)
+
+    def _end_preview_error(self) -> None:
+        """Give back the state a preview error hid, unless a newer one is set.
+
+        Else one failed preview read could show camera_error until the next
+        capture, up to a day away.
+        """
+        if (
+            self.status["state"] == "camera_error"
+            and self._before_preview_error
+        ):
+            self.status["state"] = self._before_preview_error
+        self._before_preview_error = None
+
+    def _preview_requested(self) -> bool:
+        try:
+            mtime = (self._data_dir / PREVIEW_REQUEST_FILE).stat().st_mtime
+        except OSError:
+            return False
+        # Both sides read the one system clock. A stamp far ahead of it
+        # dates from before the clock was set back: it must not keep the
+        # camera busy until the clock catches up.
+        age = self._machine.wall_now().timestamp() - mtime
+        return abs(age) < PREVIEW_WINDOW_S
+
+    def _write_preview(self, frame: np.ndarray) -> None:
+        """Replace preview.jpg atomically; not fsynced, it is a moment."""
+        path = self._data_dir / PREVIEW_FILE
+        tmp = path.with_name(f".{PREVIEW_FILE}.tmp")
+        try:
+            height, width = frame.shape[:2]
+            long_side = max(height, width)
+            if long_side > PREVIEW_MAX_SIDE:
+                scale = PREVIEW_MAX_SIDE / long_side
+                size = (round(width * scale), round(height * scale))
+                frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+            ok, jpeg = cv2.imencode(
+                ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, PREVIEW_JPEG_QUALITY]
+            )
+            if not ok:
+                raise ValueError("JPEG encoding failed")
+            tmp.write_bytes(jpeg.tobytes())
+            tmp.replace(path)
+        # pylint: disable-next=catching-non-exception
+        except (OSError, ValueError, cv2.error) as error:
+            # Once per distinct error, not once a second.
+            message = f"{path} not written: {error}"
+            if message != self._preview_error:
+                logger.warning("%s", message)
+            self._preview_error = message
+            return
+        self._preview_error = ""
+        self.status["preview_index"] += 1
 
     def _disk_ok(self) -> bool:
         try:
