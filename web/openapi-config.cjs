@@ -8,6 +8,7 @@ module.exports = {
   exportName: "api",
   hooks: true,
   // A server-sent event stream, not a query: events.ts reads it.
-  // The thumbnail is a JPEG for an <img>, not data for the store.
-  filterEndpoints: (name) => name !== "events" && name !== "getThumb",
+  // Thumbnail and camera preview are JPEGs for an <img>, not store data.
+  filterEndpoints: (name) =>
+    !["events", "getThumb", "getPreviewImage"].includes(name),
 };

@@ -1,11 +1,14 @@
-"""The machine the web service runs on: health probes and power actions.
+"""The machine the web service runs on: probes, power actions, `/api/system`.
 
 Probes give None when they cannot read their value (another OS, no
 vcgencmd), never an error. Tests use FakeSystem, so they never run
 systemctl.
 """
 
+import asyncio
+import ipaddress
 import logging
+import socket
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -14,12 +17,17 @@ from importlib import metadata
 from pathlib import Path
 from typing import Protocol
 
+from fastapi import APIRouter, BackgroundTasks, Request
+from pydantic import BaseModel, Field
+
 logger = logging.getLogger(__name__)
 
 _THERMAL_ZONE = Path("/sys/class/thermal/thermal_zone0/temp")
 _UPTIME = Path("/proc/uptime")
 _REPO = Path(__file__).resolve().parents[3]
 _COMMAND_TIMEOUT_S = 5.0
+# As the player's system._TIMEOUT_S: systemd only queues the job.
+_POWER_TIMEOUT_S = 30.0
 
 
 class System(Protocol):
@@ -36,6 +44,9 @@ class System(Protocol):
 
     def version(self) -> str:
         """Package version, with the git commit when known."""
+
+    def addresses(self) -> list[str]:
+        """IPv4 and IPv6 addresses, without loopback and link-local."""
 
     def shutdown(self) -> None:
         """Power the machine off."""
@@ -75,6 +86,21 @@ class LinuxSystem:
         """Read once, it does not change while the service runs."""
         return _version()
 
+    def addresses(self) -> list[str]:
+        """From `hostname -I` (Debian's, which leaves out loopback and
+        IPv6 link-local); none where it is missing, as on macOS."""
+        # The standard library cannot list interface addresses portably,
+        # and asking the resolver for the host name gives 127.0.1.1 on
+        # Raspberry Pi OS.
+        output = _run(["hostname", "-I"])
+        # IPv4 link-local (169.254.x.x) appears on a cable without DHCP;
+        # a phone on the WLAN cannot open it.
+        return [
+            address
+            for address in (output or "").split()
+            if not ipaddress.ip_address(address).is_link_local
+        ]
+
     def shutdown(self) -> None:
         """systemctl poweroff; the polkit rule of step 5.8 allows it."""
         _power("poweroff")
@@ -92,6 +118,9 @@ class FakeSystem:
     throttled_bits: int | None = 0
     uptime: float | None = 3600.0
     version_text: str = "0.1.0 (abc1234)"
+    address_list: list[str] = field(
+        default_factory=lambda: ["192.168.1.20", "fd00::20"]
+    )
     actions: list[str] = field(default_factory=list)
 
     def cpu_temperature_c(self) -> float | None:
@@ -109,6 +138,10 @@ class FakeSystem:
     def version(self) -> str:
         """version_text."""
         return self.version_text
+
+    def addresses(self) -> list[str]:
+        """address_list."""
+        return self.address_list
 
     def shutdown(self) -> None:
         """Recorded in actions."""
@@ -147,8 +180,78 @@ def _version() -> str:
 
 
 def _power(action: str) -> None:
+    """systemctl ACTION as the player's system._systemctl runs it, which
+    the web cannot import (it loads the player's app). A refusal or a hang
+    is one log line: it runs after the 202, so nobody else hears of it."""
     if not sys.platform.startswith("linux"):
         logger.info("would run systemctl %s (not on Linux)", action)
         return
-    logger.warning("systemctl %s", action)
-    subprocess.run(["systemctl", action], check=True)
+    # Never wait for a password nobody is there to type.
+    command = ["systemctl", "--no-ask-password", action]
+    logger.warning("%s", " ".join(command))
+    try:
+        subprocess.run(
+            command,
+            timeout=_POWER_TIMEOUT_S,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.CalledProcessError as error:
+        if error.returncode < 0:
+            # The shutdown it asked for killed it: no failure.
+            logger.info(
+                "%s: ended by signal %d",
+                " ".join(command),
+                -error.returncode,
+            )
+            return
+        logger.error(
+            "%s: exit code %d: %s",
+            " ".join(command),
+            error.returncode,
+            error.stderr.strip(),
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.error("%s: %s", " ".join(command), error)
+
+
+class SystemInfo(BaseModel):
+    """How to find the machine on the network, and what runs on it."""
+
+    version: str = Field(description="Package version and git commit")
+    host_name: str
+    addresses: list[str] = Field(
+        description="IPv4 and IPv6 addresses for a phone's browser;"
+        " without loopback and link-local"
+    )
+
+
+router = APIRouter(prefix="/api/system")
+
+
+@router.get("")
+async def get_system(request: Request) -> SystemInfo:
+    """Version, host name and addresses."""
+    system: System = request.app.state.system
+    return await asyncio.to_thread(
+        lambda: SystemInfo(
+            version=system.version(),
+            host_name=socket.gethostname(),
+            addresses=system.addresses(),
+        )
+    )
+
+
+# After the response, so the phone learns the action was taken before the
+# connection drops.
+@router.post("/shutdown", status_code=202)
+async def shutdown(request: Request, tasks: BackgroundTasks) -> None:
+    """Power the machine off once the answer is sent."""
+    tasks.add_task(request.app.state.system.shutdown)
+
+
+@router.post("/reboot", status_code=202)
+async def reboot(request: Request, tasks: BackgroundTasks) -> None:
+    """Restart the machine once the answer is sent."""
+    tasks.add_task(request.app.state.system.reboot)

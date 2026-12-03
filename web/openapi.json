@@ -254,7 +254,7 @@
     "/api/scenes/{scene_id}/frames/{index}/thumb": {
       "get": {
         "summary": "Get Thumb",
-        "description": "A frame scaled down to at least w pixels wide, as JPEG.",
+        "description": "Frame index (its index column) scaled to at least w px, as JPEG.",
         "operationId": "get_thumb",
         "parameters": [
           {
@@ -298,6 +298,93 @@
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/camera/preview": {
+      "post": {
+        "summary": "Request Preview",
+        "description": "Ask the recorder for previews for the next 10 s; returns the latest.",
+        "operationId": "request_preview",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/camera/preview.jpg": {
+      "get": {
+        "summary": "Get Preview Image",
+        "description": "The latest preview picture; 404 before the first.",
+        "operationId": "get_preview_image",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/jpeg": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/system": {
+      "get": {
+        "summary": "Get System",
+        "description": "Version, host name and addresses.",
+        "operationId": "get_system",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/shutdown": {
+      "post": {
+        "summary": "Shutdown",
+        "description": "Power the machine off once the answer is sent.",
+        "operationId": "shutdown",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/reboot": {
+      "post": {
+        "summary": "Reboot",
+        "description": "Restart the machine once the answer is sent.",
+        "operationId": "reboot",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           }
@@ -454,6 +541,72 @@
         ],
         "title": "PlayerStatus",
         "description": "Whether the player runs, from its heartbeat file."
+      },
+      "Preview": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "description": "preview.jpg exists"
+          },
+          "age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age S",
+            "description": "Seconds since preview.jpg was written; null without one"
+          },
+          "recorder_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorder State",
+            "description": "As in the status; null without a readable status file"
+          },
+          "reporting": {
+            "type": "boolean",
+            "title": "Reporting",
+            "description": "The recorder rewrote its status file within 180 s"
+          },
+          "preview_active": {
+            "type": "boolean",
+            "title": "Preview Active",
+            "description": "The recorder has taken up the request and makes previews; false until it next looks, up to about 5 s"
+          },
+          "preview_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Index",
+            "description": "Counts the preview pictures; changes with each new one"
+          }
+        },
+        "type": "object",
+        "required": [
+          "available",
+          "age_s",
+          "recorder_state",
+          "reporting",
+          "preview_active",
+          "preview_index"
+        ],
+        "title": "Preview",
+        "description": "The preview picture and whether the recorder makes new ones."
       },
       "RecorderStatus": {
         "properties": {
@@ -750,7 +903,7 @@
               }
             ],
             "title": "Thumb Index",
-            "description": "The frame to show as the thumbnail (the newest); null without frames"
+            "description": "The index column of the frame to show as the thumbnail (the newest); null without frames"
           }
         },
         "type": "object",
@@ -797,6 +950,35 @@
         ],
         "title": "Status",
         "description": "Everything the status page shows; also the `status` event."
+      },
+      "SystemInfo": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Package version and git commit"
+          },
+          "host_name": {
+            "type": "string",
+            "title": "Host Name"
+          },
+          "addresses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Addresses",
+            "description": "IPv4 and IPv6 addresses for a phone's browser; without loopback and link-local"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "host_name",
+          "addresses"
+        ],
+        "title": "SystemInfo",
+        "description": "How to find the machine on the network, and what runs on it."
       },
       "SystemStatus": {
         "properties": {

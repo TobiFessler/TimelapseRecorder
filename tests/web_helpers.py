@@ -12,6 +12,9 @@ from zeitmaschine.scenes import write_data_version
 from zeitmaschine.web.app import create_app
 from zeitmaschine.web.system import FakeSystem
 
+# What the app's own pages send: the guard refuses other changing requests.
+OWN_PAGE = {"base_url": "http://localhost", "headers": {"X-Zeitmaschine": "1"}}
+
 # Long enough for many polls, short of FastAPI's 15 s keep-alive.
 EVENT_WAIT_S = 5.0
 
@@ -30,7 +33,7 @@ def web(data_dir, *, system=None, static_dir=None, **options):
         static_dir=static_dir or data_dir / "no-static",
         **{"status_period_s": 3600.0} | options,
     )
-    with TestClient(app) as client:
+    with TestClient(app, **OWN_PAGE) as client:
         yield client
 
 

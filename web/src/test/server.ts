@@ -4,7 +4,9 @@ import { vi } from "vitest";
  * Answers the app's requests with `respond` in place of the network;
  * returns the requests made, in order.
  */
-export function fakeServer(respond: (request: Request) => Response) {
+export function fakeServer(
+  respond: (request: Request) => Response | Promise<Response>,
+) {
   // fetchBaseQuery builds a Request from a path, which Node's Request
   // cannot resolve without a page's address.
   vi.stubGlobal(

@@ -1,0 +1,127 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Provider } from "react-redux";
+import { describe, expect, it } from "vitest";
+import { makeStore } from "@/app/store";
+import { fakeServer, json } from "@/test/server";
+import { SystemPage } from "./SystemPage";
+
+const INFO = {
+  version: "0.1.0 (abc1234)",
+  host_name: "zeitmaschine",
+  addresses: ["192.168.1.20", "fd00::20"],
+};
+
+/** power: how the server answers a power action. */
+function renderPage(
+  power: () => Response | Promise<Response> = () => json(null, 202),
+) {
+  const requests = fakeServer((request) =>
+    request.method === "GET" ? json(INFO) : power(),
+  );
+  render(
+    <Provider store={makeStore()}>
+      <SystemPage />
+    </Provider>,
+  );
+  const powerRequests = () =>
+    requests
+      .filter((r) => r.method === "POST")
+      .map((r) => new URL(r.url).pathname);
+  return { user: userEvent.setup(), requests, powerRequests };
+}
+
+const ACTIONS = [
+  ["Herunterfahren", "Jetzt herunterfahren", "/api/system/shutdown"],
+  ["Neu starten", "Jetzt neu starten", "/api/system/reboot"],
+];
+
+describe("system page", () => {
+  it("shows the version, host name and addresses to open", async () => {
+    renderPage();
+
+    expect(await screen.findByText("0.1.0 (abc1234)")).not.toBeNull();
+    expect(screen.queryByText("zeitmaschine")).not.toBeNull();
+    const links = screen.getAllByRole("link").map((a) => a.textContent);
+    expect(links).toEqual([
+      expect.stringMatching(/^http:\/\/192\.168\.1\.20[:/]/),
+      expect.stringMatching(/^http:\/\/\[fd00::20\][:/]/),
+    ]);
+  });
+
+  it.each(ACTIONS)(
+    "%s is sent once, and only after it is confirmed",
+    async (label, confirm, path) => {
+      const { user, powerRequests } = renderPage();
+
+      await user.click(screen.getByRole("button", { name: label }));
+
+      expect(screen.getByRole("alertdialog").textContent).toContain(
+        "Aufnahme und Anzeige stoppen",
+      );
+      expect(powerRequests()).toEqual([]);
+
+      await user.click(screen.getByRole("button", { name: confirm }));
+
+      await waitFor(() => expect(powerRequests()).toEqual([path]));
+      expect(await screen.findByRole("status")).not.toBeNull();
+      expect(
+        screen.getByRole("button", { name: label }).hasAttribute("disabled"),
+      ).toBe(true);
+    },
+  );
+
+  it("sends one power action while the first is unanswered", async () => {
+    const { user, powerRequests } = renderPage(() => new Promise(() => {}));
+
+    await user.click(screen.getByRole("button", { name: "Neu starten" }));
+    await user.click(screen.getByRole("button", { name: "Jetzt neu starten" }));
+    for (const [label] of ACTIONS) {
+      await user.click(screen.getByRole("button", { name: label }));
+    }
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(powerRequests()).toEqual(["/api/system/reboot"]);
+  });
+
+  it("allows the power actions again after one failed", async () => {
+    const { user } = renderPage(() => json({ detail: "kaputt" }, 500));
+
+    await user.click(screen.getByRole("button", { name: "Neu starten" }));
+    await user.click(screen.getByRole("button", { name: "Jetzt neu starten" }));
+
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("button", { name: "Herunterfahren" })
+          .hasAttribute("disabled"),
+      ).toBe(false),
+    );
+  });
+
+  it("marks every request as coming from the app's own page", async () => {
+    const { user, requests } = renderPage();
+    await screen.findByText("0.1.0 (abc1234)");
+
+    await user.click(screen.getByRole("button", { name: "Neu starten" }));
+    await user.click(screen.getByRole("button", { name: "Jetzt neu starten" }));
+
+    await waitFor(() =>
+      expect(requests.map((r) => r.method)).toEqual(["GET", "POST"]),
+    );
+    expect(requests.map((r) => r.headers.get("X-Zeitmaschine"))).toEqual([
+      "1",
+      "1",
+    ]);
+  });
+
+  it.each(ACTIONS)("%s sends nothing when cancelled", async (label) => {
+    const { user, powerRequests } = renderPage();
+
+    await user.click(screen.getByRole("button", { name: label }));
+    await user.click(screen.getByRole("button", { name: "Abbrechen" }));
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(powerRequests()).toEqual([]);
+  });
+});

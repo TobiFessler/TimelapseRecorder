@@ -7,11 +7,13 @@ other host: no telemetry, no docs UI from a CDN.
 
 import asyncio
 import contextlib
+import ipaddress
 import logging
 import socket
 import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -21,13 +23,15 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
-from starlette.types import Scope
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from zeitmaschine.config import Config
 from zeitmaschine.scenes import Catalog
-from zeitmaschine.web import events, recording, scenes, status
+from zeitmaschine.web import camera, events, recording, scenes, status
+from zeitmaschine.web import system as system_api
 from zeitmaschine.web.events import STATUS_PERIOD_S, EventHub
 from zeitmaschine.web.status import StatusReader
 from zeitmaschine.web.system import System
@@ -90,13 +94,18 @@ def create_app(
         generate_unique_id_function=_route_name,
     )
     app.state.config = config
+    app.state.clock = clock
+    app.state.system = system
     app.state.hub = hub
     app.state.catalog = catalog
     app.state.thumbs = Thumbs()
+    app.add_middleware(_own_pages_only)
     app.include_router(status.router)
     app.include_router(events.router)
     app.include_router(recording.router)
     app.include_router(scenes.router)
+    app.include_router(camera.router)
+    app.include_router(system_api.router)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(
@@ -144,6 +153,56 @@ class Server(uvicorn.Server):
     ) -> None:
         self.config.app.state.hub.close()
         await super().shutdown(sockets)
+
+
+def _own_pages_only(app: ASGIApp) -> ASGIApp:
+    """Refuses a changing /api request that the app's own pages did not send.
+
+    Only the WLAN password guards the machine (decision 2), so any page a
+    phone on the WLAN opens could otherwise power it off with a plain form
+    post. Another site cannot add a custom header without a CORS preflight,
+    which this app never answers. A site re-resolved to the machine's
+    address (DNS rebinding) counts as same-origin, but still sends its own
+    name as Host.
+    """
+
+    async def guarded(scope: Scope, receive: Receive, send: Send) -> None:
+        refusal = _refusal(scope) if scope["type"] == "http" else None
+        if refusal is None:
+            await app(scope, receive, send)
+        else:
+            await JSONResponse({"detail": refusal}, 403)(scope, receive, send)
+
+    return guarded
+
+
+def _refusal(scope: Scope) -> str | None:
+    """Why the request is refused; None if it may pass."""
+    reading = scope["method"] in {"GET", "HEAD", "OPTIONS"}
+    if reading or not scope["path"].startswith("/api/"):
+        return None
+    headers = Headers(scope=scope)
+    if headers.get("x-zeitmaschine") != "1":
+        return "Abgelehnt: Die Anfrage kommt nicht von der Weboberfläche."
+    if not _own_host(headers.get("host", "")):
+        return "Abgelehnt: Die Anfrage nennt einen fremden Rechnernamen."
+    return None
+
+
+def _own_host(host: str) -> bool:
+    """host (from the Host header) names this machine: an address,
+    localhost, or its host name with or without .local."""
+    try:
+        # Lowercase, without port and IPv6 brackets.
+        name = urlsplit(f"//{host}").hostname or ""
+    except ValueError:  # an unclosed IPv6 bracket
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        own = socket.gethostname().lower().removesuffix(".local")
+        return name == "localhost" or name.removesuffix(".local") == own
 
 
 class _Frontend(StaticFiles):

@@ -47,6 +47,21 @@ const injectedRtkApi = api.injectEndpoints({
         body: queryArg.sceneChange,
       }),
     }),
+    requestPreview: build.mutation<
+      RequestPreviewApiResponse,
+      RequestPreviewApiArg
+    >({
+      query: () => ({ url: `/api/camera/preview`, method: "POST" }),
+    }),
+    getSystem: build.query<GetSystemApiResponse, GetSystemApiArg>({
+      query: () => ({ url: `/api/system` }),
+    }),
+    shutdown: build.mutation<ShutdownApiResponse, ShutdownApiArg>({
+      query: () => ({ url: `/api/system/shutdown`, method: "POST" }),
+    }),
+    reboot: build.mutation<RebootApiResponse, RebootApiArg>({
+      query: () => ({ url: `/api/system/reboot`, method: "POST" }),
+    }),
     getHealth: build.query<GetHealthApiResponse, GetHealthApiArg>({
       query: () => ({ url: `/api/health` }),
     }),
@@ -81,6 +96,16 @@ export type ChangeSceneApiArg = {
   sceneId: string;
   sceneChange: SceneChange;
 };
+export type RequestPreviewApiResponse =
+  /** status 200 Successful Response */ Preview;
+export type RequestPreviewApiArg = void;
+export type GetSystemApiResponse =
+  /** status 200 Successful Response */ SystemInfo;
+export type GetSystemApiArg = void;
+export type ShutdownApiResponse = /** status 202 Successful Response */ any;
+export type ShutdownApiArg = void;
+export type RebootApiResponse = /** status 202 Successful Response */ any;
+export type RebootApiArg = void;
 export type GetHealthApiResponse = /** status 200 Successful Response */ Health;
 export type GetHealthApiArg = void;
 export type RecorderStatus = {
@@ -175,7 +200,7 @@ export type SceneSummary = {
   first_wall_confirmed: boolean;
   last_wall: string | null;
   last_wall_confirmed: boolean;
-  /** The frame to show as the thumbnail (the newest); null without frames */
+  /** The index column of the frame to show as the thumbnail (the newest); null without frames */
   thumb_index: number | null;
 };
 export type SceneOrder = {
@@ -185,6 +210,27 @@ export type SceneChange = {
   title?: string;
   description?: string | null;
   hidden?: boolean;
+};
+export type Preview = {
+  /** preview.jpg exists */
+  available: boolean;
+  /** Seconds since preview.jpg was written; null without one */
+  age_s: number | null;
+  /** As in the status; null without a readable status file */
+  recorder_state: string | null;
+  /** The recorder rewrote its status file within 180 s */
+  reporting: boolean;
+  /** The recorder has taken up the request and makes previews; false until it next looks, up to about 5 s */
+  preview_active: boolean;
+  /** Counts the preview pictures; changes with each new one */
+  preview_index: number | null;
+};
+export type SystemInfo = {
+  /** Package version and git commit */
+  version: string;
+  host_name: string;
+  /** IPv4 and IPv6 addresses for a phone's browser; without loopback and link-local */
+  addresses: string[];
 };
 export type Health = {
   ok: boolean;
@@ -197,5 +243,9 @@ export const {
   useListScenesQuery,
   useOrderScenesMutation,
   useChangeSceneMutation,
+  useRequestPreviewMutation,
+  useGetSystemQuery,
+  useShutdownMutation,
+  useRebootMutation,
   useGetHealthQuery,
 } = injectedRtkApi;

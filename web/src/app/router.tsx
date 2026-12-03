@@ -1,9 +1,10 @@
 import { BrowserRouter, Route, Routes } from "react-router";
 import { Layout } from "@/app/Layout";
-import { Placeholder } from "@/app/Placeholder";
+import { CameraPage } from "@/features/camera/CameraPage";
 import { SceneDetailPage } from "@/features/scenes/SceneDetailPage";
 import { ScenesPage } from "@/features/scenes/ScenesPage";
 import { StatusPage } from "@/features/status/StatusPage";
+import { SystemPage } from "@/features/system/SystemPage";
 
 export function AppRouter() {
   return (
@@ -13,8 +14,8 @@ export function AppRouter() {
           <Route index element={<StatusPage />} />
           <Route path="szenen" element={<ScenesPage />} />
           <Route path="szenen/:id" element={<SceneDetailPage />} />
-          <Route path="kamera" element={<Placeholder title="Kamera" />} />
-          <Route path="system" element={<Placeholder title="System" />} />
+          <Route path="kamera" element={<CameraPage />} />
+          <Route path="system" element={<SystemPage />} />
         </Route>
       </Routes>
     </BrowserRouter>

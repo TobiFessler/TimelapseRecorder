@@ -251,7 +251,7 @@ system clock, so it need not be confirmed.
 | `free_disk_mb` | Free space on the data file system at the last check, in MiB |
 | `clock_confirmed` | Whether network time confirms the system clock now; asked at each capture and at least every 10 s besides, with or without captures |
 | `camera_backend`, `camera_width`, `camera_height` | OpenCV backend (`v4l2`, `avfoundation`) and the resolution the camera delivers |
-| `preview_active` | Whether a preview is requested now (see below); `false` from the start |
+| `preview_active` | Whether the recorder is writing previews, as of its last tick: `preview-request` was then less than 10 s from the system clock (see below). It follows a new or lapsed request only at the next tick, up to about 5 s later; `false` from the start |
 | `preview_index` | Counts the preview frames written since the recorder started, from 0; a reader that sees it change knows `preview.jpg` is new |
 
 Values not known yet are `null`.
