@@ -1,4 +1,4 @@
-"""Button events as the input gate hands them to the director."""
+"""Raw key events from the input sources and clean button events."""
 
 import enum
 from dataclasses import dataclass
@@ -20,4 +20,17 @@ class ButtonEvent:
 
     button: Button
     pressed: bool
+    t: float
+
+
+@dataclass(frozen=True)
+class RawEvent:
+    """A key edge as an input source reports it, mapped to its button.
+
+    repeat marks the OS's key repeats while a key is held (E2).
+    """
+
+    button: Button
+    pressed: bool
+    repeat: bool
     t: float
