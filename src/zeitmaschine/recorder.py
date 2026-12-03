@@ -7,7 +7,6 @@ leaves scenes the catalog loads (P7, docs/data-format.md).
 
 import csv
 import dataclasses
-import itertools
 import json
 import logging
 import math
@@ -26,6 +25,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from zeitmaschine import scenes
 from zeitmaschine.camera import Camera, CameraError, OpenCvCamera
 from zeitmaschine.config import Config
 from zeitmaschine.recording_clock import (
@@ -34,7 +34,6 @@ from zeitmaschine.recording_clock import (
     next_stamp,
 )
 from zeitmaschine.scenes import (
-    DEFAULT_INTERVAL_S,
     FRAMES_FILE,
     MAX_INTERVAL_S,
     META_LOCK,
@@ -42,10 +41,8 @@ from zeitmaschine.scenes import (
     PREVIEW_FILE,
     PREVIEW_REQUEST_FILE,
     SCENE_FILE,
-    SCENES_DIR,
     STATUS_FILE,
     STATUS_REWRITE_S,
-    VERSION_FILE,
     FrameEntry,
     SceneError,
     SceneMeta,
@@ -53,16 +50,18 @@ from zeitmaschine.scenes import (
     capture_interval,
     create_frames_file,
     fsync_dir,
+    live_scenes,
     lock_file,
     next_index,
-    pick_live,
     read_scene_meta,
-    slugify,
-    write_data_version,
     write_scene_meta,
 )
 
 logger = logging.getLogger(__name__)
+
+# It lives in scenes.py, so the player can start a live scene without
+# loading OpenCV; docs/web-contract.md and `scene new` name it here.
+new_scene = scenes.new_scene
 
 # Held for the recorder's lifetime: a second one would reuse indices.
 RECORDER_LOCK = ".recorder.lock"
@@ -79,6 +78,10 @@ PREVIEW_PERIOD_S = 1.0
 PREVIEW_MAX_SIDE = 960
 PREVIEW_JPEG_QUALITY = 70
 TIMEDATECTL_TIMEOUT_S = 2.0
+# How often clock_confirmed in the status is asked anew besides at a
+# capture: timedatectl is a process start, too dear for every tick, and
+# the service screen re-reads the status only every 2 s anyway.
+CLOCK_CHECK_S = 10.0
 _MB = 1024 * 1024
 # Stands in for a frame line's missing or naive wall time. next_stamp
 # reads last.wall only when last.wall_confirmed, which such a line is not.
@@ -229,85 +232,6 @@ def _aware_time(text: str) -> datetime | None:
     return when if when.utcoffset() is not None else None
 
 
-# --- Scenes ------------------------------------------------------------------
-
-
-def live_scenes(data_dir: Path) -> list[tuple[Path, SceneMeta]]:
-    """The scenes flagged live, read from their scene.toml files alone.
-
-    Not the catalog: it reads every frame of every scene, which would cost
-    the player (P5). The one pick_live() chooses comes first.
-    """
-    live, mtimes = {}, {}
-    try:
-        folders = list((data_dir / SCENES_DIR).iterdir())
-    except FileNotFoundError:
-        return []
-    for folder in folders:
-        if folder.name.startswith("."):
-            continue
-        try:
-            meta = read_scene_meta(folder / SCENE_FILE)
-        except SceneError:
-            continue  # not a scene the catalog loads, so not live either
-        if not meta.live:
-            continue
-        try:
-            # As the catalog computes it, so both choose alike.
-            mtime = (folder / FRAMES_FILE).stat().st_mtime_ns / 1e9
-        except FileNotFoundError:
-            mtime = 0.0
-        except OSError:
-            continue
-        live[folder.name], mtimes[folder.name] = (folder, meta), mtime
-    first = pick_live(mtimes)
-    return sorted(live.values(), key=lambda scene: scene[0].name != first)
-
-
-def new_scene(
-    data_dir: Path, title: str, interval_s: float = DEFAULT_INTERVAL_S
-) -> str:
-    """Create a scene and make it the only live one (L1); returns its id.
-
-    The new scene goes live only after all others stopped being live, so a
-    crash in between leaves no live scene, never two.
-    """
-    if not (math.isfinite(interval_s) and interval_s > 0):
-        raise ValueError(f"interval must be positive: {interval_s}")
-    scenes_dir = data_dir / SCENES_DIR
-    scenes_dir.mkdir(parents=True, exist_ok=True)
-    # Under the lock, so the recorder cannot write an old scene.toml back
-    # in between and leave two scenes live (L1).
-    with lock_file(data_dir / META_LOCK):
-        if not (data_dir / VERSION_FILE).exists():
-            write_data_version(data_dir)
-        slug = slugify(title)
-        for number in itertools.count(1):
-            scene_dir = scenes_dir / (
-                slug if number == 1 else f"{slug}-{number}"
-            )
-            try:
-                scene_dir.mkdir()
-                break
-            except FileExistsError:
-                continue
-        meta = SceneMeta(title, live=False, interval_s=interval_s)
-        write_scene_meta(scene_dir, meta)
-        create_frames_file(scene_dir)
-        for other in sorted(scenes_dir.iterdir()):
-            if other == scene_dir or other.name.startswith("."):
-                continue
-            try:
-                old = read_scene_meta(other / SCENE_FILE)
-            except SceneError:
-                continue  # not a scene the catalog loads, so not live either
-            if old.live:
-                write_scene_meta(other, dataclasses.replace(old, live=False))
-                logger.info("scene %s is no longer live", other.name)
-        write_scene_meta(scene_dir, dataclasses.replace(meta, live=True))
-        return scene_dir.name
-
-
 # --- Recorder ----------------------------------------------------------------
 
 
@@ -367,6 +291,7 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
                 "last_error",
                 "last_error_wall",
                 "free_disk_mb",
+                "clock_confirmed",
                 "camera_backend",
                 "camera_width",
                 "camera_height",
@@ -375,6 +300,7 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         self.status.update(preview_active=False, preview_index=0)
         self._written_status: dict[str, Any] = {}
         self._status_due = -math.inf
+        self._clock_due = -math.inf
 
     def stop(self) -> None:
         """Ask run() to return after the step under way; signal-safe."""
@@ -400,6 +326,7 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
             delay = self._step()
             if self._start_pending:
                 self._start_pending = not self._write_start_wall()
+            delay = self._check_clock(delay)
             # After the capture, so a preview grab never delays one due now.
             return self._preview(delay)
         except Exception as error:  # pylint: disable=broad-exception-caught
@@ -428,7 +355,7 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
             return self._retry_at - now
         # Before the wall clock: a sync in between then gives a correct
         # wall time marked unconfirmed, never a stale one marked confirmed.
-        confirmed = self._machine.clock_confirmed()
+        confirmed = self._clock_confirmed(now)
         try:
             frame = self._read_frame()
         except CameraError as error:
@@ -444,6 +371,30 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         stamp = self._stamp(meta.start_wall, interval, wall, confirmed, mono)
         self._capture(scene_dir, frame, stamp, mono)
         return interval
+
+    def _check_clock(self, delay: float) -> float:
+        """Keep clock_confirmed in the status fresh without captures, for
+        the service screen (E6, L9): no camera, disk low or no scene.
+
+        Returns the delay less the check's time, so the next capture keeps
+        its time. A check that might run into it waits instead, as the
+        capture checks the clock itself; for one period at most, so short
+        waits without captures (disk low, 1 s interval) cannot starve it.
+        """
+        now = self._machine.monotonic()
+        soon = delay <= TIMEDATECTL_TIMEOUT_S
+        if now < self._clock_due or (
+            soon and now < self._clock_due + CLOCK_CHECK_S
+        ):
+            return delay
+        self._clock_confirmed(now)
+        return max(0.0, delay - (self._machine.monotonic() - now))
+
+    def _clock_confirmed(self, now: float) -> bool:
+        confirmed = self._machine.clock_confirmed()
+        self.status["clock_confirmed"] = confirmed
+        self._clock_due = now + CLOCK_CHECK_S
+        return confirmed
 
     def _camera_failed(self, error: CameraError, backoff: float) -> float:
         """Close the camera and report; returns the next, doubled backoff."""

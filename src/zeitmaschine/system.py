@@ -1,14 +1,15 @@
-"""What the player and the watcher ask of the Pi: desktop, player, power off.
+"""What the player and the watcher ask of the Pi: desktop, player, power.
 
 Plain functions over systemctl. The polkit rule `zm install` writes lets
 the installation's user run exactly these (spec E6, E7). A failure is
 logged, never raised: the caller can only go on as before.
 """
 
+import dataclasses
 import logging
 import subprocess
 
-from zeitmaschine.app import Actions
+from zeitmaschine.app import Actions, log_only_actions
 
 logger = logging.getLogger(__name__)
 
@@ -33,9 +34,19 @@ def power_off() -> bool:
     return _systemctl("poweroff")
 
 
+def reboot() -> bool:
+    """Restart the Pi (E6)."""
+    return _systemctl("reboot")
+
+
 def linux_actions() -> Actions:
-    """The player's actions on the Pi."""
-    return Actions(switch_to_desktop=start_desktop, shutdown=power_off)
+    """The player's actions on the Pi; the network ones only log so far."""
+    return dataclasses.replace(
+        log_only_actions(),
+        switch_to_desktop=start_desktop,
+        shutdown=power_off,
+        reboot=reboot,
+    )
 
 
 def _systemctl(*args: str) -> bool:

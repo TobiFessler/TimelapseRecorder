@@ -2,15 +2,30 @@
 
 import dataclasses
 import math
+import textwrap
 
 import numpy as np
 import pygame
 import pytest
 
 from zeitmaschine.frames import Frame
-from zeitmaschine.renderer import DisplayConfig, Renderer
+from zeitmaschine.renderer import AMBER, DisplayConfig, Renderer
 from zeitmaschine.scenes import Crop
-from zeitmaschine.view import Overlay, PreviewCard, ServiceView, Symbol, View
+from zeitmaschine.service import (
+    AimPicture,
+    NetworkMode,
+    NetworkState,
+    wlan_page,
+)
+from zeitmaschine.view import (
+    Overlay,
+    PreviewCard,
+    ServiceDialog,
+    ServicePage,
+    ServiceView,
+    Symbol,
+    View,
+)
 
 WIDTH, HEIGHT = 180, 320
 BRIGHT = 180
@@ -33,9 +48,9 @@ def fixture_make_renderer():
     pygame.quit()
 
 
-def shot(renderer, view, frame=None, crop=None):
+def shot(renderer, view, frame=None, crop=None, **service):
     """The physical screen as an H x W x 3 int array."""
-    renderer.draw(view, frame, crop)
+    renderer.draw(view, frame, crop, **service)
     pixels = pygame.surfarray.array3d(renderer.to_surface())
     return pixels.swapaxes(0, 1).astype(int)
 
@@ -341,12 +356,256 @@ def test_text_is_rendered_only_when_it_changes(make_renderer, rendered):
     assert rendered == ["0:01", "0:02"]
 
 
-def test_text_cache_keeps_only_the_32_texts_used_last(make_renderer, rendered):
+def test_text_cache_keeps_only_the_64_texts_used_last(make_renderer, rendered):
     labels = [f"{n:03d}" for n in range(100)]
     renderer = make_renderer()
 
     draw_time_labels(renderer, labels)
-    draw_time_labels(renderer, reversed(labels[-32:]))
+    draw_time_labels(renderer, reversed(labels[-64:]))
     draw_time_labels(renderer, labels[:1])
 
     assert rendered == [*labels, labels[0]]
+
+
+# --- Service mode (E6, E8) ---------------------------------------------------
+
+MENU = tuple(f"Eintrag {n}" for n in range(9))
+STATUS = ("Szenen: 3", "WLAN: unbekannt, —")
+
+
+def service_view(**kwargs):
+    """The service screen with a status and the menu; kwargs replace."""
+    return View(service=ServiceView(lines=STATUS, entries=MENU, **kwargs))
+
+
+def amber_at(screen):
+    """Where the screen shows the amber accent."""
+    return (np.abs(screen - AMBER) <= TOLERANCE * 3).all(axis=-1)
+
+
+@pytest.mark.parametrize("progress", [0.0, 0.5, 1.0])
+def test_e6_the_opening_ring_fills_with_the_hold(make_renderer, progress):
+    renderer = make_renderer()
+    view = View(scene_id="s", service_opening=progress)
+
+    lit = shot(renderer, view, make_frame(grey(0))).mean(axis=-1) > BRIGHT
+    empty = shot(renderer, dataclasses.replace(view, service_opening=0.0))
+
+    ring = (
+        lit[: HEIGHT // 2].sum()
+        - (empty[: HEIGHT // 2].mean(-1) > BRIGHT).sum()
+    )
+    assert (ring > 50) == (progress > 0)
+
+
+def test_e6_the_highlight_follows_the_menu_selection(make_renderer):
+    renderer = make_renderer()
+
+    rows = [
+        np.nonzero(amber_at(shot(renderer, service_view(selected=n))))[0].mean()
+        for n in range(len(MENU))
+    ]
+
+    assert rows == sorted(rows) and len(set(rows)) == len(MENU)
+
+
+@pytest.mark.parametrize(("selected", "half"), [(0, "left"), (1, "right")])
+def test_e6_the_dialog_marks_the_selected_button(make_renderer, selected, half):
+    dialog = ServiceDialog(
+        "Wirklich herunterfahren?", ("Abbrechen", "Ja"), selected
+    )
+
+    screen = shot(make_renderer(), service_view(dialog=dialog))
+
+    # The dialog sits in the middle, over the menu's own mark.
+    columns = np.nonzero(amber_at(screen[HEIGHT // 3 : HEIGHT * 2 // 3]))[1]
+    assert columns.size > 0
+    assert (columns.mean() < WIDTH / 2) == (half == "left")
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [pytest.param((), id="none"), pytest.param(("◀◀ Zurück",), id="one")],
+)
+def test_e6_key_test_shows_the_key_names_in_glyphs_the_font_has(
+    make_renderer, rendered, keys
+):
+    view = service_view(page=ServicePage.KEY_TEST, keys=keys)
+
+    make_renderer().draw(view, None, None)
+
+    assert "Tastentest" in rendered
+    assert ("<< Zurück" in rendered) == bool(keys)
+    assert not any("◀" in text for text in rendered)
+
+
+@pytest.mark.parametrize(
+    ("aim", "picture", "stale"),
+    [
+        pytest.param(None, False, False, id="not-yet"),
+        pytest.param(
+            AimPicture(None, "Kein Kamerabild", False), False, False, id="none"
+        ),
+        pytest.param(
+            AimPicture(make_frame(grey(120)), "vor 1 s", False),
+            True,
+            False,
+            id="fresh",
+        ),
+        pytest.param(
+            AimPicture(make_frame(grey(120)), "Veraltet", True),
+            True,
+            True,
+            id="stale",
+        ),
+    ],
+)
+def test_e6_aim_shows_the_picture_fullscreen_and_marks_it_stale(
+    make_renderer, aim, picture, stale
+):
+    view = service_view(page=ServicePage.AIM)
+
+    screen = shot(make_renderer(), view, make_frame(grey(255)), aim=aim)
+
+    centre = screen[HEIGHT // 2, WIDTH // 2]
+    assert (np.abs(centre - 120) <= TOLERANCE).all() == picture
+    assert amber_at(screen).any() == stale
+
+
+HOTSPOT = NetworkState(NetworkMode.HOTSPOT, "Zeitmaschine", "10.42.0.1", "pw")
+
+
+@pytest.fixture(name="drawn_codes")
+def fixture_drawn_codes(monkeypatch):
+    """(modules, code rect, caption rect) of each QR code drawn."""
+    drawn = []
+    real = Renderer._draw_qr  # pylint: disable=protected-access
+
+    def record(self, texture, caption, cell):
+        code, caption_rect = real(self, texture, caption, cell)
+        drawn.append((texture.width, code, caption_rect))
+        return code, caption_rect
+
+    monkeypatch.setattr(Renderer, "_draw_qr", record)
+    return drawn
+
+
+@pytest.mark.parametrize(
+    ("state", "codes"),
+    [
+        pytest.param(HOTSPOT, 2, id="hotspot"),
+        pytest.param(
+            NetworkState(NetworkMode.CLIENT, "Atelier", "192.168.1.2"),
+            0,
+            id="client",
+        ),
+        pytest.param(NetworkState(), 0, id="unknown"),
+        pytest.param(None, 0, id="not-yet"),
+    ],
+)
+def test_e8_wlan_view_draws_its_qr_codes(
+    make_renderer, drawn_codes, state, codes
+):
+    wlan = None if state is None else wlan_page(state)
+
+    make_renderer().draw(
+        service_view(page=ServicePage.WLAN), None, None, wlan=wlan
+    )
+
+    assert len(drawn_codes) == codes
+
+
+# The longest a status gets: every line, an error and an action that wrap.
+MAX_STATUS = (
+    "Szenen: 12",
+    "Version 0.5.0",
+    "Frei: 101,2 GB",
+    "Verlorene Frames: 12345",
+    "Uhrzeit: 04.12.2026 09:05, unbestätigt",
+    "WLAN: Hotspot „Zeitmaschine“, 10.42.0.1",
+    "Recorder: meldet sich nicht (zuletzt: pausiert, Speicher knapp)",
+    "Live-Szene: aufbau-der-buehne-im-hof-mit-allen-helfern",
+    "Letzte Aufnahme: vor 59 Minuten",
+    "Frei laut Recorder: 101,2 GB",
+    LONG_ERROR,
+    "Letzte Aktion: Neue Live-Szene „Live 04.12.2026“ gestartet " * 3,
+)
+# The largest join code: a 32 byte name and a 63 character password.
+LONGEST = NetworkState(
+    NetworkMode.HOTSPOT, "Z" * 32, "192.168.100.100", "p;" * 31 + "p"
+)
+
+
+@pytest.mark.parametrize(
+    "size", [(1080, 1920), (1920, 1080)], ids=["portrait", "landscape"]
+)
+def test_e8_qr_codes_and_captions_fit_the_screen_readable(
+    make_renderer, drawn_codes, size
+):
+    view = View(service=ServiceView(lines=MAX_STATUS, page=ServicePage.WLAN))
+
+    make_renderer(size=size).draw(view, None, None, wlan=wlan_page(LONGEST))
+
+    screen = pygame.Rect((0, 0), size)
+    assert len(drawn_codes) == 2
+    for modules, code, caption in drawn_codes:
+        assert screen.contains(code) and screen.contains(caption)
+        assert code.width % modules == 0
+        assert code.width // modules >= 3
+        assert caption.top > code.bottom
+
+
+def test_e6_e8_the_wlan_view_drops_status_lines_but_not_the_camera_lines(
+    make_renderer, rendered, drawn_codes
+):
+    renderer = make_renderer(size=(1920, 1080))
+    view = View(service=ServiceView(lines=MAX_STATUS, page=ServicePage.WLAN))
+
+    renderer.draw(view, None, None, wlan=wlan_page(LONGEST))
+
+    shown = {text.split(":")[0] for text in rendered}
+    assert {"Letzte Aufnahme", "Letzter Fehler", "Letzte Aktion"} <= shown
+    # Repeated by the view itself, a second free space figure.
+    assert not {"WLAN", "Frei laut Recorder"} & shown
+    assert len(drawn_codes) == 2
+    for modules, code, _ in drawn_codes:
+        assert code.width // modules >= 3
+
+
+def test_e6_status_lines_are_wrapped_only_when_they_change(
+    make_renderer, monkeypatch
+):
+    wrapped = []
+    wrap = textwrap.wrap
+    monkeypatch.setattr(
+        textwrap,
+        "wrap",
+        lambda text, *a, **k: wrapped.append(text) or wrap(text, *a, **k),
+    )
+    renderer = make_renderer()
+
+    for lines in (STATUS, STATUS, STATUS, STATUS[:1]):
+        renderer.draw(View(service=ServiceView(lines=lines)), None, None)
+
+    assert wrapped == [*STATUS, STATUS[0]]
+
+
+def test_e8_a_qr_code_becomes_a_texture_once_per_content(
+    make_renderer, monkeypatch
+):
+    made = []
+    make_surface = pygame.surfarray.make_surface
+    monkeypatch.setattr(
+        pygame.surfarray,
+        "make_surface",
+        lambda array: made.append(array.shape) or make_surface(array),
+    )
+    renderer = make_renderer()
+    view = service_view(page=ServicePage.WLAN)
+    other = dataclasses.replace(HOTSPOT, password="neu")
+
+    for state in (HOTSPOT, HOTSPOT, HOTSPOT, other, other):
+        renderer.draw(view, None, None, wlan=wlan_page(state))
+
+    # Two codes, then only the join code changed.
+    assert len(made) == 3

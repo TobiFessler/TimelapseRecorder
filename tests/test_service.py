@@ -1,0 +1,451 @@
+"""The service mode's content off the render loop (step 5.2, 5.3): E6, E8."""
+
+import logging
+import os
+from datetime import date, datetime
+
+import numpy as np
+import pytest
+
+from zeitmaschine.app import clock_confirmed, clock_line
+from zeitmaschine.scenes import (
+    PREVIEW_FILE,
+    PREVIEW_REQUEST_FILE,
+    SCENES_DIR,
+    SceneMeta,
+    write_scene_meta,
+)
+from zeitmaschine.service import (
+    QR_QUIET_ZONE,
+    Aim,
+    NetworkMode,
+    NetworkState,
+    aim_text,
+    live_title,
+    network_line,
+    qr_code,
+    scene_titles,
+    web_url,
+    wifi_payload,
+    wlan_page,
+)
+
+HOTSPOT = NetworkState(
+    NetworkMode.HOTSPOT, "Zeitmaschine", "10.42.0.1", "geheim"
+)
+CLIENT = NetworkState(NetworkMode.CLIENT, "Atelier", "192.168.1.20")
+
+
+# --- WLAN (E8) -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("ssid", "password", "payload"),
+    [
+        pytest.param("Zeit", "abc", "WIFI:T:WPA;S:Zeit;P:abc;;", id="plain"),
+        pytest.param("a;b", "c;d", r"WIFI:T:WPA;S:a\;b;P:c\;d;;", id="semi"),
+        pytest.param("a,b", "c,d", r"WIFI:T:WPA;S:a\,b;P:c\,d;;", id="comma"),
+        pytest.param("a:b", "c:d", r"WIFI:T:WPA;S:a\:b;P:c\:d;;", id="colon"),
+        pytest.param("a\\b", "c\\", r"WIFI:T:WPA;S:a\\b;P:c\\;;", id="bslash"),
+        pytest.param('a"b', '"', r"WIFI:T:WPA;S:a\"b;P:\";;", id="quote"),
+        pytest.param("Zeit äö", "ß", "WIFI:T:WPA;S:Zeit äö;P:ß;;", id="utf8"),
+    ],
+)
+def test_e8_wifi_payload_escapes_the_special_characters(
+    ssid, password, payload
+):
+    assert wifi_payload(ssid, password) == payload
+
+
+def test_e8_the_web_interface_url_is_the_address_on_port_80():
+    assert web_url("10.42.0.1") == "http://10.42.0.1/"
+
+
+@pytest.mark.parametrize(
+    ("state", "lines", "codes"),
+    [
+        pytest.param(
+            HOTSPOT,
+            (
+                "Modus: Hotspot",
+                "Netzname: Zeitmaschine",
+                "Passwort: geheim",
+                "Adresse: http://10.42.0.1/",
+            ),
+            (
+                ("WLAN verbinden", "WIFI:T:WPA;S:Zeitmaschine;P:geheim;;"),
+                ("Webinterface öffnen", "http://10.42.0.1/"),
+            ),
+            id="hotspot",
+        ),
+        pytest.param(
+            CLIENT,
+            (
+                "Modus: Client",
+                "Netzname: Atelier",
+                "Adresse: http://192.168.1.20/",
+            ),
+            (),
+            id="client",
+        ),
+        pytest.param(
+            NetworkState(),
+            ("Modus: unbekannt", "Netzname: —", "Adresse: —"),
+            (),
+            id="unknown",
+        ),
+    ],
+)
+def test_e8_wlan_view_shows_qr_codes_only_in_hotspot_mode(state, lines, codes):
+    page = wlan_page(state)
+
+    assert page.lines == lines
+    assert tuple((code.caption, code.payload) for code in page.codes) == codes
+
+
+def test_e8_a_qr_code_has_dark_modules_inside_a_light_quiet_zone():
+    modules = qr_code("x", "http://10.42.0.1/").modules
+
+    inner = modules[QR_QUIET_ZONE:-QR_QUIET_ZONE, QR_QUIET_ZONE:-QR_QUIET_ZONE]
+    assert inner.any() and not inner.all()
+    assert modules.sum() == inner.sum()
+
+
+@pytest.mark.parametrize(
+    ("state", "line"),
+    [
+        pytest.param(
+            HOTSPOT, "WLAN: Hotspot „Zeitmaschine“, 10.42.0.1", id="hotspot"
+        ),
+        pytest.param(
+            CLIENT, "WLAN: Client „Atelier“, 192.168.1.20", id="client"
+        ),
+        pytest.param(NetworkState(), "WLAN: unbekannt, —", id="unknown"),
+    ],
+)
+def test_e6_status_line_shows_wlan_mode_and_address(state, line):
+    assert network_line(state) == line
+
+
+# --- Clock and new live scene (E6, L9) -------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "status_age_s", "confirmed"),
+    [
+        pytest.param({"clock_confirmed": True}, 10.0, True, id="confirmed"),
+        pytest.param({"clock_confirmed": False}, 10.0, False, id="not"),
+        pytest.param({"clock_confirmed": "yes"}, 10.0, False, id="garbage"),
+        pytest.param(
+            {"last_capture_wall_confirmed": True},
+            10.0,
+            False,
+            id="a-capture-alone-does-not-count",
+        ),
+        pytest.param(None, None, False, id="no-status"),
+        pytest.param({"clock_confirmed": True}, 181.0, False, id="stale"),
+    ],
+)
+def test_l9_the_clock_counts_as_confirmed_only_by_a_fresh_recorder(
+    status, status_age_s, confirmed
+):
+    assert clock_confirmed(status, status_age_s) is confirmed
+
+
+@pytest.mark.parametrize(
+    ("confirmed", "line"),
+    [
+        pytest.param(True, "Uhrzeit: 04.12.2026 09:05, bestätigt", id="yes"),
+        pytest.param(False, "Uhrzeit: 04.12.2026 09:05, unbestätigt", id="no"),
+    ],
+)
+def test_e6_status_line_shows_the_time_and_whether_it_is_confirmed(
+    confirmed, line
+):
+    assert clock_line(datetime(2026, 12, 4, 9, 5), confirmed) == line
+
+
+@pytest.mark.parametrize(
+    ("confirmed", "titles", "title"),
+    [
+        pytest.param(True, ["Live 4"], "Live 04.12.2026", id="confirmed-date"),
+        pytest.param(False, [], "Live 1", id="first-number"),
+        pytest.param(
+            False,
+            ["Live 1", "Live 3", "Wolken", "Live 04.12.2026"],
+            "Live 4",
+            id="after-the-highest",
+        ),
+        pytest.param(
+            False,
+            ["Live", "Live 2b", "Lives 9", "live 7", "Live 10 neu"],
+            "Live 1",
+            id="only-live-and-a-number-count",
+        ),
+        pytest.param(False, ["Live \u0663"], "Live 1", id="only-ascii-digits"),
+    ],
+)
+def test_e6_new_live_scene_title_is_the_date_or_a_running_number(
+    confirmed, titles, title
+):
+    assert live_title(confirmed, date(2026, 12, 4), titles) == title
+
+
+def test_e6_the_running_number_counts_hidden_scenes_not_dot_folders(
+    tmp_path,
+):
+    for slug, title, hidden in (
+        ("live-2", "Live 2", True),
+        ("wolken", "Wolken", False),
+        (".trash-x", "Live 9", False),
+    ):
+        scene_dir = tmp_path / SCENES_DIR / slug
+        scene_dir.mkdir(parents=True)
+        write_scene_meta(
+            scene_dir, SceneMeta(title, False, 30.0, hidden=hidden)
+        )
+    (tmp_path / SCENES_DIR / "broken").mkdir()
+
+    assert scene_titles(tmp_path) == ["Live 2", "Wolken"]
+
+
+# --- Kamera ausrichten (E6) ------------------------------------------------
+
+
+class FakeClocks:
+    """The monotonic and the system clock, set by hand."""
+
+    def __init__(self):
+        self.mono = 500.0
+        self.now = 1_000_000.0
+
+    def monotonic(self):
+        """The fake monotonic clock."""
+        return self.mono
+
+    def wall(self):
+        """The fake system clock."""
+        return self.now
+
+    def advance(self, seconds):
+        """Let time pass on both clocks."""
+        self.mono += seconds
+        self.now += seconds
+
+
+def fake_decode(data):
+    """A 2 x 2 picture filled with the file's first byte."""
+    return np.full((2, 2, 3), data[0], np.uint8), 1.0
+
+
+@pytest.fixture(name="wall")
+def fixture_wall():
+    """Hand-set clocks."""
+    return FakeClocks()
+
+
+@pytest.fixture(name="aim")
+def fixture_aim(tmp_path, wall):
+    """The aim view's background side on an empty data folder."""
+    return Aim(tmp_path, fake_decode, wall.monotonic, wall.wall)
+
+
+def write_preview(data_dir, level, mtime):
+    """A fake preview.jpg of one byte value, stamped mtime."""
+    path = data_dir / PREVIEW_FILE
+    path.write_bytes(bytes([level]))
+    os.utime(path, (mtime, mtime))
+
+
+def test_e6_aim_touches_the_request_while_open_and_not_after_stop(
+    aim, tmp_path
+):
+    request = tmp_path / PREVIEW_REQUEST_FILE
+    assert aim.update() is None
+    assert not request.exists()
+
+    aim.start()
+    aim.update()
+    os.utime(request, (0, 0))
+    aim.update()
+    touched = request.stat().st_mtime
+    aim.stop()
+    os.utime(request, (0, 0))
+
+    assert aim.update() is None
+    assert touched > 0
+    assert request.stat().st_mtime == 0
+
+
+def test_e6_aim_shows_the_newest_preview(aim, tmp_path, wall):
+    aim.start()
+    write_preview(tmp_path, 10, wall.now)
+    first = aim.update().frame
+    write_preview(tmp_path, 20, wall.now + 1)
+    wall.advance(1)
+
+    second = aim.update().frame
+
+    assert first.pixels[0, 0, 0] == 10
+    assert second.pixels[0, 0, 0] == 20
+    assert aim.update().frame is second  # decoded once per new picture
+
+
+@pytest.mark.parametrize(
+    ("age_s", "expected"),
+    [
+        pytest.param(1.0, (False, "Kamerabild vor 1 Sekunde"), id="fresh"),
+        pytest.param(5.0, (False, "Kamerabild vor 5 Sekunden"), id="at-5-s"),
+        pytest.param(
+            7.0,
+            (
+                True,
+                "Veraltet: Bild vor 7 Sekunden – der Recorder antwortet nicht",
+            ),
+            id="stale",
+        ),
+    ],
+)
+def test_e6_aim_marks_a_picture_older_than_5_s_stale(
+    aim, tmp_path, wall, age_s, expected
+):
+    write_preview(tmp_path, 10, wall.now)
+    aim.start()
+    wall.advance(age_s)
+
+    picture = aim.update()
+
+    assert (picture.stale, picture.text) == expected
+
+
+def jump(wall, seconds):
+    """The system clock alone is set, as network time does."""
+    wall.now += seconds
+
+
+def write_at(offset_s):
+    """A new preview stamped offset_s from the system clock."""
+    return lambda wall, data_dir: write_preview(
+        data_dir, 20, wall.now + offset_s
+    )
+
+
+def jump_by(seconds):
+    """The system clock alone is set, as network time does."""
+    return lambda wall, _: jump(wall, seconds)
+
+
+# Steps: a number lets that many seconds pass on both clocks.
+@pytest.mark.parametrize(
+    ("steps", "expected"),
+    [
+        pytest.param(
+            [write_at(3600)],
+            (False, "Kamerabild vor 1 Sekunde"),
+            id="ahead-of-the-clock-is-new",
+        ),
+        pytest.param(
+            [write_at(3600), 7],
+            (
+                True,
+                "Veraltet: Bild vor 7 Sekunden – der Recorder antwortet nicht",
+            ),
+            id="ahead-of-the-clock-ages",
+        ),
+        pytest.param(
+            [write_at(0), 3, write_at(-3600)],
+            (False, "Kamerabild vor 1 Sekunde"),
+            id="mtime-going-back-is-new",
+        ),
+        pytest.param(
+            [write_at(0), 2, jump_by(3600), 2],
+            (False, "Kamerabild vor 4 Sekunden"),
+            id="clock-jumps-ahead-unchanged",
+        ),
+        pytest.param(
+            [write_at(0), 2, jump_by(-3600), 4],
+            (
+                True,
+                "Veraltet: Bild vor 6 Sekunden – der Recorder antwortet nicht",
+            ),
+            id="clock-set-back-unchanged",
+        ),
+    ],
+)
+def test_e6_aim_ages_the_picture_on_the_monotonic_clock(
+    aim, tmp_path, wall, steps, expected
+):
+    aim.start()
+    for step in steps:
+        if callable(step):
+            step(wall, tmp_path)
+        else:
+            wall.advance(step)
+        aim.update()
+
+    picture = aim.update()
+
+    assert (picture.stale, picture.text) == expected
+
+
+@pytest.mark.parametrize("jump_s", [3600, -3600])
+def test_e6_aim_waits_on_the_monotonic_clock(aim, wall, jump_s):
+    aim.start()
+    jump(wall, jump_s)
+
+    assert aim.update().text == "Kein Kamerabild – warte auf den Recorder"
+
+
+@pytest.mark.parametrize(
+    ("age_s", "waited_s", "text"),
+    [
+        pytest.param(
+            None, 1.0, "Kein Kamerabild – warte auf den Recorder", id="asking"
+        ),
+        pytest.param(
+            None,
+            6.0,
+            "Kein Kamerabild – der Recorder antwortet nicht",
+            id="no-answer",
+        ),
+        pytest.param(
+            3600.0,
+            1.0,
+            "Veraltet: Bild vor 60 Minuten – warte auf den Recorder",
+            id="old-picture-at-the-start",
+        ),
+    ],
+)
+def test_e6_aim_says_why_there_is_no_current_picture(age_s, waited_s, text):
+    assert aim_text(age_s, waited_s) == text
+
+
+def test_e6_aim_writes_nothing_but_the_request(aim, tmp_path, wall):
+    write_preview(tmp_path, 10, wall.now)
+    aim.start()
+    for _ in range(3):
+        aim.update()
+        wall.advance(1)
+    aim.stop()
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        PREVIEW_REQUEST_FILE,
+        PREVIEW_FILE,
+    ]
+
+
+def test_e6_aim_logs_an_unreadable_preview_once_and_goes_on(
+    tmp_path, wall, caplog
+):
+    def broken(_):
+        raise ValueError("not a JPEG")
+
+    aim = Aim(tmp_path, broken, wall.monotonic, wall.wall)
+    write_preview(tmp_path, 10, wall.now)
+    aim.start()
+
+    with caplog.at_level(logging.WARNING, logger="zeitmaschine.service"):
+        pictures = [aim.update() for _ in range(3)]
+
+    assert [p.frame for p in pictures] == [None] * 3
+    assert caplog.text.count("not a JPEG") == 1

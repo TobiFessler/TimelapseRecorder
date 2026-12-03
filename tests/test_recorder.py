@@ -7,6 +7,7 @@ import errno
 import fcntl
 import json
 import logging
+import math
 import os
 import signal
 import subprocess
@@ -18,17 +19,19 @@ import numpy as np
 import pytest
 import simplejpeg
 
-from zeitmaschine import recorder
+from zeitmaschine import recorder, scenes
 from zeitmaschine.__main__ import main
 from zeitmaschine.camera import FakeCamera
 from zeitmaschine.config import Config
 from zeitmaschine.recorder import (
+    CLOCK_CHECK_S,
     IDLE_RECHECK_S,
     META_LOCK,
     PREVIEW_WINDOW_S,
     RECORDER_LOCK,
     STATUS_FILE,
     STATUS_REWRITE_S,
+    TIMEDATECTL_TIMEOUT_S,
     Recorder,
     clock_confirmed,
     lock_file,
@@ -36,7 +39,6 @@ from zeitmaschine.recorder import (
     read_last_stamp,
     record,
     serve,
-    slugify,
 )
 from zeitmaschine.recording_clock import MIN_RESTART_STEP_S
 from zeitmaschine.scenes import (
@@ -50,7 +52,7 @@ from zeitmaschine.scenes import (
     SceneMeta,
 )
 from zeitmaschine.scenes import next_index as next_free_index
-from zeitmaschine.scenes import read_scene_meta, write_scene_meta
+from zeitmaschine.scenes import read_scene_meta, slugify, write_scene_meta
 
 MB = 1024 * 1024
 START = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=2)))
@@ -140,7 +142,7 @@ def test_l1_a_crash_during_scene_new_never_leaves_two_live_scenes(
     tmp_path, monkeypatch, crash_at
 ):
     new_scene(tmp_path, "Alt")
-    real_write = recorder.write_scene_meta
+    real_write = scenes.write_scene_meta
     writes = []
 
     def crashing_write(scene_dir, scene_meta):
@@ -149,7 +151,7 @@ def test_l1_a_crash_during_scene_new_never_leaves_two_live_scenes(
             raise Crash
         real_write(scene_dir, scene_meta)
 
-    monkeypatch.setattr(recorder, "write_scene_meta", crashing_write)
+    monkeypatch.setattr(scenes, "write_scene_meta", crashing_write)
     with pytest.raises(Crash):
         new_scene(tmp_path, "Neu")
 
@@ -299,12 +301,12 @@ def test_a_long_interval_does_not_delay_noticing_a_new_live_scene(
 ):
     new_scene(tmp_path, "Langsam", interval_s=3600)
     rec = Recorder(tmp_path, FakeCamera(), machine=machine)
-    waits, scenes = [], []
+    waits, started = [], []
 
     def wait(delay):
         waits.append(delay)
-        if not scenes:
-            scenes.append(new_scene(tmp_path, "Neu", interval_s=3600))
+        if not started:
+            started.append(new_scene(tmp_path, "Neu", interval_s=3600))
         else:
             rec.stop()
         machine.advance(delay)
@@ -312,7 +314,7 @@ def test_a_long_interval_does_not_delay_noticing_a_new_live_scene(
     rec.run(wait)
 
     assert waits == [IDLE_RECHECK_S] * 2
-    assert len(frames(tmp_path, scenes[0])) == 1
+    assert len(frames(tmp_path, started[0])) == 1
 
 
 def test_a_live_scene_without_frames_csv_gets_one_and_its_frames(
@@ -355,6 +357,7 @@ def test_status_reports_capture_camera_and_disk(tmp_path, machine):
         "last_error": None,
         "last_error_wall": None,
         "free_disk_mb": 10_000,
+        "clock_confirmed": True,
         "camera_backend": "fake",
         "camera_width": 64,
         "camera_height": 48,
@@ -772,6 +775,111 @@ class SyncingMachine(FakeMachine):
         answer = self.confirmed
         self.confirmed, self.wall = True, START
         return answer
+
+
+def no_capture(tmp_path, machine, situation):
+    """A recorder that cannot capture, for the reason named."""
+    camera = FakeCamera()
+    if situation != "no live scene":
+        new_scene(tmp_path, "Live", interval_s=10)
+    if situation == "camera unplugged":
+        camera.unplugged = True
+    if situation == "disk low":
+        machine.free = 0
+    return Recorder(tmp_path, camera, machine=machine)
+
+
+@pytest.mark.parametrize(
+    "situation", ["no live scene", "camera unplugged", "disk low"]
+)
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_l9_status_reports_the_clock_without_captures(
+    tmp_path, machine, situation, confirmed
+):
+    rec = no_capture(tmp_path, machine, situation)
+    machine.confirmed = confirmed
+
+    rec.tick()
+
+    assert status(tmp_path)["last_capture_wall_confirmed"] is None
+    assert status(tmp_path)["clock_confirmed"] is confirmed
+
+
+class CountingMachine(FakeMachine):
+    """Counts the clock checks, each a timedatectl process on the Pi."""
+
+    def __init__(self):
+        super().__init__()
+        self.checks = 0
+
+    def clock_confirmed(self):
+        self.checks += 1
+        return super().clock_confirmed()
+
+
+def test_l9_the_clock_is_checked_every_clock_check_period_not_every_tick(
+    tmp_path,
+):
+    machine = CountingMachine()
+    rec = no_capture(tmp_path, machine, "no live scene")
+    machine.confirmed = False
+    rec.tick()
+    machine.confirmed = True  # network time arrives
+    seen = []
+    for _ in range(int(CLOCK_CHECK_S)):
+        machine.advance(1)
+        rec.tick()
+        seen.append(status(tmp_path)["clock_confirmed"])
+
+    assert machine.checks == 2
+    assert seen[-1] is True
+
+
+class HangingClockMachine(FakeMachine):
+    """timedatectl hangs until its timeout on every call."""
+
+    def clock_confirmed(self):
+        self.advance(TIMEDATECTL_TIMEOUT_S)
+        return super().clock_confirmed()
+
+
+@pytest.mark.parametrize("interval_s", [12, 14, 60])
+def test_l9_a_hanging_clock_check_never_delays_a_capture(
+    tmp_path, monkeypatch, interval_s
+):
+    def run_an_hour(data_dir):
+        machine = HangingClockMachine()
+        scene = new_scene(data_dir, "Live", interval_s=interval_s)
+        rec = Recorder(data_dir, FakeCamera(), machine=machine)
+        end = machine.mono + 3600
+
+        def wait(seconds):
+            machine.advance(seconds)
+            if machine.mono >= end:
+                rec.stop()
+
+        rec.run(wait)
+        return [(f.index, f.elapsed_s) for f in frames(data_dir, scene)]
+
+    checked = run_an_hour(tmp_path / "a")
+    # Only the checks at the captures are left.
+    monkeypatch.setattr(recorder, "CLOCK_CHECK_S", math.inf)
+
+    assert checked == run_an_hour(tmp_path / "b")
+
+
+def test_l9_a_pause_with_short_waits_still_checks_the_clock(tmp_path):
+    machine = CountingMachine()
+    new_scene(tmp_path, "Live", interval_s=1)
+    machine.free = 0  # disk low: no captures, a wait of 1 s
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    machine.confirmed = False
+    tick_and_wait(rec, machine, 1)
+    machine.confirmed = True  # network time arrives
+
+    tick_and_wait(rec, machine, int(2 * CLOCK_CHECK_S))
+
+    assert status(tmp_path)["clock_confirmed"] is True
 
 
 def test_l9_a_clock_sync_during_capture_never_marks_a_stale_wall_confirmed(

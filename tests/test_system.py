@@ -49,6 +49,11 @@ def fixture_systemctl(monkeypatch):
             ["poweroff"],
             id="e6-shutdown",
         ),
+        pytest.param(
+            lambda: system.linux_actions().reboot(),
+            ["reboot"],
+            id="e6-reboot",
+        ),
     ],
 )
 def test_e6_e7_an_action_runs_systemctl_without_a_password(

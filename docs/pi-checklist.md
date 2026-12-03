@@ -83,7 +83,7 @@ allem: [README](../README.md).
 
 - [ ] Esc auf einer USB-Tastatur → Desktop. Recorder läuft weiter
       (`./zm status`).
-- [ ] Servicemodus (|◀+▶| 5 s), dann ▶▶ 5 s → Desktop.
+- [ ] Servicemodus (|◀+▶| 5 s), „Desktop“, „Ja“ → Desktop.
 - [ ] Auf dem Desktop: |◀+▶| 5 s → Zeitmaschine.
 - [ ] Auf dem Desktop: Symbol „Zeitmaschine starten“ → Zeitmaschine. Fragt
       pcmanfm, ob er dem Starter vertrauen soll? Ergebnis: _offen_
@@ -102,11 +102,27 @@ allem: [README](../README.md).
 
 ### Servicemodus und Herunterfahren
 
+- [ ] Nach 1 s Halten erscheint der Ring „Servicemodus – weiter halten“;
+      wer vorher loslässt, sieht nichts.
 - [ ] Servicemodus zeigt Version, Szenen, freien Speicher, verlorene
-      Frames, Netzwerkadresse, Kamera.
-- [ ] ▶/❚❚ 5 s im Servicemodus fährt herunter, auch bei offener
+      Frames, Uhrzeit (bestätigt/unbestätigt), WLAN-Modus und Adresse,
+      Recorder und Kamera; alle Zeilen passen auf den Bildschirm.
+- [ ] Menü: ◀◀/▶▶ wählen, ▶/❚❚ öffnet, |◀ oder ▶| schließt; 30 s ohne
+      Eingabe schließt.
+- [ ] Kamera ausrichten: Bild etwa einmal pro Sekunde neu, die Aufnahme
+      läuft weiter (`frames.csv` wächst im Takt); nach dem Schließen
+      endet die Vorschau binnen 10 s (`preview_active` in
+      `recorder-status.json`). Recorder gestoppt → nach 5 s Hinweis und
+      Bernstein-Rahmen.
+- [ ] Tastentest zeigt jede Taste mit Namen und schließt nach 5 s Ruhe.
+- [ ] Neue Live-Szene: startet sofort; Titel „Live“ mit Datum bei
+      bestätigter Uhr, sonst „Live N“.
+- [ ] „Herunterfahren“ → „Ja“ fährt herunter, auch bei offener
       SSH-Verbindung (polkit ohne Sitzung). Kein Inhibitor blockiert
       (`systemd-inhibit --list` vorher ansehen).
+- [ ] „Pi neu starten“ → „Ja“ startet neu, ohne Passwortabfrage.
+- [ ] WLAN, Hotspot an/aus, WLAN-Passwort neu: Punkte folgen mit Schritt
+      5.4.
 
 ### Update und Rollback
 

@@ -18,10 +18,22 @@ from pygame._sdl2 import video
 
 from zeitmaschine.frames import Frame
 from zeitmaschine.scenes import Crop
+from zeitmaschine.service import (
+    KEY_TEST_EMPTY,
+    KEY_TEST_HINT,
+    KEY_TEST_TITLE,
+    OPENING_TEXT,
+    WLAN_VIEW_DROPS,
+    AimPicture,
+    QrCode,
+    WlanPage,
+)
 from zeitmaschine.view import (
     TITLE,
     Overlay,
     PreviewCard,
+    ServiceDialog,
+    ServicePage,
     ServiceView,
     Symbol,
     View,
@@ -57,10 +69,35 @@ _LINE_GAP = 0.6  # between card lines, in units of the small text height
 # A long service line (an error with a path) wraps, but may not push the
 # lines below it off the screen.
 _SERVICE_MAX_LINES = 3
+# Line steps, in units of the text height; dense enough that status and
+# menu fit one portrait screen.
+_SERVICE_LINE_STEP = 1.15
+_ROW_HEIGHT = 1.4  # menu rows and dialog buttons
+_HIGHLIGHT_ALPHA = 0.2
+_MARKER_WIDTH = 0.012  # amber mark of the selection, of the logical width
+_UNSELECTED_ALPHA = 0.7
+_SCREEN_DIM = 0.6  # behind the opening ring and the status over a picture
+_DIALOG_DARKNESS = 0.92
+_RING_RADIUS = 0.12  # of the logical width
+_RING_WIDTH = 0.18  # of the ring's radius
+_RING_STEPS = 72
+_RING_TRACK_ALPHA = 0.3
+_STALE_BORDER = 0.02  # amber frame of a stale camera picture, of the width
+_QR_GAP = 0.05  # between two QR codes, of the logical width
+# Fewer screen pixels per module and a phone a step away struggles to
+# read a code; the WLAN view then shows fewer status lines (see
+# _status_room).
+_QR_MIN_MODULE_PX = 3
+_WLAN_LINE_STEP = 1.3  # in units of the text height
+
+# IBM Plex has no ◀ ▶ ❚ (they come out as boxes); the key test names the
+# buttons with them, so they are drawn as ASCII look-alikes.
+_GLYPH_FALLBACK = str.maketrans("◀▶❚", "<>|")
 
 # Text textures kept, least recently used dropped first: at full speed
-# the time label changes every refresh.
-_TEXT_CACHE_SIZE = 32
+# the time label changes every refresh, and a service screen shows some
+# forty texts at once.
+_TEXT_CACHE_SIZE = 64
 
 
 @dataclass(frozen=True)
@@ -112,6 +149,11 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self._frame: Frame | None = None
         self._frame_texture: video.Texture | None = None
         self._texts: OrderedDict[tuple[str, str], video.Texture] = OrderedDict()
+        # The QR codes on screen, by payload.
+        self._qr_textures: dict[str, video.Texture] = {}
+        # The status lines last wrapped and the parts of each: they change
+        # at most every few seconds, but are drawn every refresh.
+        self._wrapped: tuple[tuple[str, ...], list[list[str]]] = ((), [])
         logger.info(
             "display %dx%d, rotation %d, frame rotation %d, fullscreen %s",
             width,
@@ -121,14 +163,26 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             config.fullscreen,
         )
 
-    def draw(self, view: View, frame: Frame | None, crop: Crop | None) -> None:
-        """Draw the view into the back buffer; frame and crop of its scene."""
+    def draw(
+        self,
+        view: View,
+        frame: Frame | None,
+        crop: Crop | None,
+        *,
+        aim: AimPicture | None = None,
+        wlan: WlanPage | None = None,
+    ) -> None:
+        """Draw the view into the back buffer; frame and crop of its scene.
+
+        aim and wlan are the content of those service views, None until
+        the background thread made it.
+        """
         renderer = self._renderer
         renderer.target = self._canvas
         renderer.draw_color = BLACK
         renderer.clear()
         if view.service is not None:
-            self._draw_service(view.service)
+            self._draw_service(view.service, aim, wlan)
         elif view.empty:
             width, height = self._logical
             self._text("title", TITLE, 1.0, center=(width / 2, height / 2))
@@ -143,6 +197,8 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 self._draw_overlay(view.overlay)
         if view.paused and view.service is None:
             self._draw_pause_corner()
+        if view.service_opening is not None:
+            self._draw_opening(view.service_opening)
         renderer.target = None
         renderer.draw_color = BLACK
         renderer.clear()
@@ -169,6 +225,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
     def close(self) -> None:
         """Free the textures, the GPU renderer and the window."""
         self._texts.clear()
+        self._qr_textures.clear()
         self._frame = None
         self._frame_texture = None
         # Textures before their renderer, the renderer before its window.
@@ -308,21 +365,336 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self._pause(x + shadow, y + shadow, size, BLACK, _SHADOW_ALPHA)
         self._pause(x, y, size, OFF_WHITE, 1.0)
 
-    def _draw_service(self, service: ServiceView) -> None:
+    def _draw_service(
+        self,
+        service: ServiceView,
+        aim: AimPicture | None,
+        wlan: WlanPage | None,
+    ) -> None:
+        """E6: status lines on top, below them the menu, a dialog over it
+        or a view in its place."""
+        wrapped = self._status_parts(service.lines)
+        parts = [part for line in wrapped for part in line]
+        if service.page is ServicePage.AIM:
+            self._draw_aim(parts, aim)
+            return
+        if service.page is ServicePage.WLAN and wlan and wlan.codes:
+            parts = self._wlan_status(service.lines, wrapped, wlan)
+        top = self._draw_status(parts)
+        top += self._logical[0] * _MARGIN
+        if service.page is ServicePage.KEY_TEST:
+            self._draw_key_test(service.keys, top)
+        elif service.page is ServicePage.WLAN:
+            self._draw_wlan(wlan, top)
+        else:
+            self._draw_menu(service.entries, service.selected, top)
+            if service.dialog is not None:
+                self._draw_dialog(service.dialog)
+
+    def _status_parts(self, lines: tuple[str, ...]) -> list[list[str]]:
+        """Each status line wrapped; the width never changes, so the
+        lines alone decide."""
+        if self._wrapped[0] != lines:
+            self._wrapped = (
+                lines,
+                [self._wrap("small", line) for line in lines],
+            )
+        return self._wrapped[1]
+
+    def _status_step(self) -> float:
+        return self._fonts["small"].get_height() * _SERVICE_LINE_STEP
+
+    def _draw_status(self, parts: list[str], dim: bool = False) -> float:
+        """The wrapped status lines from the top; returns where they end.
+
+        dim darkens the screen behind them, for a picture under them.
+        """
         width, _ = self._logical
         margin = width * _MARGIN
+        step = self._status_step()
+        if dim:
+            self._fill(
+                (0, 0, width, 2 * margin + len(parts) * step),
+                BLACK,
+                _SCREEN_DIM,
+            )
         top = margin
-        # The small font is monospaced, so a character count is a width.
-        columns = int((width - 2 * margin) / self._fonts["small"].size("0")[0])
-        for line in service.lines:
-            for part in textwrap.wrap(
-                line,
-                max(columns, 1),
-                max_lines=_SERVICE_MAX_LINES,
-                placeholder=" …",
+        for part in parts:
+            self._text("small", part, 1.0, topleft=(margin, top))
+            top += step
+        return top
+
+    def _wrap(self, style: str, text: str) -> list[str]:
+        """text cut into lines within the margins, at most
+        _SERVICE_MAX_LINES; for the monospaced styles."""
+        width = self._logical[0] * (1 - 2 * _MARGIN)
+        # A character count is a width in a monospaced font.
+        columns = int(width / self._fonts[style].size("0")[0])
+        return textwrap.wrap(
+            text,
+            max(columns, 1),
+            max_lines=_SERVICE_MAX_LINES,
+            placeholder=" …",
+        )
+
+    def _draw_menu(
+        self, entries: tuple[str, ...], selected: int, top: float
+    ) -> None:
+        width, _ = self._logical
+        margin = width * _MARGIN
+        row_h = self._fonts["time"].get_height() * _ROW_HEIGHT
+        for index, entry in enumerate(entries):
+            row = (margin, top, width - 2 * margin, row_h)
+            self._choice(row, entry, index == selected, left=margin / 2)
+            top += row_h
+
+    def _draw_dialog(self, dialog: ServiceDialog) -> None:
+        """The question in a box in the middle, its buttons below it."""
+        width, height = self._logical
+        pad = width * _MARGIN / 2
+        question = self._text_texture("description", dialog.question)
+        button_h = self._fonts["time"].get_height() * _ROW_HEIGHT
+        box_h = question.height + button_h + 3 * pad
+        box_y = (height - box_h) / 2
+        box = (pad, box_y, width - 2 * pad, box_h)
+        self._fill(box, BLACK, _DIALOG_DARKNESS)
+        self._outline(box, 1.0)
+        self._blit(question, 1.0, midtop=(width / 2, box_y + pad))
+        row = (2 * pad, box_y + 2 * pad + question.height, width - 4 * pad)
+        self._draw_buttons(dialog, row, button_h, pad)
+
+    def _draw_buttons(
+        self,
+        dialog: ServiceDialog,
+        row: tuple[float, float, float],
+        height: float,
+        gap: float,
+    ) -> None:
+        """Side by side across row (left, top, width)."""
+        left, top, row_w = row
+        count = len(dialog.buttons)
+        button_w = (row_w - (count - 1) * gap) / count
+        for index, label in enumerate(dialog.buttons):
+            button = (left + index * (button_w + gap), top, button_w, height)
+            selected = index == dialog.selected
+            if not selected:
+                self._outline(button, _UNSELECTED_ALPHA)
+            self._choice(button, label, selected)
+
+    def _draw_key_test(self, keys: tuple[str, ...], top: float) -> None:
+        width, _ = self._logical
+        margin = width * _MARGIN
+        rect = self._text("title", KEY_TEST_TITLE, 1.0, midtop=(width / 2, top))
+        rect = self._text(
+            "small", KEY_TEST_HINT, 1.0, midtop=(width / 2, rect.bottom)
+        )
+        top = rect.bottom + margin
+        row_h = self._fonts["time"].get_height() * _ROW_HEIGHT
+        if not keys:
+            self._text("time", KEY_TEST_EMPTY, 1.0, midtop=(width / 2, top))
+        for index, name in enumerate(keys):
+            row = (margin, top, width - 2 * margin, row_h)
+            self._choice(row, name, index == len(keys) - 1)  # newest lit
+            top += row_h
+
+    def _draw_aim(self, parts: list[str], aim: AimPicture | None) -> None:
+        """E6: the camera picture fills the screen, the status over it
+        darkened; its age or why there is none at the bottom."""
+        width, height = self._logical
+        margin = width * _MARGIN
+        if aim is not None and aim.frame is not None:
+            self._draw_frame(aim.frame, Crop())
+        if aim is not None and aim.stale:
+            border = width * _STALE_BORDER
+            for rect in (
+                (0, 0, width, border),
+                (0, height - border, width, border),
+                (0, 0, border, height),
+                (width - border, 0, border, height),
             ):
-                rect = self._text("small", part, 1.0, topleft=(margin, top))
-                top = rect.bottom + rect.height * 0.3
+                self._fill(rect, AMBER, 1.0)
+        self._draw_status(parts, dim=True)
+        if aim is None:
+            return
+        textures = [
+            self._text_texture("time", part)
+            for part in self._wrap("time", aim.text)
+        ]
+        band_h = sum(texture.height for texture in textures) + 2 * margin
+        top = height - band_h
+        self._fill((0, top, width, band_h), BLACK, _SCREEN_DIM)
+        top += margin
+        for texture in textures:
+            self._blit(texture, 1.0, midtop=(width / 2, top))
+            top += texture.height
+
+    def _wlan_status(
+        self,
+        lines: tuple[str, ...],
+        wrapped: list[list[str]],
+        wlan: WlanPage,
+    ) -> list[str]:
+        """The status parts the WLAN view has room for: whole lines are
+        dropped in the order of WLAN_VIEW_DROPS, so the camera lines stay
+        longest; a line it does not name only if all those are gone."""
+        room = self._status_room(wlan)
+        kept = list(zip(lines, wrapped))
+        for start in WLAN_VIEW_DROPS:
+            if sum(len(parts) for _, parts in kept) <= room:
+                break
+            kept = [line for line in kept if not line[0].startswith(start)]
+        return [part for _, parts in kept for part in parts][:room]
+
+    def _status_room(self, wlan: WlanPage) -> int:
+        """How many status parts leave the QR codes _QR_MIN_MODULE_PX per
+        module in the height (E8): the codes must stay readable, and the
+        status above repeats what the menu screen shows anyway."""
+        modules = max(code.modules.shape[0] for code in wlan.codes)
+        margin = self._logical[0] * _MARGIN
+        # The status's margins above and below, as _draw_service has them.
+        free = self._qr_bottom() - self._wlan_text_height(wlan) - 2 * margin
+        free -= modules * _QR_MIN_MODULE_PX
+        return max(0, int(free // self._status_step()))
+
+    def _wlan_text_height(self, wlan: WlanPage) -> float:
+        """From the top of the WLAN lines to the top of the codes."""
+        line_step = self._fonts["time"].get_height() * _WLAN_LINE_STEP
+        return len(wlan.lines) * line_step + self._logical[0] * _MARGIN
+
+    def _qr_bottom(self) -> float:
+        """Where the codes must end, so their captions fit below them."""
+        margin = self._logical[0] * _MARGIN
+        caption_h = margin / 3 + self._fonts["small"].get_height()
+        return self._logical[1] - margin / 2 - caption_h
+
+    def _draw_wlan(self, wlan: WlanPage | None, top: float) -> None:
+        """E8: mode, name, address (and password); the QR codes below."""
+        if wlan is None:
+            return
+        width, _ = self._logical
+        margin = width * _MARGIN
+        self._draw_wlan_lines(wlan.lines, top)
+        top += self._wlan_text_height(wlan)
+        gap = width * _QR_GAP
+        count = max(len(wlan.codes), 1)
+        cell = (width - 2 * margin - (count - 1) * gap) / count
+        side = min(cell, self._qr_bottom() - top)
+        textures = {}
+        for index, code in enumerate(wlan.codes):
+            texture = self._qr_textures.get(code.payload) or self._qr(code)
+            textures[code.payload] = texture
+            left = margin + index * (cell + gap)
+            self._draw_qr(texture, code.caption, (left, top, cell, side))
+        self._qr_textures = textures
+
+    def _draw_wlan_lines(self, lines: tuple[str, ...], top: float) -> None:
+        margin = self._logical[0] * _MARGIN
+        step = self._fonts["time"].get_height() * _WLAN_LINE_STEP
+        for index, line in enumerate(lines):
+            self._text("time", line, 1.0, topleft=(margin, top + index * step))
+
+    def _draw_qr(
+        self,
+        texture: video.Texture,
+        caption: str,
+        cell: tuple[float, float, float, float],
+    ) -> tuple[pygame.Rect, pygame.Rect]:
+        """A code centred atop cell (left, top, width, height), its caption
+        under the cell; returns the rects of both."""
+        left, top, width, height = cell
+        # Whole screen pixels per module keep the code sharp.
+        size = max(1, int(min(width, height) // texture.width)) * texture.width
+        code = pygame.Rect(left + (width - size) / 2, top, size, size)
+        texture.draw(dstrect=code)
+        # Under the cell, so captions under codes of other sizes line up.
+        caption_top = top + height + self._logical[0] * _MARGIN / 3
+        return code, self._text(
+            "small", caption, 1.0, midtop=(left + width / 2, caption_top)
+        )
+
+    def _qr(self, code: QrCode) -> video.Texture:
+        """A texture of one pixel per module, made once per payload."""
+        # Dark modules on off-white, as the quiet zone needs light.
+        pixels = np.where(code.modules[..., None], BLACK, OFF_WHITE)
+        surface = pygame.surfarray.make_surface(
+            pixels.astype(np.uint8).swapaxes(0, 1)
+        )
+        texture = video.Texture(
+            self._renderer,
+            surface.get_size(),
+            scale_quality=video.SCALEQUALITY_NEAREST,
+        )
+        texture.update(surface)
+        return texture
+
+    def _draw_opening(self, progress: float) -> None:
+        """E6: a ring fills while the scene buttons are held on."""
+        width, height = self._logical
+        margin = width * _MARGIN
+        self._fill((0, 0, width, height), BLACK, _SCREEN_DIM)
+        radius = width * _RING_RADIUS
+        centre = (width / 2, height / 2 - radius)
+        self._ring(centre, radius, 1.0, _RING_TRACK_ALPHA)
+        self._ring(centre, radius, min(max(progress, 0.0), 1.0), 1.0)
+        self._text(
+            "time",
+            OPENING_TEXT,
+            1.0,
+            midtop=(width / 2, centre[1] + radius + margin),
+        )
+
+    def _ring(
+        self,
+        centre: tuple[float, float],
+        radius: float,
+        fraction: float,
+        alpha: float,
+    ) -> None:
+        """Clockwise from twelve o'clock, as quads along the circle."""
+        self._set_colour(OFF_WHITE, alpha)
+        inner = radius * (1 - _RING_WIDTH)
+        steps = math.ceil(_RING_STEPS * fraction)
+        x, y = centre
+        for step in range(steps):
+            start = 2 * math.pi * step / _RING_STEPS
+            end = 2 * math.pi * min((step + 1) / _RING_STEPS, fraction)
+            points = [
+                (x + r * math.sin(angle), y - r * math.cos(angle))
+                for r, angle in (
+                    (inner, start),
+                    (radius, start),
+                    (radius, end),
+                    (inner, end),
+                )
+            ]
+            self._renderer.fill_quad(*points)
+
+    def _choice(
+        self,
+        rect: tuple[float, float, float, float],
+        label: str,
+        selected: bool,
+        left: float | None = None,
+    ) -> None:
+        """A menu entry, button or key name; the selected one is lit and
+        marked amber. The label is centred, or left that far inside."""
+        x, y, w, h = rect
+        alpha = _UNSELECTED_ALPHA
+        if selected:
+            self._fill(rect, OFF_WHITE, _HIGHLIGHT_ALPHA)
+            marker = max(2.0, self._logical[0] * _MARKER_WIDTH)
+            self._fill((x, y, marker, h), AMBER, 1.0)
+            alpha = 1.0
+        if left is None:
+            self._text("time", label, alpha, center=(x + w / 2, y + h / 2))
+        else:
+            self._text("time", label, alpha, midleft=(x + left, y + h / 2))
+
+    def _outline(
+        self, rect: tuple[float, float, float, float], alpha: float
+    ) -> None:
+        self._set_colour(OFF_WHITE, alpha)
+        self._renderer.draw_rect(rect)
 
     def _symbol(
         self, symbol: Symbol, x: float, y: float, size: float, alpha: float
@@ -396,7 +768,10 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             if style in _WRAPPED_STYLES:
                 wrap = round(self._logical[0] * (1 - 2 * _MARGIN))
             surface = self._fonts[style].render(
-                text, True, OFF_WHITE, wraplength=wrap
+                text.translate(_GLYPH_FALLBACK),
+                True,
+                OFF_WHITE,
+                wraplength=wrap,
             )
             texture = video.Texture.from_surface(self._renderer, surface)
             self._texts[key] = texture

@@ -230,6 +230,7 @@ system clock, so it need not be confirmed.
   "last_error": "camera: camera 0 did not open (v4l2)",
   "last_error_wall": "2026-07-01T11:58:02+02:00",
   "free_disk_mb": 41230,
+  "clock_confirmed": true,
   "camera_backend": "v4l2",
   "camera_width": 1920,
   "camera_height": 1080,
@@ -248,6 +249,7 @@ system clock, so it need not be confirmed.
 | `last_capture_index` | `index` of the last stored frame; changes with every frame, so a reader can time the age of the newest frame on its own monotonic clock, without trusting either wall clock |
 | `last_error`, `last_error_wall` | Text and wall time of the latest problem; kept after it is resolved |
 | `free_disk_mb` | Free space on the data file system at the last check, in MiB |
+| `clock_confirmed` | Whether network time confirms the system clock now; asked at each capture and at least every 10 s besides, with or without captures |
 | `camera_backend`, `camera_width`, `camera_height` | OpenCV backend (`v4l2`, `avfoundation`) and the resolution the camera delivers |
 | `preview_active` | Whether a preview is requested now (see below); `false` from the start |
 | `preview_index` | Counts the preview frames written since the recorder started, from 0; a reader that sees it change knows `preview.jpg` is new |

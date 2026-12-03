@@ -11,6 +11,7 @@ import csv
 import errno
 import fcntl
 import io
+import itertools
 import json
 import logging
 import math
@@ -981,7 +982,7 @@ def update_scene_meta(scene_dir: Path, **changes: Any) -> SceneMeta:
     """Change keys of a scene's scene.toml; returns the meta as written.
 
     live can only be switched off: going live must stop every other scene
-    (L1), which only recorder.new_scene() does. Raises ValueError for any
+    (L1), which only new_scene() does. Raises ValueError for any
     other key, a wrong type, an empty title or an interval out of bounds.
     """
     for key, value in changes.items():
@@ -1059,3 +1060,79 @@ def stop_live(data_dir: Path) -> str | None:
             write_scene_meta(scene_dir, replace(meta, live=False))
             logger.info("scene %s is no longer live", scene_dir.name)
     return pick_live(mtimes)
+
+
+def live_scenes(data_dir: Path) -> list[tuple[Path, SceneMeta]]:
+    """The scenes flagged live, read from their scene.toml files alone.
+
+    Not the catalog: it reads every frame of every scene, which would cost
+    the player (P5). The one pick_live() chooses comes first.
+    """
+    live, mtimes = {}, {}
+    try:
+        folders = list((data_dir / SCENES_DIR).iterdir())
+    except FileNotFoundError:
+        return []
+    for folder in folders:
+        if folder.name.startswith("."):
+            continue
+        try:
+            meta = read_scene_meta(folder / SCENE_FILE)
+        except SceneError:
+            continue  # not a scene the catalog loads, so not live either
+        if not meta.live:
+            continue
+        try:
+            # As the catalog computes it, so both choose alike.
+            mtime = (folder / FRAMES_FILE).stat().st_mtime_ns / 1e9
+        except FileNotFoundError:
+            mtime = 0.0
+        except OSError:
+            continue
+        live[folder.name], mtimes[folder.name] = (folder, meta), mtime
+    first = pick_live(mtimes)
+    return sorted(live.values(), key=lambda scene: scene[0].name != first)
+
+
+def new_scene(
+    data_dir: Path, title: str, interval_s: float = DEFAULT_INTERVAL_S
+) -> str:
+    """Create a scene and make it the only live one (L1); returns its id.
+
+    The new scene goes live only after all others stopped being live, so a
+    crash in between leaves no live scene, never two.
+    """
+    if not (math.isfinite(interval_s) and interval_s > 0):
+        raise ValueError(f"interval must be positive: {interval_s}")
+    scenes_dir = data_dir / SCENES_DIR
+    scenes_dir.mkdir(parents=True, exist_ok=True)
+    # Under the lock, so the recorder cannot write an old scene.toml back
+    # in between and leave two scenes live (L1).
+    with lock_file(data_dir / META_LOCK):
+        if not (data_dir / VERSION_FILE).exists():
+            write_data_version(data_dir)
+        slug = slugify(title)
+        for number in itertools.count(1):
+            scene_dir = scenes_dir / (
+                slug if number == 1 else f"{slug}-{number}"
+            )
+            try:
+                scene_dir.mkdir()
+                break
+            except FileExistsError:
+                continue
+        meta = SceneMeta(title, live=False, interval_s=interval_s)
+        write_scene_meta(scene_dir, meta)
+        create_frames_file(scene_dir)
+        for other in sorted(scenes_dir.iterdir()):
+            if other == scene_dir or other.name.startswith("."):
+                continue
+            try:
+                old = read_scene_meta(other / SCENE_FILE)
+            except SceneError:
+                continue  # not a scene the catalog loads, so not live either
+            if old.live:
+                write_scene_meta(other, replace(old, live=False))
+                logger.info("scene %s is no longer live", other.name)
+        write_scene_meta(scene_dir, replace(meta, live=True))
+        return scene_dir.name

@@ -2,13 +2,15 @@
 
 The render loop only reads memory: input, director, loader bookkeeping,
 drawing. Everything that touches the disk or the network (catalog refresh,
-heartbeat, status lines) runs in one background thread.
+heartbeat, status lines, the camera preview) runs in a background thread;
+the service actions, which may block for seconds, in one of their own.
 """
 
 import json
 import logging
 import math
 import os
+import queue
 import shutil
 import socket
 import subprocess
@@ -16,7 +18,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from importlib import metadata
 from pathlib import Path
 from typing import Any, Protocol
@@ -34,7 +36,27 @@ from zeitmaschine.events import Button, RawEvent
 from zeitmaschine.frames import Frame, FrameLoader, jpeg_decoder
 from zeitmaschine.input_gate import InputGate
 from zeitmaschine.renderer import DisplayConfig, Renderer
-from zeitmaschine.scenes import STATUS_FILE, STATUS_REWRITE_S, Crop, Scene
+from zeitmaschine.scenes import (
+    DEFAULT_INTERVAL_S,
+    STATUS_FILE,
+    STATUS_REWRITE_S,
+    Crop,
+    Scene,
+    capture_interval,
+    live_scenes,
+    new_scene,
+)
+from zeitmaschine.service import (
+    UNKNOWN,
+    Aim,
+    AimPicture,
+    NetworkState,
+    WlanPage,
+    live_title,
+    network_line,
+    scene_titles,
+    wlan_page,
+)
 from zeitmaschine.view import View, ago_text
 
 logger = logging.getLogger(__name__)
@@ -46,8 +68,6 @@ CATALOG_REFRESH_S = 2.0
 STATS_PERIOD_S = 60.0
 # Used when the driver does not report the display's refresh rate.
 DEFAULT_HZ = 60.0
-# Shown for a value that cannot be read.
-UNKNOWN = "—"
 
 # A refresh interval longer than this many display periods is judder.
 JUDDER_PERIODS = 1.5
@@ -99,22 +119,43 @@ class SceneCatalog(Protocol):
 
 @dataclass(frozen=True)
 class Actions:
-    """What happens once the player has closed its window.
+    """What the player asks of the system (E6, E7, E8).
 
-    The Pi's versions start the desktop or power off (step 4.3); on the Mac
-    and in tests they only log.
+    switch_to_desktop, shutdown and reboot run once the player has closed
+    its window. toggle_hotspot and new_wlan_password run in the action
+    thread and may block; they return whether they worked. network_state
+    is read in the background thread every CATALOG_REFRESH_S while the
+    service mode is open or opening, and never raises: what it cannot
+    read is None or NetworkMode.UNKNOWN. The Pi's versions are in
+    system.py; on the Mac and in tests they only log.
     """
 
     switch_to_desktop: Callable[[], None]
     shutdown: Callable[[], None]
+    reboot: Callable[[], None]
+    toggle_hotspot: Callable[[], bool]
+    new_wlan_password: Callable[[], bool]
+    network_state: Callable[[], NetworkState]
 
 
 def log_only_actions() -> Actions:
-    """Actions that only log, for the Mac."""
+    """Actions that only log, for the Mac; the network is unknown."""
     return Actions(
-        switch_to_desktop=lambda: logger.info("desktop requested (E7)"),
-        shutdown=lambda: logger.info("shutdown requested (E6)"),
+        switch_to_desktop=_log_only("desktop (E7)"),
+        shutdown=_log_only("shutdown (E6)"),
+        reboot=_log_only("reboot (E6)"),
+        toggle_hotspot=_log_only("hotspot on/off (E8)"),
+        new_wlan_password=_log_only("new WLAN password (E8)"),
+        network_state=lambda: NetworkState(address=network_address()),
     )
+
+
+def _log_only(what: str) -> Callable[[], bool]:
+    def act() -> bool:
+        logger.info("%s requested, only logged here", what)
+        return True
+
+    return act
 
 
 @dataclass(frozen=True)
@@ -261,9 +302,10 @@ class Player:  # pylint: disable=too-many-instance-attributes
         self._due = clock()
         # The decode size ignores the crop on purpose: its insets only cut
         # a stamp border, so the cut frame still about covers the screen.
+        decode = jpeg_decoder(*frame_oriented_size(display))
         self._loader = FrameLoader(
             self._frame_path,
-            jpeg_decoder(*frame_oriented_size(display)),
+            decode,
             config.workers,
             config.cache_mb * 2**20,
             display_hz=hz,
@@ -274,8 +316,36 @@ class Player:  # pylint: disable=too-many-instance-attributes
         # zm update checks that the player it started runs the new commit.
         self._commit = running_commit()
         self._started = time.time()
+        # Counts the openings of the service mode; render loop writes. The
+        # status lines and an action's outcome carry the session they
+        # were made for, so one that comes in after the mode closed never
+        # shows in a later session.
+        self._session = 0
         # Swapped whole by the background thread, read by the render loop.
-        self._status_lines: tuple[str, ...] = ()
+        self._status_lines: tuple[int, tuple[str, ...]] = (0, ())
+        self._aim_picture: AimPicture | None = None
+        self._wlan_page: WlanPage | None = None
+        # Aim requests the background thread runs; _wake hurries it.
+        self._jobs: queue.SimpleQueue[ServiceAction] = queue.SimpleQueue()
+        self._wake = threading.Event()
+        # Set to have the background thread read status and network now.
+        self._refresh_now = threading.Event()
+        # Whether the service mode is open or opening; render loop writes.
+        self._service_open = False
+        # The service actions with their session, one at a time in order;
+        # None ends the thread.
+        self._action_jobs: queue.SimpleQueue[
+            tuple[ServiceAction, int] | None
+        ] = queue.SimpleQueue()
+        # Those queued or running: confirmed again meanwhile, an action is
+        # not queued twice, so a hanging nmcli cannot pile up hotspot
+        # toggles whose count decides the mode it ends in.
+        self._actions_pending: set[ServiceAction] = set()
+        # The session and outcome of the last one, swapped whole.
+        self._last_action: tuple[int, str] | None = None
+        # Background thread only.
+        self._aim = Aim(config.data_dir, decode)
+        self._network: NetworkState | None = None
         self._end: Callable[[], None] | None = None
         self.lost_frames = LostFrames(config.params.grund_fps, self._period)
         # Passes of step(); the heartbeat only beats while they go on.
@@ -286,6 +356,11 @@ class Player:  # pylint: disable=too-many-instance-attributes
             target=self._upkeep, name="player-upkeep", daemon=True
         )
         self._upkeep_thread.start()
+        # A daemon, never joined: an action may hang in nmcli, and closing
+        # must not wait for it.
+        threading.Thread(
+            target=self._run_actions, name="player-actions", daemon=True
+        ).start()
         logger.info("player %s started, %.0f Hz", self._version, hz)
 
     @property
@@ -310,14 +385,20 @@ class Player:  # pylint: disable=too-many-instance-attributes
                 self._director.handle(event)
         for event in self._gate.tick(t):
             self._director.handle(event)
-        self._director.set_status_lines(self._status_lines)
+        session, lines = self._status_lines
+        self._director.set_status_lines(
+            lines if session == self._session else ()
+        )
         view = self._director.view(t)
+        self._note_service(view)
         requests = self._director.take_actions()
         info = next(
             (s for s in self._catalog.scenes() if s.id == view.scene_id), None
         )
         frame, crop = self._frame(view, info)
-        self._renderer.draw(view, frame, crop)
+        self._renderer.draw(
+            view, frame, crop, aim=self._aim_picture, wlan=self._wlan_page
+        )
         self._renderer.present()
         self._pace(t)
         self._timing.presented(self._clock())
@@ -337,11 +418,27 @@ class Player:  # pylint: disable=too-many-instance-attributes
         if self._stop.is_set():
             return
         self._stop.set()
+        self._wake.set()
+        self._action_jobs.put(None)
         self._upkeep_thread.join(_JOIN_TIMEOUT_S)
         # Before the desktop action, which needs the buttons free (E7).
         self._source.close()
         self._loader.close()
         self._renderer.close()
+
+    def _note_service(self, view: View) -> None:
+        """Track whether the service mode is open, for the background
+        thread; each opening starts a new session."""
+        service_open = (
+            view.service is not None or view.service_opening is not None
+        )
+        if service_open == self._service_open:
+            return
+        self._service_open = service_open
+        if service_open:
+            self._session += 1
+            self._refresh_now.set()
+            self._wake.set()
 
     def _frame(
         self, view: View, info: SceneInfo | None
@@ -387,26 +484,46 @@ class Player:  # pylint: disable=too-many-instance-attributes
                 return self._actions.switch_to_desktop  # E7
             if request is ServiceAction.SHUTDOWN:
                 return self._actions.shutdown  # E6
-            logger.info("service action %s: not wired yet", request.name)
+            if request is ServiceAction.REBOOT:
+                return self._actions.reboot  # E6
+            if request in (ServiceAction.AIM_START, ServiceAction.AIM_STOP):
+                self._jobs.put(request)
+                self._wake.set()
+            else:
+                # They may block for seconds: not in the background
+                # thread, whose heartbeat and preview request would lapse.
+                if request not in self._actions_pending:
+                    self._actions_pending.add(request)
+                    self._action_jobs.put((request, self._session))
         return None
 
     # Background thread
 
     def _upkeep(self) -> None:
-        """Catalog refresh, status lines and heartbeat, until close()."""
+        """Service actions, camera preview, catalog refresh, status lines
+        and heartbeat, until close()."""
         generations: dict[str, tuple[Scene, int]] = {}
         next_refresh = next_heartbeat = 0.0
         beat_steps: int | None = None
         beats = 0
         while True:
+            # Before the work: a wake during it brings the next pass at once.
+            self._wake.clear()
             now = time.monotonic()
             # Nothing that goes wrong here may stop the thread: without it
             # the show would no longer see new frames or report its health.
             try:
+                self._run_jobs()
+                self._aim_picture = self._aim.update()
+                if self._refresh_now.is_set():
+                    self._refresh_now.clear()
+                    next_refresh = now
                 if now >= next_refresh:
                     next_refresh = now + CATALOG_REFRESH_S
                     self._refresh_catalog(generations)
-                    self._status_lines = self._read_status()
+                    # Only shown in the service mode, so only read there.
+                    if self._service_open:
+                        self._refresh_service()
                 # A player that fails on its first frame, or a frozen
                 # screen, must not look healthy: the first beat comes
                 # after the first frame, each next one only if the render
@@ -428,8 +545,92 @@ class Player:  # pylint: disable=too-many-instance-attributes
                         beat_steps = steps
             except Exception:  # pylint: disable=broad-exception-caught
                 logger.exception("background upkeep failed")
-            if self._stop.wait(_UPKEEP_TICK_S):
+            self._wake.wait(_UPKEEP_TICK_S)
+            if self._stop.is_set():
                 return
+
+    def _run_jobs(self) -> None:
+        """Start or stop the camera preview as asked."""
+        while True:
+            try:
+                request = self._jobs.get_nowait()
+            except queue.Empty:
+                return
+            if request is ServiceAction.AIM_START:
+                self._aim.start()
+            else:
+                self._aim.stop()
+
+    def _refresh_service(self) -> None:
+        session = self._session
+        network = self._actions.network_state()
+        if network != self._network:
+            self._network = network
+            self._wlan_page = wlan_page(network)
+        self._status_lines = (session, self._read_status(network, session))
+
+    # Action thread
+
+    def _run_actions(self) -> None:
+        """Run the service actions handed over, in order, until None."""
+        while (job := self._action_jobs.get()) is not None:
+            request, session = job
+            self._last_action = (session, self._service_action(request))
+            self._actions_pending.discard(request)
+            self._refresh_now.set()  # show the outcome now
+            self._wake.set()
+
+    def _service_action(self, request: ServiceAction) -> str:
+        """Run an action that may block; says in German how it went.
+
+        A failure is logged and shown; playback goes on either way.
+        """
+        what = _ACTION_NAMES[request]
+        if request is ServiceAction.NEW_LIVE_SCENE:
+            try:
+                return f"Neue Live-Szene „{self._new_live_scene()}“ gestartet"
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.exception("service action %s failed", request.name)
+                return f"{what} fehlgeschlagen"
+        try:
+            if request is ServiceAction.HOTSPOT_TOGGLE:
+                worked = self._actions.toggle_hotspot()
+            else:
+                worked = self._actions.new_wlan_password()
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            # Only the type: the text of a failed nmcli call may hold the
+            # WLAN password, and neither log nor screen may show it.
+            logger.error(
+                "service action %s failed: %s",
+                request.name,
+                type(error).__name__,
+            )
+            worked = False
+        return f"{what} erledigt" if worked else f"{what} fehlgeschlagen"
+
+    def _new_live_scene(self) -> str:
+        """Start a new live scene as `scene new` does (E6); its title.
+
+        It captures at the interval of the live scene it replaces, else at
+        the default.
+        """
+        confirmed = clock_confirmed(
+            self._catalog.recorder_status, self._status_age_s()
+        )
+        title = live_title(
+            confirmed, date.today(), scene_titles(self._data_dir)
+        )
+        live = live_scenes(self._data_dir)
+        interval_s = (
+            capture_interval(live[0][1].interval_s)
+            if live
+            else DEFAULT_INTERVAL_S
+        )
+        scene_id = new_scene(self._data_dir, title, interval_s)
+        logger.info(
+            "new live scene %s (%s) from the service mode", scene_id, title
+        )
+        return title
 
     def _refresh_catalog(
         self, generations: dict[str, tuple[Scene, int]]
@@ -445,30 +646,42 @@ class Player:  # pylint: disable=too-many-instance-attributes
                 self._loader.forget(info.id)
             generations[info.id] = current
 
-    def _read_status(self) -> tuple[str, ...]:
-        """System status for the service screen (E6), in German."""
+    def _read_status(
+        self, network: NetworkState, session: int
+    ) -> tuple[str, ...]:
+        """System status for the service screen (E6), in German; with
+        the outcome of an action of this service session."""
         try:
             free_text = _gigabytes(shutil.disk_usage(self._data_dir).free)
         except OSError:
             free_text = UNKNOWN
-        try:
-            # mtime and time.time() are one clock, which need not be confirmed.
-            status_age_s = time.time() - (
-                (self._data_dir / STATUS_FILE).stat().st_mtime
-            )
-        except OSError:
-            status_age_s = None
-        return (
+        status = self._catalog.recorder_status
+        status_age_s = self._status_age_s()
+        lines = (
             f"Version {self._version}",
             f"Frei: {free_text}",
             f"Verlorene Frames: {self.lost_frames.lost}",
-            f"Netzwerk: {network_address()}",
-            *recorder_lines(
-                self._catalog.recorder_status,
-                status_age_s,
-                self._catalog.live_age_s,
-            ),
+            clock_line(datetime.now(), clock_confirmed(status, status_age_s)),
+            network_line(network),
+            *recorder_lines(status, status_age_s, self._catalog.live_age_s),
         )
+        if self._last_action is not None and self._last_action[0] == session:
+            lines += (f"Letzte Aktion: {self._last_action[1]}",)
+        return lines
+
+    def _status_age_s(self) -> float | None:
+        try:
+            # mtime and time.time() are one clock, which need not be confirmed.
+            return time.time() - (self._data_dir / STATUS_FILE).stat().st_mtime
+        except OSError:
+            return None
+
+
+_ACTION_NAMES = {
+    ServiceAction.HOTSPOT_TOGGLE: "Hotspot an/aus",
+    ServiceAction.NEW_PASSWORD: "WLAN-Passwort neu",
+    ServiceAction.NEW_LIVE_SCENE: "Neue Live-Szene",
+}
 
 
 # A few missed rewrites, so a slow tick is not taken for a dead recorder.
@@ -528,6 +741,30 @@ def recorder_lines(
     return tuple(lines)
 
 
+def clock_confirmed(
+    status: dict[str, Any] | None, status_age_s: float | None
+) -> bool:
+    """Whether the system clock is confirmed by network time now (L9).
+
+    The player has no check of its own: the recorder asks timedatectl,
+    with or without captures, and writes the answer as clock_confirmed.
+    Only a fresh status counts, so after a reboot without a running
+    recorder the old file does not vouch for a clock that may be wrong.
+    """
+    return (
+        status is not None
+        and status.get("clock_confirmed") is True
+        and status_age_s is not None
+        and status_age_s <= _STATUS_STALE_S
+    )
+
+
+def clock_line(now: datetime, confirmed: bool) -> str:
+    """The time entry of the status line (E6)."""
+    state = "bestätigt" if confirmed else "unbestätigt"
+    return f"Uhrzeit: {now:%d.%m.%Y %H:%M}, {state}"
+
+
 def _gigabytes(size: int) -> str:
     return f"{size / 1e9:.1f} GB".replace(".", ",")
 
@@ -555,8 +792,8 @@ def write_heartbeat(
     tmp.replace(path)
 
 
-def network_address() -> str:
-    """The first non-loopback IPv4 address, or a dash.
+def network_address() -> str | None:
+    """The first non-loopback IPv4 address, None without one.
 
     Connecting a UDP socket only picks the route and source address;
     nothing is sent.
@@ -566,9 +803,9 @@ def network_address() -> str:
             probe.connect(("192.0.2.1", 9))  # TEST-NET-1, never reached
             address = probe.getsockname()[0]
     except OSError:
-        return UNKNOWN
+        return None
     if address.startswith("127.") or address == "0.0.0.0":
-        return UNKNOWN
+        return None
     return address
 
 

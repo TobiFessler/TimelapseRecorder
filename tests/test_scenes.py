@@ -14,7 +14,7 @@ import pytest
 from zeitmaschine import recorder, scenes
 from zeitmaschine.camera import FakeCamera
 from zeitmaschine.director import FrameTime
-from zeitmaschine.recorder import Machine, Recorder, live_scenes, new_scene
+from zeitmaschine.recorder import Machine, Recorder
 from zeitmaschine.scenes import (
     FRAMES_FILE,
     SCENE_FILE,
@@ -26,7 +26,9 @@ from zeitmaschine.scenes import (
     SceneMeta,
     append_frame,
     create_frames_file,
+    live_scenes,
     load_scene,
+    new_scene,
     next_index,
     read_scene_meta,
     set_scene_order,

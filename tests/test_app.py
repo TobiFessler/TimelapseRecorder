@@ -1,10 +1,16 @@
+# One module for the player loop; its rules share the fakes.
+# pylint: disable=too-many-lines
 """The player loop on the offscreen driver (step 2.4): E6, E7, O1, P1, P2."""
 
+import dataclasses
 import json
 import logging
 import os
 import subprocess
+import sys
+import threading
 import time
+from datetime import date
 
 import numpy as np
 import pygame
@@ -26,16 +32,22 @@ from zeitmaschine.frames import Frame
 from zeitmaschine.params import Params
 from zeitmaschine.renderer import DisplayConfig
 from zeitmaschine.scenes import (
+    DEFAULT_INTERVAL_S,
     FRAMES_FILE,
+    MAX_INTERVAL_S,
+    PREVIEW_REQUEST_FILE,
     SCENES_DIR,
+    STATUS_FILE,
     Catalog,
     FrameEntry,
     SceneMeta,
     append_frame,
     create_frames_file,
+    live_scenes,
     write_data_version,
     write_scene_meta,
 )
+from zeitmaschine.service import NetworkMode, NetworkState
 from zeitmaschine.view import View
 
 P = Params()
@@ -111,16 +123,26 @@ def open_service_script(at=0):
     }
 
 
-def confirm_script(entry):
-    """Open the service mode, then select menu entry number entry and
-    confirm it with Ja (E6)."""
+# Menu entries by number (E6).
+AIM, WLAN, HOTSPOT, PASSWORD, KEY_TEST, NEW_LIVE, REBOOT, SHUTDOWN = range(8)
+DESKTOP = 8
+
+
+def press_script(presses):
+    """Open the service mode, then press the buttons one after another."""
     script = open_service_script()
     poll = HALTEN_FRAMES + 10
-    presses = [Button.FORWARD] * entry
-    for button in [*presses, Button.PLAY, Button.FORWARD, Button.PLAY]:
+    for button in presses:
         script |= hold(button, poll, 1)
         poll += 2
     return script
+
+
+def confirm_script(entry):
+    """Open the service mode, then select menu entry number entry and
+    confirm it with Ja (E6)."""
+    presses = [Button.FORWARD] * entry
+    return press_script([*presses, Button.PLAY, Button.FORWARD, Button.PLAY])
 
 
 def write_scene(data_dir, slug, frames):
@@ -157,7 +179,7 @@ def fixture_data_dir(tmp_path):
 @pytest.fixture(autouse=True)
 def fixture_no_network(monkeypatch):
     """The service screen's address lookup stays off the network."""
-    monkeypatch.setattr(app, "network_address", lambda: app.UNKNOWN)
+    monkeypatch.setattr(app, "network_address", lambda: None)
 
 
 @pytest.fixture(name="fast_upkeep")
@@ -189,23 +211,44 @@ def fixture_calls():
     return []
 
 
+@pytest.fixture(name="threads")
+def fixture_threads():
+    """The thread each action ran in, by name."""
+    return {}
+
+
 @pytest.fixture(name="make_player")
-def fixture_make_player(data_dir, calls):
-    """Makes players on a fake clock; closes them and SDL afterwards."""
+def fixture_make_player(data_dir, calls, threads):
+    """Makes players on a fake clock; closes them and SDL afterwards.
+
+    Keyword arguments replace single actions.
+    """
     players = []
 
-    def make(source):
+    def recorded(name):
+        def act():
+            calls.append(name)
+            threads[name] = threading.current_thread().name
+            return True
+
+        return act
+
+    def make(source, **actions):
         clock = FakeClock()
-        actions = Actions(
-            switch_to_desktop=lambda: calls.append("desktop"),
-            shutdown=lambda: calls.append("shutdown"),
+        fakes = Actions(
+            switch_to_desktop=recorded("desktop"),
+            shutdown=recorded("shutdown"),
+            reboot=recorded("reboot"),
+            toggle_hotspot=recorded("hotspot"),
+            new_wlan_password=recorded("password"),
+            network_state=NetworkState,
         )
         player = Player(
             Config(data_dir),
             Catalog(data_dir),
             DISPLAY,
             source,
-            actions,
+            dataclasses.replace(fakes, **actions),
             clock=clock,
             sleep=clock.sleep,
         )
@@ -243,27 +286,44 @@ def test_o1_mouse_cursor_is_hidden(make_player):
     assert not pygame.mouse.get_visible()
 
 
-def test_e6_service_screen_shows_the_status_lines(make_player, data_dir):
-    player = make_player(ScriptedSource(open_service_script()))
-    views = [player.step().view]
-    # The background thread sets the status lines before the heartbeat.
-    deadline = time.monotonic() + 5.0
-    while not (data_dir / HEARTBEAT_FILE).exists():
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
+def has_status(lines):
+    """Whether the background thread has set the status lines."""
+    return any(line.startswith("Version") for line in lines)
 
-    views += [player.step().view for _ in range(HALTEN_FRAMES + 1)]
 
-    lines = views[-1].service.lines
+def service_lines(player, ready=has_status):
+    """The status lines of the open service mode, once ready(lines)."""
+    lines = ()
+
+    def read():
+        nonlocal lines
+        service = player.step().view.service
+        lines = () if service is None else service.lines
+        return ready(lines)
+
+    wait_until(read)
+    return lines
+
+
+def test_e6_service_screen_shows_the_status_lines(make_player):
+    hotspot = NetworkState(NetworkMode.HOTSPOT, "Zeitmaschine", "10.42.0.1")
+    player = make_player(
+        ScriptedSource(open_service_script()), network_state=lambda: hotspot
+    )
+
+    lines = service_lines(player)
+
     assert [line.split()[0] for line in lines] == [
         "Szenen:",
         "Version",
         "Frei:",
         "Verlorene",
-        "Netzwerk:",
+        "Uhrzeit:",
+        "WLAN:",
         "Recorder-Status",
     ]
-    assert lines[-2] == f"Netzwerk: {app.UNKNOWN}"
+    assert lines[-3].endswith(", unbestätigt")
+    assert lines[-2] == "WLAN: Hotspot „Zeitmaschine“, 10.42.0.1"
 
 
 def _escape(source, player):
@@ -289,8 +349,9 @@ def _confirm(entry):
     ("request_it", "expected"),
     [
         pytest.param(_escape, ["desktop"], id="e7-escape"),
-        pytest.param(_confirm(8), ["desktop"], id="e7-desktop-entry"),
-        pytest.param(_confirm(7), ["shutdown"], id="e6-shutdown-entry"),
+        pytest.param(_confirm(DESKTOP), ["desktop"], id="e7-desktop-entry"),
+        pytest.param(_confirm(SHUTDOWN), ["shutdown"], id="e6-shutdown-entry"),
+        pytest.param(_confirm(REBOOT), ["reboot"], id="e6-reboot-entry"),
         pytest.param(_window_closed, [], id="window-closed"),
     ],
 )
@@ -376,19 +437,307 @@ def test_the_bench_player_keeps_its_background_upkeep_running(data_dir, caplog):
     assert "background upkeep failed" not in caplog.text
 
 
-def test_e6_other_service_actions_only_log_and_play_on(
-    make_player, calls, caplog
-):
-    # Entry 6: Pi neu starten.
-    player = make_player(ScriptedSource(confirm_script(6)))
-
-    with caplog.at_level(logging.INFO, logger="zeitmaschine.app"):
-        for _ in range(HALTEN_FRAMES + 60):
-            player.step()
-
+def play_on(player, steps=HALTEN_FRAMES + 60):
+    """Step the player; it must not end."""
+    for _ in range(steps):
+        player.step()
     assert not player.done
-    assert calls == []
-    assert "service action REBOOT" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("entry", "name"),
+    [
+        pytest.param(HOTSPOT, "hotspot", id="e8-hotspot"),
+        pytest.param(PASSWORD, "password", id="e8-new-password"),
+    ],
+)
+@pytest.mark.usefixtures("fast_upkeep")
+def test_e6_e8_a_network_action_runs_once_in_the_background_and_plays_on(
+    make_player, calls, threads, entry, name
+):
+    player = make_player(ScriptedSource(confirm_script(entry)))
+
+    play_on(player)
+    wait_until(lambda: calls)
+    play_on(player, 30)
+
+    assert calls == [name]
+    assert threads[name] == "player-actions"
+
+
+def test_e6_e8_a_blocking_network_action_leaves_the_heartbeat_beating(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    started, release = threading.Event(), threading.Event()
+
+    def blocks():
+        started.set()
+        return release.wait(TIMEOUT)
+
+    player = make_player(
+        ScriptedSource(confirm_script(HOTSPOT)), toggle_hotspot=blocks
+    )
+    try:
+        play_on(player)
+        wait_until(started.is_set)
+        # Each waits for a new beat: the background thread goes on.
+        beats = [heartbeat_of(player, data_dir)["beats"] for _ in range(3)]
+    finally:
+        release.set()
+
+    assert beats == sorted(set(beats))
+
+
+@pytest.mark.parametrize(
+    ("entry", "keyword", "name", "event"),
+    [
+        pytest.param(
+            HOTSPOT, "toggle_hotspot", "Hotspot an/aus", "HOTSPOT_TOGGLE"
+        ),
+        pytest.param(
+            PASSWORD, "new_wlan_password", "WLAN-Passwort neu", "NEW_PASSWORD"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("fast_upkeep")
+def test_e8_a_failing_network_action_never_shows_or_logs_its_error_text(
+    make_player, caplog, entry, keyword, name, event
+):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def fails():
+        raise subprocess.CalledProcessError(
+            4, ["nmcli", "wifi-sec.psk", "geheim-123"], "", "psk geheim-123"
+        )
+
+    player = make_player(
+        ScriptedSource(confirm_script(entry)), **{keyword: fails}
+    )
+
+    with caplog.at_level(logging.DEBUG):
+        play_on(player)
+        lines = service_lines(
+            player, lambda lines: lines[-1:] != () and "Aktion" in lines[-1]
+        )
+    play_on(player, 30)
+
+    assert lines[-1] == f"Letzte Aktion: {name} fehlgeschlagen"
+    assert f"{event} failed: CalledProcessError" in caplog.text
+    assert "geheim" not in caplog.text
+
+
+def test_e6_the_last_action_is_gone_when_the_service_mode_opens_again(
+    make_player, fast_upkeep
+):  # pylint: disable=unused-argument
+    source = ScriptedSource(confirm_script(HOTSPOT))
+    player = make_player(source)
+    service_lines(
+        player, lambda lines: "Letzte Aktion: Hotspot an/aus erledigt" in lines
+    )
+
+    source.script |= hold(Button.PREV, source.polls, 1)  # closes (E6)
+    wait_until(lambda: player.step().view.service is None)
+    source.script |= open_service_script(source.polls + 10)
+
+    assert not any("Aktion" in line for line in service_lines(player))
+
+
+def test_e6_an_outcome_that_comes_after_the_service_mode_closed_never_shows(
+    make_player, fast_upkeep
+):  # pylint: disable=unused-argument
+    started, release = threading.Event(), threading.Event()
+
+    def blocks():
+        started.set()
+        return release.wait(TIMEOUT)
+
+    source = ScriptedSource(confirm_script(HOTSPOT))
+    player = make_player(source, toggle_hotspot=blocks)
+    play_on(player)
+    wait_until(started.is_set)
+    source.script |= hold(Button.PREV, source.polls, 1)  # closes (E6)
+    wait_until(lambda: player.step().view.service is None)
+    release.set()  # the outcome comes in while the mode is closed
+    source.script |= open_service_script(source.polls + 10)
+
+    service_lines(player)
+    for _ in range(30):
+        assert not any("Aktion" in line for line in service_lines(player))
+
+
+def test_e8_an_action_confirmed_again_while_it_runs_is_not_queued_again(
+    make_player, calls, fast_upkeep
+):  # pylint: disable=unused-argument
+    release = threading.Event()
+
+    def blocks():
+        calls.append("hotspot")
+        return release.wait(TIMEOUT)
+
+    confirm_thrice = [Button.FORWARD] * HOTSPOT + [
+        Button.PLAY,
+        Button.FORWARD,
+        Button.PLAY,
+    ] * 3
+    player = make_player(
+        ScriptedSource(press_script(confirm_thrice)), toggle_hotspot=blocks
+    )
+    play_on(player)
+    release.set()
+
+    service_lines(player, lambda lines: any("Aktion" in line for line in lines))
+    play_on(player, 30)
+
+    assert calls == ["hotspot"]
+
+
+def test_e6_e8_status_and_network_are_read_as_the_service_mode_opens(
+    make_player, monkeypatch
+):
+    # No periodic refresh comes in time to stand in for it.
+    monkeypatch.setattr(app, "CATALOG_REFRESH_S", 3600.0)
+    hotspot = NetworkState(NetworkMode.HOTSPOT, "Zeitmaschine", "10.42.0.1")
+    player = make_player(
+        ScriptedSource(open_service_script()), network_state=lambda: hotspot
+    )
+
+    lines = service_lines(player)
+
+    assert "WLAN: Hotspot „Zeitmaschine“, 10.42.0.1" in lines
+
+
+@pytest.mark.usefixtures("fast_upkeep")
+def test_e8_the_network_is_read_only_while_the_service_mode_is_open(
+    make_player, data_dir
+):
+    reads = []
+    source = ScriptedSource()
+    player = make_player(
+        source, network_state=lambda: reads.append(1) or NetworkState()
+    )
+    for _ in range(3):
+        heartbeat_of(player, data_dir)  # many refresh periods pass
+    closed = len(reads)
+
+    source.script |= open_service_script(source.polls)
+    service_lines(player)
+    opened = len(reads)
+
+    assert closed == 0
+    assert opened >= 1
+
+
+def live_scenes_on_disk(data_dir):
+    """The scenes flagged live, by title, as the recorder finds them."""
+    return {meta.title: meta for _, meta in live_scenes(data_dir)}
+
+
+@pytest.mark.parametrize(
+    ("before", "interval_s"),
+    [
+        pytest.param("live", 120.0, id="inherits-the-live-interval"),
+        pytest.param(
+            "out-of-range", MAX_INTERVAL_S, id="clamped-as-the-recorder-does"
+        ),
+        pytest.param("none", DEFAULT_INTERVAL_S, id="no-live-scene"),
+        pytest.param("unreadable", DEFAULT_INTERVAL_S, id="unreadable-live"),
+    ],
+)
+@pytest.mark.usefixtures("fast_upkeep")
+def test_e6_a_new_live_scene_captures_at_the_interval_of_the_one_it_replaces(
+    make_player, data_dir, before, interval_s
+):
+    old = data_dir / SCENES_DIR / "alt"
+    old.mkdir()
+    if before == "unreadable":
+        (old / "scene.toml").write_text('title = "Alt"\nlive = true\n[')
+    elif before == "out-of-range":
+        write_scene_meta(old, SceneMeta("Alt", True, 10 * MAX_INTERVAL_S))
+    else:
+        write_scene_meta(old, SceneMeta("Alt", before == "live", 120.0))
+    player = make_player(ScriptedSource(confirm_script(NEW_LIVE)))
+
+    play_on(player)
+    wait_until(lambda: list(live_scenes_on_disk(data_dir)) == ["Live 1"])
+
+    assert live_scenes_on_disk(data_dir)["Live 1"].interval_s == interval_s
+
+
+@pytest.mark.usefixtures("fast_upkeep")
+def test_l9_a_new_live_scene_is_dated_by_a_confirmed_clock_without_captures(
+    make_player, data_dir
+):
+    # A recorder without a camera: no capture, yet network time is known.
+    (data_dir / STATUS_FILE).write_text(
+        json.dumps({"state": "camera_error", "clock_confirmed": True})
+    )
+    player = make_player(ScriptedSource(confirm_script(NEW_LIVE)))
+
+    play_on(player)
+    wait_until(lambda: live_scenes_on_disk(data_dir))
+
+    assert list(live_scenes_on_disk(data_dir)) == [
+        f"Live {date.today():%d.%m.%Y}"
+    ]
+
+
+def test_e6_new_live_scene_starts_at_once_and_says_so(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    player = make_player(ScriptedSource(confirm_script(NEW_LIVE)))
+
+    play_on(player)
+    wait_until(lambda: live_scenes_on_disk(data_dir))
+
+    # No recorder status: the clock counts as unconfirmed.
+    assert list(live_scenes_on_disk(data_dir)) == ["Live 1"]
+    wait_until(
+        lambda: player.step().view.service.lines[-1]
+        == "Letzte Aktion: Neue Live-Szene „Live 1“ gestartet"
+    )
+
+
+def test_e6_a_failing_new_live_scene_is_logged_and_shown(
+    make_player, data_dir, fast_upkeep, monkeypatch, caplog
+):  # pylint: disable=unused-argument
+    def fails(*_):
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(app, "new_scene", fails)
+    player = make_player(ScriptedSource(confirm_script(NEW_LIVE)))
+
+    with caplog.at_level(logging.ERROR, logger="zeitmaschine.app"):
+        play_on(player)
+        wait_until(lambda: "NEW_LIVE_SCENE failed" in caplog.text)
+
+    wait_until(
+        lambda: player.step().view.service.lines[-1]
+        == "Letzte Aktion: Neue Live-Szene fehlgeschlagen"
+    )
+    assert not player.done
+
+
+def test_e6_aim_asks_for_previews_while_open_and_not_after(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    request = data_dir / PREVIEW_REQUEST_FILE
+    # Play opens Kamera ausrichten; Forward closes it later.
+    script = press_script([Button.PLAY])
+    closing = HALTEN_FRAMES + 60
+    script |= hold(Button.FORWARD, closing, 1)
+    player = make_player(ScriptedSource(script))
+
+    for _ in range(closing):
+        player.step()
+    wait_until(request.exists)
+    os.utime(request, (0, 0))
+    wait_until(lambda: request.stat().st_mtime > 0)  # touched again
+    for _ in range(10):
+        player.step()
+    assert player.step().view.service.page is None
+    time.sleep(0.1)  # the background thread took the stop
+    os.utime(request, (0, 0))
+    time.sleep(0.1)
+
+    assert request.stat().st_mtime == 0
 
 
 def test_heartbeat_stops_while_the_render_loop_stalls_and_resumes_with_it(
@@ -612,3 +961,80 @@ def test_p1_p2_a_stretch_shorter_than_asked_is_not_measured_and_fails(
 
     assert line.startswith(prefix)
     assert not passed
+
+
+# What runs in a fresh interpreter: `python -m zeitmaschine play` with a
+# scripted keyboard that opens the service mode, starts a new live scene
+# and closes the window once the scene is on disk.
+_PLAYER_RUN = """
+import json, sys, time
+from pathlib import Path
+
+from zeitmaschine import __main__ as cli
+from zeitmaschine.app import log_only_actions
+from zeitmaschine.events import Button, RawEvent
+from zeitmaschine.scenes import live_scenes, write_data_version
+
+data_dir, hold_s = Path(sys.argv[1]), float(sys.argv[2])
+write_data_version(data_dir)
+(data_dir / "config.toml").write_text(f"[params]\\nservice_halten = {hold_s}\\n")
+# Menu entry 5 is Neue Live-Szene; Play, then Ja.
+keys = [Button.FORWARD] * 5 + [Button.PLAY, Button.FORWARD, Button.PLAY]
+plan = [(0.0, Button.PREV, True), (0.0, Button.NEXT, True)]
+plan += [(hold_s + 0.3, Button.PREV, False), (hold_s + 0.3, Button.NEXT, False)]
+for n, key in enumerate(keys):
+    at = hold_s + 0.6 + 0.1 * n
+    plan += [(at, key, True), (at + 0.05, key, False)]
+
+
+class Source:
+    desktop_requested = quit_requested = False
+
+    def __init__(self, _config):
+        self.start = None
+
+    def initially_down(self):
+        return set()
+
+    def poll(self, now):
+        self.start = now if self.start is None else self.start
+        due = [step for step in plan if step[0] <= now - self.start]
+        del plan[: len(due)]
+        if not plan and (live_scenes(data_dir) or now - self.start > 20):
+            self.quit_requested = True
+        return [RawEvent(key, down, False, now) for _, key, down in due]
+
+    def close(self):
+        pass
+
+
+cli.play_source = Source
+cli.linux_actions = log_only_actions
+code = cli.main(["play", "--windowed", "--data-dir", str(data_dir)])
+print(json.dumps({
+    "code": code,
+    "live": [meta.title for _, meta in live_scenes(data_dir)],
+    "cv2": "cv2" in sys.modules,
+}))
+"""
+
+
+def test_p5_player_never_loads_cv2(tmp_path):
+    # OpenCV is the recorder's alone: importing it stalls the render loop
+    # for tens of milliseconds. A fresh interpreter, so no other test's
+    # import hides one.
+    env = os.environ | {"SDL_VIDEODRIVER": "offscreen"}
+    if sys.platform == "darwin":
+        env["SDL_VIDEO_EXTERNAL_CONTEXT"] = "1"
+
+    result = subprocess.run(
+        [sys.executable, "-c", _PLAYER_RUN, str(tmp_path), "1.2"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+        check=True,
+    )
+
+    outcome = json.loads(result.stdout.splitlines()[-1])
+    assert outcome == {"code": 0, "live": ["Live 1"], "cv2": False}

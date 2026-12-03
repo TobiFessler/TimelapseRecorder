@@ -142,14 +142,34 @@ sudo systemctl restart zeitmaschine-player zeitmaschine-recorder
 
 ## Servicemodus
 
-|◀ und ▶| gemeinsam 5 s halten. Der Bildschirm zeigt Version, Anzahl der
-Szenen, freien Speicher, verlorene Frames, Netzwerkadresse und den Zustand
-der Kamera. Solange er offen ist, wirken die Tasten nicht auf die
-Wiedergabe.
+|◀ und ▶| gemeinsam 5 s halten; nach 1 s erscheint ein Ring „Servicemodus –
+weiter halten“. Oben steht der Status: Version, Szenen, freier Speicher,
+verlorene Frames, Uhrzeit (bestätigt oder unbestätigt), WLAN-Modus und
+Adresse, Recorder und Kamera (letzte Aufnahme, letzter Fehler) und das
+Ergebnis der letzten Aktion. Solange er offen ist, wirken die Tasten nicht
+auf die Wiedergabe.
 
-- ▶/❚❚ 5 s halten: Pi fährt sauber herunter.
-- ▶▶ 5 s halten: Desktop (nächster Abschnitt).
-- Jede andere Taste oder 30 s ohne Eingabe: Servicemodus zu.
+Darunter das Menü: ◀◀/▶▶ wählen, ▶/❚❚ öffnet, |◀ oder ▶| schließt den
+Servicemodus, ebenso 30 s ohne Eingabe.
+
+- **Kamera ausrichten:** das Kamerabild im Vollbild, etwa einmal pro
+  Sekunde neu, mit seinem Alter. Ist es älter als 5 s, bekommt es einen
+  Bernstein-Rahmen und den Hinweis, dass der Recorder nicht antwortet. Die
+  Bilder werden nicht gespeichert, die Aufnahme läuft weiter.
+- **WLAN:** Modus, Netzname, Adresse; im Hotspot auch das Passwort und zwei
+  QR-Codes (WLAN verbinden, Webinterface öffnen).
+- **Hotspot an/aus**, **WLAN-Passwort neu:** siehe Abschnitt WLAN (folgt
+  mit dem nächsten Schritt).
+- **Tastentest:** zeigt jede gedrückte Taste mit Namen; schließt erst nach
+  5 s ohne Tastendruck.
+- **Neue Live-Szene:** startet sofort eine neue Live-Szene, wie
+  `zm scene new`. Titel „Live“ mit Datum, wenn die Uhrzeit bestätigt ist,
+  sonst „Live 1“, „Live 2“ … (eins mehr als die höchste vorhandene Nummer).
+- **Pi neu starten**, **Herunterfahren**, **Desktop** (nächster Abschnitt).
+
+Aktionen fragen vorher nach, z. B. „Wirklich herunterfahren?“; „Abbrechen“
+ist vorausgewählt, ◀◀/▶▶ wechseln, ▶/❚❚ bestätigt, |◀ oder ▶| bricht ab.
+Ansichten schließt jede Taste, den Tastentest nur 5 s Ruhe.
 
 ## Desktop und zurück
 
@@ -159,7 +179,7 @@ Desktop. Für Wartung gibt es den Desktop.
 Hin, bis zum nächsten Neustart:
 
 - Esc auf einer angeschlossenen USB-Tastatur, oder
-- im Servicemodus ▶▶ 5 s halten.
+- im Servicemodus „Desktop“ wählen und bestätigen.
 
 Der Player beendet sich, der Desktop startet. Der Recorder nimmt weiter
 auf. Die Arcade-Tasten tippen auf dem Desktop nichts.
