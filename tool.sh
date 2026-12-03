@@ -4,11 +4,49 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 PY_PATHS=(src tests tools)
+STATIC_DIR=src/zeitmaschine/web/static
+GENERATED_API=src/shared/api/generated.ts
 
 usage() {
     echo "usage: $0 {init|run|test|test-slow|lint|fmt|lock|test-install" \
-        "|openapi} [args...]" >&2
+        "|openapi|web-init|web-dev|web-build} [args...]" >&2
     exit 2
+}
+
+require_web_modules() {
+    if [[ ! -d web/node_modules ]]; then
+        echo "web/node_modules is missing: run ./tool.sh web-init" >&2
+        exit 1
+    fi
+}
+
+# The Pi has no Node, so schema, generated API and built frontend are
+# committed. Builds all three afresh in a temp copy of web/ and fails if a
+# committed one differs; the committed files stay untouched.
+check_web_fresh() {
+    local tmp stale=0
+    tmp=$(mktemp -d)
+    # Expanded now: tmp is local and gone when the trap runs at exit.
+    trap "rm -rf '$tmp'" EXIT
+    rsync -a --exclude node_modules web/ "$tmp/web/"
+    ln -s "$PWD/web/node_modules" "$tmp/web/node_modules"
+    poetry run python tools/export_openapi.py "$tmp/web/openapi.json" \
+        >/dev/null
+    (
+        cd "$tmp/web"
+        npm run --silent codegen >/dev/null
+        npx vite build --outDir "$tmp/static" --logLevel warn
+    )
+    cmp -s "$tmp/web/openapi.json" web/openapi.json ||
+        { echo "stale: web/openapi.json" >&2; stale=1; }
+    cmp -s "$tmp/web/$GENERATED_API" "web/$GENERATED_API" ||
+        { echo "stale: web/$GENERATED_API" >&2; stale=1; }
+    diff -rq "$tmp/static" "$STATIC_DIR" >&2 ||
+        { echo "stale: $STATIC_DIR" >&2; stale=1; }
+    if [[ $stale -ne 0 ]]; then
+        echo "run ./tool.sh web-build and commit the result" >&2
+        exit 1
+    fi
 }
 
 [[ $# -ge 1 ]] || usage
@@ -34,13 +72,18 @@ case "$command" in
         exit "$status"
         ;;
     lint)
+        require_web_modules
         poetry run black --check "${PY_PATHS[@]}"
         poetry run isort --check-only "${PY_PATHS[@]}"
         poetry run pylint "${PY_PATHS[@]}"
+        npm --prefix web run lint
+        check_web_fresh
         ;;
     fmt)
+        require_web_modules
         poetry run isort "${PY_PATHS[@]}"
         poetry run black "${PY_PATHS[@]}"
+        npm --prefix web run format
         ;;
     lock)
         # The runtime dependencies, pinned and hashed, for zm install.
@@ -77,6 +120,20 @@ case "$command" in
     openapi)
         # The web API's schema, which the frontend's types come from.
         poetry run python tools/export_openapi.py
+        ;;
+    web-init)
+        npm --prefix web ci
+        ;;
+    web-dev)
+        # Serves the frontend with /api proxied to ./tool.sh run web --port 8000.
+        require_web_modules
+        npm --prefix web run dev -- "$@"
+        ;;
+    web-build)
+        require_web_modules
+        poetry run python tools/export_openapi.py
+        npm --prefix web run codegen
+        npm --prefix web run build
         ;;
     *)
         usage
