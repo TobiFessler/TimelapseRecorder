@@ -1,0 +1,318 @@
+# Zeitmaschine – Interaktions-Spec
+
+Stand: 2026-12-03 · Status: Entwurf, offene Punkte am Ende
+
+Diese Spec beschreibt, was die Zeitmaschine tut, wenn jemand vor ihr steht.
+Sie ist die Grundlage für die Implementierung und für die Tests: Jede Regel
+hat eine Kennung (z. B. `Z4`), die in den Testnamen wieder auftaucht.
+
+Wie es technisch umgesetzt wird, steht hier nicht. Ausnahme: Abschnitt 9
+legt messbare Anforderungen an Performance und Robustheit fest.
+
+## 1. Grundidee
+
+Die Zeitmaschine ist eine interaktive Kunstinstallation für Festivals. Sie
+zeigt Timelapse-Aufnahmen natürlicher Vorgänge, die normalerweise zu langsam
+ablaufen, um sie wahrzunehmen, und lässt Besucher die Zeit darin anhalten,
+vor- und zurückdrehen.
+
+Sie soll sich nicht wie ein Videoplayer anfühlen, sondern wie ein Instrument,
+mit dem man die Zeit bewegt.
+
+> Die Zeitmaschine soll nicht selbst spektakulär aussehen. Sie soll sichtbar
+> machen, wie spektakulär die Welt ist, wenn man ihre zeitliche Dimension
+> verändert.
+
+### Gestaltungsprinzipien
+
+- Bedienbar ohne Erklärung.
+- Jeder Druck hat sofort eine sichtbare Wirkung.
+- Erkunden statt navigieren. Keine Menüs, keine Einstellungen.
+- Das Bild steht im Mittelpunkt, die Oberfläche tritt zurück.
+- Läuft auch ohne Publikum von selbst.
+- Keine Eingabe führt zu einem Zustand, aus dem man nicht wieder herauskommt.
+
+## 2. Begriffe
+
+| Begriff | Bedeutung |
+| --- | --- |
+| Szene | Eine Timelapse-Aufnahme: eine Folge von Einzelbildern plus Metadaten (Titel, Zeitstempel). |
+| Position | Wo in der Szene wir gerade sind, als Bildnummer (darf Nachkommastellen haben). |
+| Grundzustand | `Play` oder `Pause`. Dahin kehrt die Wiedergabe nach jedem Spulen zurück. |
+| 1× | Normale Wiedergabe: `GRUND_FPS` Bilder der Szene pro Sekunde. |
+| Fahrt | Bewegung durch die Zeit, ausgelöst von ◀◀ oder ▶▶. |
+| Vorschau | Titelkarte vor einer Szene. |
+| Besuchermodus | Jemand hat in den letzten `INAKTIV_TIMEOUT` Sekunden eine Taste gedrückt. |
+| Ablaufmodus | Niemand hat gedrückt. Die Installation spielt alle Szenen in Schleife. |
+
+## 3. Bedienelemente
+
+Fünf beleuchtete Arcade-Buttons in einer Reihe unter dem Display, in zwei
+Gruppen:
+
+    [ ◀◀ ] [ ▶/❚❚ ] [ ▶▶ ]     [ |◀ ] [ ▶| ]
+          Zeit                  Szene
+
+| Button | Aufgabe |
+| --- | --- |
+| ◀◀ Zurück | Zeit rückwärts bewegen |
+| ▶/❚❚ Play/Pause | Zeit anhalten oder weiterlaufen lassen |
+| ▶▶ Vor | Zeit vorwärts bewegen |
+| \|◀ Vorherige | Vorherige Szene |
+| ▶\| Nächste | Nächste Szene |
+
+Es gibt keine weiteren Bedienelemente für Besucher. Funktionen für das Team
+vor Ort laufen über eine versteckte Tastenkombination (Abschnitt 7).
+
+## 4. Zeitsteuerung
+
+### Grundzustand
+
+- **Z1** Play/Pause wechselt zwischen `Play` (1× vorwärts) und `Pause`
+  (Stillstand). Die Wirkung tritt beim Drücken ein, nicht beim Loslassen.
+- **Z2** Es gibt keine dauerhaft einstellbaren Geschwindigkeiten und keine
+  Zeitlupe. Nach jeder Fahrt gilt wieder der Grundzustand.
+
+### Fahrt mit ◀◀ / ▶▶
+
+Ein Druck auf ◀◀ oder ▶▶ startet sofort eine Fahrt in die jeweilige Richtung.
+Es gibt keine Unterscheidung zwischen kurzem und langem Druck, auf die das
+System warten müsste. Stattdessen hat jeder Druck eine Mindestwirkung, und
+wer länger hält, fährt weiter und schneller.
+
+- **Z3** Beim Drücken beginnt die Fahrt ohne Verzögerung mit `SPUL_START`.
+- **Z4** Solange die Taste gehalten wird, beschleunigt die Fahrt innerhalb von
+  `RAMPE` weich auf `SPUL_MAX`.
+- **Z5** Ein Druck wirkt mindestens `MIN_FAHRT` lang, auch wenn die Taste
+  vorher losgelassen wird (Tippen). Eine solche kurze Fahrt bremst am Ende
+  über `AUSROLLEN` weich in den Grundzustand ab.
+- **Z6** Wird die Taste nach mehr als `MIN_FAHRT` losgelassen, endet die Fahrt
+  sofort, ohne Nachlauf. So kann man gezielt an einer Stelle anhalten.
+- **Z7** Nach der Fahrt gilt der Grundzustand: bei `Play` weiter mit 1×
+  vorwärts, bei `Pause` Stillstand. Das gilt auch nach einer Fahrt mit ◀◀.
+- **Z8** Ein erneuter Druck in dieselbe Richtung während einer laufenden Fahrt
+  setzt sie fort, ohne die Geschwindigkeit zu senken. Schnelles mehrfaches
+  Tippen ergibt so eine zusammenhängende Fahrt.
+- **Z9** Play/Pause während einer Fahrt ändert nur den Grundzustand, die Fahrt
+  läuft weiter. Das Overlay zeigt den neuen Grundzustand sofort an.
+
+Ergebnis in der Übersicht:
+
+| Grundzustand | Eingabe | Ergebnis |
+| --- | --- | --- |
+| Play | ▶▶ tippen | kurzer, sichtbarer Sprung nach vorn, dann weiter mit 1× |
+| Play | ◀◀ tippen | kurzer Sprung zurück („nochmal sehen“), dann weiter mit 1× vorwärts |
+| Play | ▶▶ / ◀◀ halten | Fahrt beschleunigt; beim Loslassen sofort weiter mit 1× |
+| Pause | ▶▶ / ◀◀ tippen | kurzer Sprung, danach Stillstand |
+| Pause | ▶▶ / ◀◀ halten | Fahrt beschleunigt; beim Loslassen sofort Stillstand |
+| beliebig | mehrmals schnell tippen | Sprünge reihen sich zu einer Fahrt aneinander |
+
+### Beide Richtungen gleichzeitig
+
+- **Z10** Werden ◀◀ und ▶▶ gleichzeitig gehalten, gilt die zuletzt gedrückte.
+  Die Fahrt dreht sofort um und beginnt wieder mit `SPUL_START`.
+- **Z11** Wird die zuletzt gedrückte losgelassen, während die andere noch
+  gehalten ist, übernimmt die andere (wieder ab `SPUL_START`).
+
+### Anfang und Ende der Szene
+
+- **Z12** Erreicht eine Fahrt den Anfang oder das Ende, bleibt die Position
+  dort stehen, solange die Fahrt andauert. Der Fortschrittsbalken signalisiert
+  den Anschlag (kurzes Aufleuchten). Es wird nicht umgebrochen.
+- **Z13** Endet eine Fahrt am Anfang und der Grundzustand ist `Play`, läuft die
+  Szene von dort mit 1× vorwärts.
+- **Z14** Erreicht die Wiedergabe mit 1× das Ende (oder endet eine Fahrt am
+  Ende bei `Play`), bleibt das letzte Bild `ENDE_HALTEN` lang stehen. Danach:
+  - im **Besuchermodus**: dieselbe Szene beginnt von vorn, ohne Vorschau;
+  - im **Ablaufmodus**: Vorschau der nächsten Szene.
+- **Z15** Bei `Pause` am Ende passiert nichts, bis jemand drückt oder
+  `INAKTIV_TIMEOUT` abläuft (A3).
+
+## 5. Szenen und Vorschau
+
+- **S1** |◀ und ▶| wechseln sofort zur vorherigen bzw. nächsten Szene und
+  zeigen deren Vorschau. Die Liste ist ringförmig (nach der letzten kommt die
+  erste).
+- **S2** Jede Szene beginnt am Anfang mit `Play` und 1×, unabhängig davon, ob
+  vorher pausiert war.
+- **S3** Ein Szenenwechsel bricht eine laufende Fahrt ab. Eine noch gehaltene
+  Spultaste wird ignoriert, bis sie losgelassen ist.
+- **S4** Mehrfaches schnelles Drücken von ▶| blättert durch die Titelkarten.
+  Jede Karte erscheint sofort; die Wiedergabe startet erst `VORSCHAU_DAUER`
+  nach dem letzten Druck.
+- **S5** Wird eine Szenentaste gedrückt, während die andere schon gehalten
+  ist, löst sie keinen Wechsel aus (siehe auch Servicemodus, E6).
+
+### Vorschau
+
+- **S6** Inhalt der Vorschau, über dem abgedunkelten ersten Bild der Szene:
+  - Position in der Sammlung, z. B. `ZEITMASCHINE — 03 / 12`
+  - Titel der Szene
+  - optional eine kurze Beschreibung
+  - reale Dauer im Verhältnis zur Laufzeit, z. B. `7 Tage in 45 Sekunden`
+    (nur wenn Zeitstempel vorhanden sind)
+- **S7** Nach `VORSCHAU_DAUER` blendet die Vorschau weich in die Wiedergabe
+  über.
+- **S8** Play/Pause beendet die Vorschau sofort und startet die Wiedergabe.
+- **S9** ◀◀ oder ▶▶ beenden die Vorschau sofort und wirken direkt auf die
+  Szene (▶▶ startet eine Fahrt ab dem Anfang, ◀◀ stößt an den Anfang an).
+- **S10** Szenen ohne lesbare Bilder werden übersprungen. Gibt es gar keine
+  Szene, zeigt das Display ruhig `ZEITMASCHINE` auf Schwarz und reagiert
+  weiter auf Tasten, ohne abzustürzen.
+
+## 5a. Live-Szene
+
+Die Kamera nimmt während des Festivals auf. Die Szene, in die gerade
+aufgenommen wird, ist die Live-Szene. Ihr Ende ist die Gegenwart.
+
+- **L1** Es gibt höchstens eine Live-Szene. Sie steht immer an erster Stelle
+  (`01 / 12`) und läuft nach dem Einschalten als erste.
+- **L2** Neue Aufnahmen verlängern die Live-Szene während der Wiedergabe. Die
+  Position springt dabei nicht, nur der Fortschrittsbalken passt sich an.
+- **L3** Das neueste Bild ist `JETZT`. ▶▶ bis zum Anschlag führt dorthin
+  (Z12 gilt).
+- **L4** Erreicht die Wiedergabe mit `Play` das neueste Bild:
+  - im **Besuchermodus** bleibt sie dort. Das Overlay zeigt `JETZT`, und jede
+    neue Aufnahme erscheint, sobald sie da ist;
+  - im **Ablaufmodus** geht es nach `ENDE_HALTEN` zur nächsten Szene (Z14).
+- **L5** Die Vorschau der Live-Szene zeigt statt der Dauer `seit 3 Tagen · live`.
+- **L6** Die Live-Szene gilt nur als live, wenn das neueste Bild jünger ist als
+  `LIVE_FRISCH`. Ist die Kamera ausgefallen, verhält sie sich wie eine normale
+  Szene (kein `JETZT`, Ende nach Z14). Die Wiedergabe läuft davon unberührt.
+- **L7** Hat die Live-Szene noch kein Bild, wird sie übersprungen (S10).
+
+### Zeit ohne Batterie-Uhr
+
+Der Pi 4 hat keine Uhr, die ohne Strom weiterläuft. Ohne Netz kennt er nach
+einem Neustart die Uhrzeit nicht.
+
+- **L8** Die Aufnahmezeit (Zeit seit Beginn der Szene) läuft nie rückwärts.
+  Ist die Systemuhr nach einem Neustart nicht verlässlich, zählt der Recorder
+  ab dem letzten Bild weiter und markiert die Lücke.
+- **L9** Eine Uhrzeit wird nur angezeigt, wenn sie für das Bild per
+  Netzwerk-Zeitabgleich bestätigt war (O6).
+
+## 6. Automatischer Ablauf
+
+- **A1** Nach dem Einschalten startet die Wiedergabe ohne Bedienung, mit der
+  Vorschau der ersten Szene.
+- **A2** Im Ablaufmodus folgen alle Szenen in Endlosschleife (Z14).
+- **A3** Nach `INAKTIV_TIMEOUT` ohne Tastendruck wechselt die Installation in
+  den Ablaufmodus. Eine Pause wird aufgehoben, die aktuelle Szene läuft mit 1×
+  weiter und danach geht es zur nächsten. Es wird nicht zu einer Startszene
+  zurückgesprungen.
+- **A4** Jeder Tastendruck startet den Besuchermodus (bzw. verlängert ihn).
+
+## 7. Eingaben und Robustheit
+
+- **E1** Eingaben werden nie blockiert, auch nicht während Überblendungen.
+  Eine Überblendung bricht ab, wenn die Eingabe es erfordert.
+- **E2** Tastenwiederholungen des Betriebssystems werden ignoriert. Zählt nur,
+  wann eine Taste gedrückt und wann sie losgelassen wird. Entprellen
+  übernimmt der Kernel.
+- **E3** Wird eine Taste länger als `KLEMM_TIMEOUT` gehalten, gilt sie als
+  losgelassen (klemmende Taste, jemand lehnt sich darauf). Sie wird ignoriert,
+  bis sie wirklich losgelassen ist. Das wird geloggt.
+- **E4** Tasten, die beim Start bereits gedrückt sind, werden ignoriert, bis
+  sie losgelassen werden.
+- **E5** Jede Kombination gleichzeitig gedrückter Tasten führt zu einem
+  definierten Zustand. Zeit- und Szenentasten beeinflussen sich nur über die
+  Regeln S3 und Z9.
+- **E6** Servicemodus: |◀ und ▶| gemeinsam `SERVICE_HALTEN` lang halten. Der
+  Servicemodus zeigt Status (Version, Szenenanzahl, freier Speicher, verlorene
+  Frames, Netzwerkadresse). Solange er offen ist, wirken die Tasten nicht auf
+  die Wiedergabe. Play/Pause `SERVICE_HALTEN` lang halten fährt das
+  System sauber herunter. Jede andere Taste oder 30 s ohne Eingabe beendet den
+  Servicemodus. Zum Status gehört auch die Kamera: Zeit seit der letzten
+  Aufnahme und der letzte Fehler.
+
+## 8. Display
+
+### Normale Wiedergabe
+
+- **O1** Das Bild füllt das Display. Keine dauerhaft sichtbaren Elemente,
+  außer dem Pause-Symbol (O4).
+
+### Overlay
+
+- **O2** Jeder Tastendruck blendet ein dezentes Overlay ein. Es bleibt
+  sichtbar, solange eine Fahrt läuft, und blendet `OVERLAY_NACHLAUF` nach der
+  letzten Aktivität aus.
+- **O3** Elemente des Overlays:
+  - Symbol für den Zustand: ◀◀, ▶▶, ▶ oder ❚❚
+  - dünner Fortschrittsbalken über die ganze Szene
+  - reale Zeit an der aktuellen Position (O6), sofern Zeitstempel vorhanden
+- **O4** Bei `Pause` bleibt ein kleines Pause-Symbol dauerhaft sichtbar.
+- **O5** Das Overlay sitzt am unteren Rand, also nahe bei den Tasten, damit
+  Druck und Reaktion zusammengehören.
+
+### Reale Zeit
+
+- **O6** Statt Videolaufzeit zeigt das Overlay die Zeit innerhalb des
+  aufgenommenen Vorgangs. Sie läuft beim Spulen mit.
+  - Uhrzeit des Bildes bestätigt (L9): `Tag 03 · 14:32` (Tag seit
+    Aufnahmebeginn, Uhrzeit der Aufnahme)
+  - nur die Aufnahmezeit bekannt: `Tag 03 · 14 h` (Stunden seit Beginn des
+    Tages 03 der Aufnahme)
+  - keine Zeitinformation: nur der Fortschrittsbalken
+- **O7** In der Live-Szene steht am neuesten Bild `JETZT` statt der Zeit (L4).
+
+### Gestaltung
+
+- Schwarz und gebrochenes Weiß, optional ein dezenter Bernstein-Akzent.
+- Monospace-Schrift für Zeitangaben, ruhige Schrift für Titel.
+- Weiche Übergänge, keine VHS-Effekte, kein Bildrauschen, kein Motion Blur.
+- Hoher Kontrast, lesbar aus einigen Metern Entfernung.
+
+## 9. Performance und Robustheit (messbar)
+
+| Kennung | Anforderung |
+| --- | --- |
+| P1 | Wiedergabe mit 1× läuft mit `GRUND_FPS` ohne verlorene Frames, gemessen über 10 min. |
+| P2 | Bei maximaler Spulgeschwindigkeit werden mindestens `GRUND_FPS` Bilder pro Sekunde angezeigt. |
+| P3 | Vom Tastendruck bis zur sichtbaren Änderung vergehen höchstens 50 ms. |
+| P4 | Die Vorschau erscheint höchstens 100 ms nach dem Druck auf eine Szenentaste. |
+| P5 | Eine Aufnahme (Kamera) beeinträchtigt die Wiedergabe nicht messbar. |
+| P6 | 24 h Dauerbetrieb mit zufälligen Tastendrücken ohne Absturz und ohne wachsenden Speicherverbrauch. |
+| P7 | Nach Stromausfall startet die Installation von selbst wieder, ohne Bedienung und ohne kaputte Dateien. |
+
+## 10. Parameter (Startwerte, werden im Test eingestellt)
+
+| Parameter | Startwert | Bedeutung |
+| --- | --- | --- |
+| `GRUND_FPS` | 30 | Bilder pro Sekunde bei 1×. Teilt 60 Hz glatt, damit die Wiedergabe gleichmäßig wirkt. |
+| `SPUL_START` | 3× | Geschwindigkeit sofort beim Drücken |
+| `SPUL_MAX` | ganze Szene in 8 s, mindestens `SPUL_START` | Höchstgeschwindigkeit beim Halten, abhängig von der Szenenlänge |
+| `RAMPE` | 1,5 s | Zeit von `SPUL_START` bis `SPUL_MAX` |
+| `MIN_FAHRT` | 0,4 s | Mindestdauer einer Fahrt (Tippen). Ergibt einen Sprung von etwa 1 s Video. |
+| `AUSROLLEN` | 0,15 s | Weiches Abbremsen am Ende einer kurzen Fahrt |
+| `ENDE_HALTEN` | 2 s | Letztes Bild stehen lassen, bevor es weitergeht |
+| `VORSCHAU_DAUER` | 3 s | Anzeigedauer der Titelkarte |
+| `OVERLAY_NACHLAUF` | 2 s | Overlay nach der letzten Aktivität ausblenden |
+| `INAKTIV_TIMEOUT` | 60 s | Ohne Tastendruck: zurück in den Ablaufmodus |
+| `KLEMM_TIMEOUT` | 20 s | Länger gehaltene Taste gilt als losgelassen |
+| `SERVICE_HALTEN` | 5 s | Haltedauer für den Servicemodus und das Herunterfahren |
+| `LIVE_FRISCH` | 3 × Aufnahmeintervall | Bis zu diesem Alter des neuesten Bildes gilt die Live-Szene als live |
+
+## 11. Offene Punkte
+
+- **Display:** Modell, Auflösung, Bildwiederholrate, Ausrichtung (vermutlich
+  hochkant). Bis zur Klärung sind Auflösung und Drehung in der Konfiguration
+  einstellbar.
+- **Datenmenge:** Anzahl der Szenen, Bilder pro Szene, RAM des Pi. Bestimmt die
+  Größe des Bild-Caches; einstellbar.
+- **Button-LEDs:** Sind sie angeschlossen und gibt es 12 V in der Box? Mögliche
+  Nutzung: Play pulsiert im Ablaufmodus als Einladung, gehaltene Tasten
+  leuchten. Nicht Teil der ersten Umsetzung.
+- **GPIO-Belegung:** Für „nächste Szene“ nennt die README GPIO 18, das
+  Overlay nutzt `gpio=27`. Welcher Pin ist richtig? Sind Esc (GPIO 22) und
+  Reboot (GPIO 10) von außen erreichbar?
+- **Geschwindigkeitsanzeige:** Zeigt das Overlay beim Spulen nur das Symbol
+  oder auch einen Faktor? Entscheidung im Test mit echten Leuten.
+- **Hinweis „gedrückt halten“:** Nach drei Tipps hintereinander auf dieselbe
+  Spultaste dezent einblenden? Nur wenn Tests zeigen, dass Leute das Halten
+  sonst nicht entdecken.
+- **Metadaten alter Projekte:** Die vorhandenen Aufnahmen kennen nur die Zeit
+  seit Programmstart (in Pixeln kodiert). Die Migration übernimmt sie als
+  Aufnahmezeit und das Dateidatum als unbestätigte Uhrzeit. Alte Szenen zeigen
+  deshalb `Tag 03 · 14 h`, bis jemand den Aufnahmebeginn von Hand bestätigt.
