@@ -1,7 +1,8 @@
 """Import the old installation's projects as scenes that are not live.
 
-The old recorder (timelapse.py) wrote projects/<name>/image_<n>.jpg and
-stamped into each frame's top-left pixels the seconds since its start.
+The old recorder (removed; see the git history) wrote
+projects/<name>/image_<n>.jpg and stamped into each frame's top-left
+pixels the seconds since its start.
 Each project folder becomes the scene of its folder name; each frame keeps
 its number n as its index. A run imports the numbers above the scene's
 highest index, so it can be repeated while frames keep arriving and changes
