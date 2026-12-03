@@ -1,0 +1,890 @@
+"""Recorder service (step 3.2): FakeCamera, fake clocks, a temp data dir."""
+
+import dataclasses
+import errno
+import json
+import logging
+import os
+import signal
+import subprocess
+import threading
+from datetime import datetime, timedelta, timezone
+
+import cv2
+import numpy as np
+import pytest
+import simplejpeg
+
+from zeitmaschine import recorder
+from zeitmaschine.__main__ import main
+from zeitmaschine.camera import FakeCamera
+from zeitmaschine.config import Config
+from zeitmaschine.recorder import (
+    IDLE_RECHECK_S,
+    META_LOCK,
+    RECORDER_LOCK,
+    STATUS_FILE,
+    Recorder,
+    clock_confirmed,
+    lock_file,
+    new_scene,
+    read_last_stamp,
+    record,
+    serve,
+    slugify,
+)
+from zeitmaschine.recording_clock import MIN_RESTART_STEP_S
+from zeitmaschine.scenes import (
+    FRAMES_FILE,
+    SCENE_FILE,
+    SCENES_DIR,
+    Catalog,
+    SceneError,
+    SceneMeta,
+    read_scene_meta,
+    write_scene_meta,
+)
+
+MB = 1024 * 1024
+START = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=2)))
+HEADER = "index,file,elapsed_s,wall,wall_confirmed,gap_before\n"
+WALL = START.isoformat()
+
+
+class Crash(BaseException):
+    """The process dies here; BaseException, so nothing catches it."""
+
+
+class FakeMachine:
+    """Clocks that move only when told, and a disk with set free space."""
+
+    def __init__(self):
+        self.mono = 1000.0
+        self.wall = START
+        self.confirmed = True
+        self.free = 10_000 * MB
+
+    def monotonic(self):
+        """The fake monotonic clock."""
+        return self.mono
+
+    def wall_now(self):
+        """The fake system clock."""
+        return self.wall
+
+    def clock_confirmed(self):
+        """Whether network time confirmed the system clock."""
+        return self.confirmed
+
+    def free_bytes(self, _path):
+        """The set free space."""
+        return self.free
+
+    def advance(self, seconds):
+        """Let time pass on both clocks."""
+        self.mono += seconds
+        self.wall += timedelta(seconds=seconds)
+
+
+@pytest.fixture(name="machine")
+def fixture_machine():
+    """Fake clocks and disk."""
+    return FakeMachine()
+
+
+def frames(data_dir, scene_id):
+    """The frames the catalog loads for a scene."""
+    return Catalog(data_dir).scene(scene_id).frames
+
+
+def meta(data_dir, scene_id):
+    """A scene's scene.toml."""
+    return read_scene_meta(data_dir / SCENES_DIR / scene_id / SCENE_FILE)
+
+
+def status(data_dir):
+    """The recorder status file."""
+    return json.loads((data_dir / STATUS_FILE).read_text(encoding="utf-8"))
+
+
+def tick_and_wait(rec, machine, ticks):
+    """The delays tick() asked for, each waited on the fake clock."""
+    delays = []
+    for _ in range(ticks):
+        delays.append(rec.tick())
+        machine.advance(delays[-1])
+    return delays
+
+
+# --- scene new ---------------------------------------------------------------
+
+
+def test_l1_scene_new_makes_the_new_scene_the_only_live_one(tmp_path):
+    first = new_scene(tmp_path, "Erste")
+    second = new_scene(tmp_path, "Zweite")
+
+    assert not meta(tmp_path, first).live
+    assert meta(tmp_path, second).live
+    assert [s.id for s in Catalog(tmp_path).scenes() if s.is_live] == [second]
+
+
+@pytest.mark.parametrize("crash_at", [1, 2, 3])
+def test_l1_a_crash_during_scene_new_never_leaves_two_live_scenes(
+    tmp_path, monkeypatch, crash_at
+):
+    new_scene(tmp_path, "Alt")
+    real_write = recorder.write_scene_meta
+    writes = []
+
+    def crashing_write(scene_dir, scene_meta):
+        writes.append(scene_dir)
+        if len(writes) == crash_at:
+            raise Crash
+        real_write(scene_dir, scene_meta)
+
+    monkeypatch.setattr(recorder, "write_scene_meta", crashing_write)
+    with pytest.raises(Crash):
+        new_scene(tmp_path, "Neu")
+
+    live = []
+    for scene_dir in (tmp_path / SCENES_DIR).iterdir():
+        try:
+            live.append(read_scene_meta(scene_dir / SCENE_FILE).live)
+        except SceneError:
+            pass
+    assert sum(live) <= 1
+
+
+def test_l1_scene_new_waits_while_the_recorder_writes_start_wall(
+    tmp_path, machine, monkeypatch
+):
+    first = new_scene(tmp_path, "Erste", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    real_write = recorder.write_scene_meta
+    racers = []
+
+    def scene_new_meanwhile(scene_dir, scene_meta):
+        if not racers:
+            racers.append(
+                threading.Thread(target=new_scene, args=(tmp_path, "B"))
+            )
+            racers[0].start()
+            # Time enough for scene new to finish, were it not locked out.
+            racers[0].join(0.5)
+        real_write(scene_dir, scene_meta)
+
+    monkeypatch.setattr(recorder, "write_scene_meta", scene_new_meanwhile)
+    rec.tick()
+    racers[0].join()
+
+    assert meta(tmp_path, first).start_wall == START
+    assert [s.id for s in Catalog(tmp_path).scenes() if s.is_live] == ["b"]
+    assert not meta(tmp_path, first).live
+
+
+@pytest.mark.parametrize(
+    ("interval", "message"),
+    [
+        ("0.5", "below the minimum of 1 s"),
+        ("86401", "above the maximum of 86400 s"),
+    ],
+)
+def test_scene_new_rejects_an_interval_outside_one_second_to_one_day(
+    tmp_path, capsys, interval, message
+):
+    with pytest.raises(SystemExit) as exit_info:
+        main(
+            ["scene", "new", "Szene", "--interval", interval]
+            + ["--data-dir", str(tmp_path)]
+        )
+    assert exit_info.value.code == 2
+    assert message in capsys.readouterr().err
+    assert not (tmp_path / SCENES_DIR).exists()
+
+
+def test_scene_new_with_a_title_in_use_gets_its_own_folder(tmp_path):
+    assert [new_scene(tmp_path, "Test") for _ in range(3)] == [
+        "test",
+        "test-2",
+        "test-3",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("title", "slug"),
+    [
+        ("Aufbau der Bühne", "aufbau-der-buehne"),
+        ("Straße 1", "strasse-1"),
+        ("Café", "cafe"),
+        ("!!!", "szene"),
+    ],
+)
+def test_slug_is_the_title_in_lower_case_ascii(title, slug):
+    assert slugify(title) == slug
+
+
+# --- Capture and schedule ----------------------------------------------------
+
+
+def test_one_frame_per_interval_on_the_monotonic_clock(tmp_path, machine):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+
+    assert rec.tick() == 10
+    machine.advance(4)
+    machine.wall -= timedelta(hours=1)  # a wall clock jump does not count
+    assert rec.tick() == pytest.approx(6)
+    machine.advance(6)
+    rec.tick()
+
+    assert [
+        (f.index, f.elapsed_s, f.gap_before) for f in frames(tmp_path, scene)
+    ] == [
+        (0, 0.0, False),
+        (1, 10.0, False),
+    ]
+
+
+def test_after_a_hang_the_next_capture_is_one_interval_after_the_last(
+    tmp_path, machine
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()
+    machine.advance(35)
+
+    assert rec.tick() == 10
+    assert rec.tick() == 10
+
+    late = frames(tmp_path, scene)[-1]
+    assert (late.index, late.elapsed_s, late.gap_before) == (1, 35.0, True)
+
+
+def test_frame_pixels_carry_no_time_stamp(tmp_path, machine):
+    scene = new_scene(tmp_path, "Live")
+    Recorder(tmp_path, FakeCamera(), machine=machine).tick()
+
+    jpeg = (tmp_path / SCENES_DIR / scene / "000000.jpg").read_bytes()
+    image = simplejpeg.decode_jpeg(jpeg)
+
+    # The fake frame is one flat gray; the old pixel time code was not.
+    assert image.shape == (48, 64, 3)
+    assert int(image.max()) - int(image.min()) <= 2
+
+
+def test_recorder_follows_a_new_live_scene(tmp_path, machine):
+    first = new_scene(tmp_path, "Erste", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()
+    second = new_scene(tmp_path, "Zweite", interval_s=10)
+    machine.advance(10)
+
+    rec.tick()
+
+    assert len(frames(tmp_path, first)) == 1
+    [frame] = frames(tmp_path, second)
+    assert (frame.elapsed_s, frame.gap_before) == (0.0, False)
+    assert status(tmp_path)["live_scene"] == second
+
+
+def test_a_long_interval_does_not_delay_noticing_a_new_live_scene(
+    tmp_path, machine
+):
+    new_scene(tmp_path, "Langsam", interval_s=3600)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    waits, scenes = [], []
+
+    def wait(delay):
+        waits.append(delay)
+        if not scenes:
+            scenes.append(new_scene(tmp_path, "Neu", interval_s=3600))
+        else:
+            rec.stop()
+        machine.advance(delay)
+
+    rec.run(wait)
+
+    assert waits == [IDLE_RECHECK_S] * 2
+    assert len(frames(tmp_path, scenes[0])) == 1
+
+
+def test_a_live_scene_without_frames_csv_gets_one_and_its_frames(
+    tmp_path, machine
+):
+    scene = new_scene(tmp_path, "Live")
+    (tmp_path / SCENES_DIR / scene / FRAMES_FILE).unlink()
+
+    Recorder(tmp_path, FakeCamera(), machine=machine).tick()
+
+    assert len(frames(tmp_path, scene)) == 1
+
+
+def test_without_a_live_scene_the_recorder_idles_and_logs_once(
+    tmp_path, machine, caplog
+):
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+
+    with caplog.at_level(logging.WARNING, logger="zeitmaschine.recorder"):
+        assert tick_and_wait(rec, machine, 3) == [IDLE_RECHECK_S] * 3
+    assert status(tmp_path)["state"] == "no_live_scene"
+    assert len([r for r in caplog.records if "no live scene" in r.message]) == 1
+
+    scene = new_scene(tmp_path, "Live")
+    rec.tick()
+    assert len(frames(tmp_path, scene)) == 1
+
+
+def test_status_reports_capture_camera_and_disk(tmp_path, machine):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    Recorder(tmp_path, FakeCamera(), machine=machine).tick()
+
+    assert status(tmp_path) == {
+        "state": "recording",
+        "live_scene": scene,
+        "interval_s": 10.0,
+        "last_capture_wall": WALL,
+        "last_capture_wall_confirmed": True,
+        "last_capture_index": 0,
+        "last_error": None,
+        "last_error_wall": None,
+        "free_disk_mb": 10_000,
+        "camera_backend": "fake",
+        "camera_width": 64,
+        "camera_height": 48,
+    }
+
+
+# --- Crash safety ------------------------------------------------------------
+
+
+def make_crash(monkeypatch, stage):
+    """Make target.name kill the process, before or after it ran."""
+    target, name, after = stage
+    real = getattr(target, name)
+
+    def crashing(*args, **kwargs):
+        if after:
+            real(*args, **kwargs)
+        raise Crash
+
+    monkeypatch.setattr(target, name, crashing)
+
+
+@pytest.mark.parametrize(
+    ("stage", "lines_left", "next_index"),
+    [
+        pytest.param((os, "fsync", False), 1, 1, id="after temp write"),
+        pytest.param((os, "rename", False), 1, 1, id="after fsync"),
+        pytest.param(
+            (recorder, "fsync_dir", False), 1, 2, id="before the dir fsync"
+        ),
+        # An orphan JPEG: its index is skipped, never reused.
+        pytest.param(
+            (recorder, "append_frame", False), 1, 2, id="after rename"
+        ),
+        pytest.param((recorder, "append_frame", True), 2, 2, id="after append"),
+    ],
+)
+def test_p7_a_crash_at_any_write_stage_leaves_a_scene_that_loads_and_continues(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    tmp_path,
+    machine,
+    monkeypatch,
+    caplog,
+    stage,
+    lines_left,
+    next_index,
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    scene_dir = tmp_path / SCENES_DIR / scene
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()
+    machine.advance(10)
+    with monkeypatch.context() as patch:
+        make_crash(patch, stage)
+        with pytest.raises(Crash):
+            rec.tick()
+
+    with caplog.at_level(logging.WARNING, logger="zeitmaschine.scenes"):
+        loaded = frames(tmp_path, scene)
+    assert len(loaded) == lines_left
+    assert not caplog.records
+    machine.advance(100)
+    Recorder(tmp_path, FakeCamera(), machine=machine).tick()
+
+    after_restart = frames(tmp_path, scene)
+    assert after_restart[-1].index == next_index
+    assert after_restart[-1].gap_before
+    elapsed = [f.elapsed_s for f in after_restart]
+    assert elapsed == sorted(elapsed) and len(set(elapsed)) == len(elapsed)
+    assert not list(scene_dir.glob(".*"))
+
+
+@pytest.mark.parametrize("cut", [1, 2, 20, 48])
+def test_p7_a_torn_last_line_leaves_a_scene_that_loads_and_continues(
+    tmp_path, machine, cut
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    scene_dir = tmp_path / SCENES_DIR / scene
+    tick_and_wait(Recorder(tmp_path, FakeCamera(), machine=machine), machine, 3)
+    path = scene_dir / FRAMES_FILE
+    # The last line is 49 bytes; cut off its end, as a power cut would.
+    path.write_bytes(path.read_bytes()[:-cut])
+    jpegs = {jpeg: jpeg.read_bytes() for jpeg in scene_dir.glob("*.jpg")}
+
+    frames(tmp_path, scene)
+    machine.advance(100)
+    tick_and_wait(Recorder(tmp_path, FakeCamera(), machine=machine), machine, 2)
+
+    after = frames(tmp_path, scene)
+    indices = [f.index for f in after]
+    elapsed = [f.elapsed_s for f in after]
+    assert len(set(indices)) == len(indices)
+    assert elapsed == sorted(elapsed)
+    assert {jpeg: jpeg.read_bytes() for jpeg in jpegs} == jpegs
+
+
+def test_a_second_recorder_on_the_same_data_dir_refuses_to_start(
+    tmp_path, monkeypatch, caplog
+):
+    started = []
+    monkeypatch.setattr(recorder, "OpenCvCamera", lambda _: FakeCamera())
+    monkeypatch.setattr(recorder, "serve", lambda rec: started.append(rec) or 0)
+
+    with lock_file(tmp_path / RECORDER_LOCK):
+        with caplog.at_level(logging.ERROR, logger="zeitmaschine.recorder"):
+            assert record(Config(tmp_path)) == 1
+    assert not started
+    assert RECORDER_LOCK in caplog.text
+
+    assert record(Config(tmp_path)) == 0
+    assert len(started) == 1
+
+
+def test_recorder_lock_errors_end_record_with_one_line(
+    tmp_path, monkeypatch, caplog
+):
+    def no_locks(_file, _operation):
+        raise OSError(errno.ENOLCK, "No locks available")
+
+    monkeypatch.setattr(recorder.fcntl, "flock", no_locks)
+
+    with caplog.at_level(logging.ERROR, logger="zeitmaschine.recorder"):
+        assert record(Config(tmp_path)) == 1
+    [line] = caplog.messages
+    assert RECORDER_LOCK in line and "No locks available" in line
+
+
+def test_locking_an_existing_file_needs_only_read_access(tmp_path):
+    path = tmp_path / RECORDER_LOCK
+    path.touch(mode=0o444)
+
+    with lock_file(path, wait=False):
+        with pytest.raises(BlockingIOError):
+            lock_file(path, wait=False)
+
+
+def test_a_failed_meta_lock_for_start_wall_shows_in_the_status(
+    tmp_path, machine
+):
+    new_scene(tmp_path, "Live")
+    (tmp_path / META_LOCK).unlink()
+    (tmp_path / META_LOCK).mkdir()  # cannot be opened as a file
+
+    Recorder(tmp_path, FakeCamera(), machine=machine).tick()
+
+    assert status(tmp_path)["state"] == "recording"
+    assert "start_wall not written" in status(tmp_path)["last_error"]
+
+
+def test_sigterm_finishes_the_write_under_way_and_exits_0(
+    tmp_path, machine, monkeypatch
+):
+    scene = new_scene(tmp_path, "Live")
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    real_rename = os.rename
+
+    def rename_after_sigterm(source, target):
+        os.kill(os.getpid(), signal.SIGTERM)
+        real_rename(source, target)
+
+    monkeypatch.setattr(os, "rename", rename_after_sigterm)
+
+    assert serve(rec) == 0
+    assert len(frames(tmp_path, scene)) == 1
+    assert status(tmp_path)["state"] == "stopped"
+
+
+# --- Disk and camera ---------------------------------------------------------
+
+
+def test_capture_pauses_below_the_free_space_threshold_and_resumes_above(
+    tmp_path, machine, caplog
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), min_free_mb=500, machine=machine)
+    machine.free = 400 * MB
+
+    with caplog.at_level(logging.ERROR, logger="zeitmaschine.recorder"):
+        tick_and_wait(rec, machine, 3)
+    assert frames(tmp_path, scene) == []
+    assert len(caplog.records) == 1
+    assert status(tmp_path)["state"] == "disk_low"
+    assert status(tmp_path)["free_disk_mb"] == 400
+
+    machine.free = 600 * MB
+    rec.tick()
+    assert len(frames(tmp_path, scene)) == 1
+    assert status(tmp_path)["state"] == "recording"
+
+
+def test_a_failing_camera_is_retried_with_backoff_without_exiting(
+    tmp_path, machine
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    camera = FakeCamera()
+    rec = Recorder(tmp_path, camera, machine=machine)
+    rec.tick()
+    machine.advance(10)
+    camera.unplugged = True
+
+    assert tick_and_wait(rec, machine, 8) == [1, 2, 4, 8, 16, 32, 60, 60]
+    assert status(tmp_path)["state"] == "camera_error"
+    assert "unplugged" in status(tmp_path)["last_error"]
+
+    camera.unplugged = False
+    rec.tick()
+    assert len(frames(tmp_path, scene)) == 2
+
+
+def free_space_unknown(machine, _camera):
+    """The disk cannot say how much space is free."""
+
+    def fail(_path):
+        raise OSError(errno.EIO, "Input/output error")
+
+    machine.free_bytes = fail
+
+
+def empty_frame(_machine, camera):
+    """The camera delivers a frame without pixels."""
+    camera.read = lambda: np.zeros((0, 0, 3), np.uint8)
+
+
+def unforeseen_error(_machine, camera):
+    """Something raises that nobody planned for."""
+
+    def fail():
+        # A real OpenCV assertion (cv2.error).
+        cv2.imencode(".jpg", np.zeros((0, 0, 3), np.uint8))
+
+    camera.read = fail
+
+
+@pytest.mark.parametrize(
+    ("fault", "state"),
+    [
+        (free_space_unknown, "disk_error"),
+        (empty_frame, "write_error"),
+        (unforeseen_error, "error"),
+    ],
+)
+def test_the_recorder_survives_an_error_logs_it_once_and_recovers(
+    tmp_path, machine, caplog, fault, state
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    camera = FakeCamera()
+    rec = Recorder(tmp_path, camera, machine=machine)
+    rec.tick()
+    machine.advance(10)
+    fault(machine, camera)
+
+    with caplog.at_level(logging.ERROR, logger="zeitmaschine.recorder"):
+        tick_and_wait(rec, machine, 3)
+    assert status(tmp_path)["state"] == state
+    assert len(caplog.records) == 1
+
+    vars(machine).pop("free_bytes", None)
+    vars(camera).pop("read", None)
+    machine.advance(60)
+    rec.tick()
+    assert len(frames(tmp_path, scene)) == 2
+    assert status(tmp_path)["state"] == "recording"
+
+
+@pytest.mark.parametrize(("interval", "used"), [(0.2, 1.0), (1e10, 86400.0)])
+def test_an_interval_outside_one_second_to_one_day_is_clamped_with_a_warning(
+    tmp_path, machine, caplog, interval, used
+):
+    new_scene(tmp_path, "Szene", interval_s=interval)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+
+    with caplog.at_level(logging.WARNING, logger="zeitmaschine.recorder"):
+        assert tick_and_wait(rec, machine, 2) == [used, used]
+    assert status(tmp_path)["interval_s"] == used
+    assert len([r for r in caplog.records if "outside" in r.message]) == 1
+
+
+def live_choices(data_dir):
+    """The live scene as the recorder and as the catalog choose it."""
+    infos = Catalog(data_dir).scenes()
+    return (
+        recorder.live_scenes(data_dir)[0][0].name,
+        next(info.id for info in infos if info.is_live),
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "chosen"),
+    [
+        ("equal mtimes", "alpha"),
+        ("newer wall, older mtime", "beta"),
+        ("no frames.csv", "alpha"),
+    ],
+)
+def test_l1_recorder_and_catalog_choose_the_same_of_several_live_scenes(
+    tmp_path, case, chosen
+):
+    for title in ("alpha", "beta"):
+        new_scene(tmp_path, title)
+    alpha, beta = (tmp_path / SCENES_DIR / slug for slug in ("alpha", "beta"))
+    write_scene_meta(
+        alpha, dataclasses.replace(meta(tmp_path, "alpha"), live=True)
+    )
+    os.utime(alpha / FRAMES_FILE, (1e9, 1e9))
+    os.utime(beta / FRAMES_FILE, (1e9, 1e9))
+    if case == "newer wall, older mtime":
+        (alpha / "000000.jpg").write_bytes(b"jpeg")
+        with (alpha / FRAMES_FILE).open("a", encoding="utf-8") as file:
+            file.write("0,000000.jpg,0.0,2040-01-01T00:00:00+00:00,1,0\n")
+        os.utime(alpha / FRAMES_FILE, (1e9, 1e9))
+        os.utime(beta / FRAMES_FILE, (2e9, 2e9))
+    if case == "no frames.csv":
+        (beta / FRAMES_FILE).unlink()
+
+    assert live_choices(tmp_path) == (chosen, chosen)
+
+
+def test_of_several_live_scenes_the_one_written_last_gets_the_frames(
+    tmp_path, machine
+):
+    older, newer = new_scene(tmp_path, "Neu"), new_scene(tmp_path, "Alt")
+    scene_dir = tmp_path / SCENES_DIR / older
+    write_scene_meta(
+        scene_dir, dataclasses.replace(meta(tmp_path, older), live=True)
+    )
+    # The slug alone would pick "neu", the frames.csv changed last "alt".
+    os.utime(scene_dir / FRAMES_FILE, (1, 1))
+
+    Recorder(tmp_path, FakeCamera(), machine=machine).tick()
+
+    assert (len(frames(tmp_path, newer)), len(frames(tmp_path, older))) == (
+        1,
+        0,
+    )
+
+
+# --- Time stamps -------------------------------------------------------------
+
+
+def run_timedatectl(stdout="", returncode=0, raises=None):
+    """A subprocess.run that answers like timedatectl, or raises."""
+
+    def run(command, **_kwargs):
+        if raises is not None:
+            raise raises
+        return subprocess.CompletedProcess(command, returncode, stdout, "")
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("platform", "run", "confirmed"),
+    [
+        ("linux", run_timedatectl("NTPSynchronized=yes\n"), True),
+        ("linux", run_timedatectl("NTPSynchronized=no\n"), False),
+        ("linux", run_timedatectl("NTPSynchronized=yes\n", 1), False),
+        ("linux", run_timedatectl("NTPSynchronized=yes, maybe\n"), False),
+        ("linux", run_timedatectl(raises=FileNotFoundError()), False),
+        (
+            "linux",
+            run_timedatectl(raises=subprocess.TimeoutExpired("timedatectl", 2)),
+            False,
+        ),
+        ("darwin", run_timedatectl(raises=FileNotFoundError()), True),
+    ],
+)
+def test_l9_only_systemds_exact_yes_confirms_the_clock_on_linux(
+    platform, run, confirmed
+):
+    assert clock_confirmed(platform, run) is confirmed
+
+
+class SyncingMachine(FakeMachine):
+    """Network time sets the clock right after the recorder asked."""
+
+    def clock_confirmed(self):
+        answer = self.confirmed
+        self.confirmed, self.wall = True, START
+        return answer
+
+
+def test_l9_a_clock_sync_during_capture_never_marks_a_stale_wall_confirmed(
+    tmp_path,
+):
+    scene = new_scene(tmp_path, "Live")
+    machine = SyncingMachine()
+    machine.confirmed, machine.wall = False, datetime(
+        1970, 1, 1, tzinfo=timezone.utc
+    )
+
+    Recorder(tmp_path, FakeCamera(), machine=machine).tick()
+
+    [frame] = frames(tmp_path, scene)
+    assert (frame.wall, frame.wall_confirmed) == (START, False)
+
+
+@pytest.mark.parametrize(
+    ("confirmed", "start_wall"), [(True, START), (False, None)]
+)
+def test_l9_start_wall_is_written_only_from_a_confirmed_first_frame(
+    tmp_path, machine, confirmed, start_wall
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    assert meta(tmp_path, scene).start_wall is None
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    machine.confirmed = confirmed
+    rec.tick()
+    machine.confirmed = True
+    machine.advance(10)
+    rec.tick()
+
+    assert meta(tmp_path, scene).start_wall == start_wall
+
+
+@pytest.mark.parametrize(
+    "failure", [Crash, OSError(errno.EIO, "I/O")], ids=["crash", "write error"]
+)
+def test_l9_start_wall_lost_after_the_first_frame_comes_from_that_frame(
+    tmp_path, machine, monkeypatch, failure
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    real_write = recorder.write_scene_meta
+    calls = []
+
+    def failing_once(scene_dir, scene_meta):
+        calls.append(scene_dir)
+        if len(calls) == 1:
+            raise failure
+        real_write(scene_dir, scene_meta)
+
+    monkeypatch.setattr(recorder, "write_scene_meta", failing_once)
+    try:
+        rec.tick()
+    except Crash:
+        rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    assert meta(tmp_path, scene).start_wall is None
+    machine.advance(100)
+    rec.tick()
+
+    assert meta(tmp_path, scene).start_wall == START
+
+
+@pytest.mark.parametrize(
+    ("body", "elapsed", "confirmed", "has_lines"),
+    [
+        # empty elapsed_s: the line before counts
+        (
+            f"0,000000.jpg,0.0,{WALL},1,0\n1,000001.jpg,,{WALL},1,0\n",
+            0.0,
+            True,
+            True,
+        ),
+        # naive, unparsable or empty wall: not confirmed
+        ("0,000000.jpg,5.0,2026-07-01T12:00:00,1,0\n", 5.0, False, True),
+        ("0,000000.jpg,5.0,gestern,1,0\n", 5.0, False, True),
+        ("0,000000.jpg,5.0,,1,0\n", 5.0, False, True),
+        # a whole last line without its newline counts, a cut one does not
+        (
+            f"0,000000.jpg,5.0,{WALL},1,0\n1,000001.jpg,15.0,{WALL},1,0",
+            15.0,
+            True,
+            True,
+        ),
+        (
+            f"0,000000.jpg,5.0,{WALL},1,0\n1,000001.jpg,15.0,{WALL},1,",
+            5.0,
+            True,
+            True,
+        ),
+        (f"0,000000.jpg,5.0,{WALL},1,0\n1,000001.jpg,15", 5.0, True, True),
+        # no line with a usable time
+        ("0,000000.jpg,,,0,0\n", None, None, True),
+        ("", None, None, False),
+    ],
+)
+def test_l8_last_stamp_comes_from_the_last_line_with_a_usable_time(
+    tmp_path, body, elapsed, confirmed, has_lines
+):
+    (tmp_path / FRAMES_FILE).write_text(HEADER + body, encoding="utf-8")
+
+    stamp, lines = read_last_stamp(tmp_path)
+
+    assert lines is has_lines
+    if elapsed is None:
+        assert stamp is None
+    else:
+        assert (stamp.elapsed_s, stamp.wall_confirmed) == (elapsed, confirmed)
+
+
+def test_l8_first_timed_frame_after_untimed_lines_marks_a_gap(
+    tmp_path, machine
+):
+    scene = new_scene(tmp_path, "Live")
+    with (tmp_path / SCENES_DIR / scene / FRAMES_FILE).open("a") as file:
+        file.write("0,000000.jpg,,,0,0\n")
+
+    Recorder(tmp_path, FakeCamera(), machine=machine).tick()
+
+    frame = frames(tmp_path, scene)[-1]
+    assert (frame.index, frame.elapsed_s, frame.gap_before) == (1, 0.0, True)
+
+
+def test_l8_unusable_last_stamp_counts_on_the_least_step(
+    tmp_path, machine, caplog
+):
+    scene = new_scene(tmp_path, "Live")
+    with (tmp_path / SCENES_DIR / scene / FRAMES_FILE).open("a") as file:
+        # Confirmed, but out of range in UTC: next_stamp cannot use it.
+        file.write("0,000000.jpg,5.0,0001-01-01T00:00:00+01:00,1,0\n")
+
+    with caplog.at_level(logging.ERROR, logger="zeitmaschine.recorder"):
+        Recorder(tmp_path, FakeCamera(), machine=machine).tick()
+
+    frame = frames(tmp_path, scene)[-1]
+    assert (frame.elapsed_s, frame.gap_before) == (
+        5.0 + MIN_RESTART_STEP_S,
+        True,
+    )
+    assert "time stamp from the last frame on" in caplog.text
+
+
+def test_l8_naive_start_wall_is_ignored_with_a_log_line(
+    tmp_path, machine, caplog
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    scene_dir = tmp_path / SCENES_DIR / scene
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    machine.confirmed = False
+    rec.tick()
+    naive = START.replace(tzinfo=None) - timedelta(hours=5)
+    write_scene_meta(scene_dir, SceneMeta("Live", True, 10.0, start_wall=naive))
+    machine.confirmed = True
+    machine.advance(1000)
+
+    with caplog.at_level(logging.WARNING, logger="zeitmaschine.recorder"):
+        Recorder(tmp_path, FakeCamera(), machine=machine).tick()
+
+    # Without a usable start the restart counts on the least step (L8).
+    assert frames(tmp_path, scene)[-1].elapsed_s == MIN_RESTART_STEP_S
+    assert "without UTC offset" in caplog.text

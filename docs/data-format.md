@@ -146,10 +146,52 @@ O6).
 
 ## One live scene
 
-At most one scene is live (L1). If several have `live = true`, the one with
-the newest frame line stays live: by the wall time of its last frame, else
-by the modification time of its `frames.csv`. The others are treated as not
-live, and a warning is logged.
+At most one scene is live (L1). If several have `live = true`, the one
+whose `frames.csv` changed last stays live (a missing `frames.csv` counts as
+oldest); of equal times, the slug first in order. Recorder and player choose
+alike. The others are treated as not live, and a warning is logged. A live
+scene without `frames.csv` gets one from the recorder.
+
+## `recorder-status.json`
+
+The recorder (step 3.2) keeps `<data_dir>/recorder-status.json` up to date
+for the service screen (E6) and the live check (L6). It is replaced
+atomically (temp file, rename) whenever its content changes, but not
+fsynced: it describes the moment, and the recorder writes it anew after a
+restart. So after a power cut it can also be empty or not valid JSON;
+readers must treat that like a missing file. Readers must expect it
+missing, stale or from an older recorder, and ignore unknown keys.
+
+```json
+{
+  "state": "recording",
+  "live_scene": "aufbau-der-buehne",
+  "interval_s": 30.0,
+  "last_capture_wall": "2026-07-01T12:00:30+02:00",
+  "last_capture_wall_confirmed": true,
+  "last_capture_index": 1,
+  "last_error": "camera: camera 0 did not open (v4l2)",
+  "last_error_wall": "2026-07-01T11:58:02+02:00",
+  "free_disk_mb": 41230,
+  "camera_backend": "v4l2",
+  "camera_width": 1920,
+  "camera_height": 1080
+}
+```
+
+| Key | Content |
+| --- | ------- |
+| `state` | `recording`, `no_live_scene`, `disk_low` (free space below `[recorder] min_free_mb`), `disk_error` (free space could not be read; retried each interval), `camera_error` (retried with backoff up to 60 s), `write_error`, `error` (an unforeseen error, logged with its traceback; retried after 1, 2, 4 s, then every 5 s), `stopped` (the service ended); `null` before the first step |
+| `live_scene` | Slug of the scene the recorder captures into, `null` without one |
+| `interval_s` | That scene's capture interval; one below 1 s is raised to 1 s, one above 86400 s (a day) lowered to 86400 s |
+| `last_capture_wall` | System clock at the last stored frame, ISO 8601 with offset; trustworthy only with `last_capture_wall_confirmed` (L9) |
+| `last_capture_wall_confirmed` | Whether network time confirmed that clock |
+| `last_capture_index` | `index` of the last stored frame; changes with every frame, so a reader can time the age of the newest frame on its own monotonic clock, without trusting either wall clock |
+| `last_error`, `last_error_wall` | Text and wall time of the latest problem; kept after it is resolved |
+| `free_disk_mb` | Free space on the data file system at the last check, in MiB |
+| `camera_backend`, `camera_width`, `camera_height` | OpenCV backend (`v4l2`, `avfoundation`) and the resolution the camera delivers |
+
+Values not known yet are `null`.
 
 ## Compatibility
 

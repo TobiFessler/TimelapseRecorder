@@ -121,7 +121,7 @@ def create_frames_file(scene_dir: Path) -> None:
         ) from error
     finally:
         tmp.unlink()
-    _fsync_dir(scene_dir)
+    fsync_dir(scene_dir)
 
 
 def append_frame(scene_dir: Path, entry: FrameEntry) -> None:
@@ -195,7 +195,7 @@ def next_index(scene_dir: Path) -> int:
 def _write_atomic(path: Path, text: str) -> None:
     tmp = _write_temp(path.parent, text.encode("utf-8"))
     tmp.replace(path)
-    _fsync_dir(path.parent)
+    fsync_dir(path.parent)
 
 
 def _write_temp(folder: Path, data: bytes) -> Path:
@@ -211,7 +211,8 @@ def _write_temp(folder: Path, data: bytes) -> Path:
     return tmp
 
 
-def _fsync_dir(path: Path) -> None:
+def fsync_dir(path: Path) -> None:
+    """Make the renames and links in a folder durable."""
     fd = os.open(path, os.O_RDONLY)
     try:
         os.fsync(fd)
@@ -659,24 +660,30 @@ def _check_version(data_dir: Path) -> None:
         )
 
 
+def pick_live(frames_mtimes: dict[str, float]) -> str | None:
+    """L1: of the scenes flagged live, the slug of the one that stays live.
+
+    The one whose frames.csv changed last (0 for a missing one, the
+    oldest); a tie goes to the slug first in order. Recorder and catalog
+    both choose by this, from inputs a stat gives, so they never disagree.
+    """
+    return min(
+        frames_mtimes,
+        key=lambda slug: (-frames_mtimes[slug], slug),
+        default=None,
+    )
+
+
 def _live_scene(scenes: list[Scene], problems: set[str]) -> Scene | None:
-    """The one live scene (L1): the newest of those marked live."""
-    marked = [scene for scene in scenes if scene.meta.live]
-    if not marked:
+    """The one live scene (L1), as pick_live() chooses it."""
+    marked = {scene.id: scene for scene in scenes if scene.meta.live}
+    slug = pick_live({s.id: s.frames_mtime for s in marked.values()})
+    if slug is None:
         return None
-    live = max(marked, key=_newest_write)
     if len(marked) > 1:
-        others = ", ".join(s.id for s in marked if s is not live)
-        problems.add(f"several live scenes: {live.id} stays live, not {others}")
-    return live
-
-
-def _newest_write(scene: Scene) -> float:
-    # Elapsed times count from each scene's own start, so they cannot be
-    # compared across scenes; wall time or the file's mtime can.
-    if scene.frames and scene.frames[-1].wall is not None:
-        return scene.frames[-1].wall.timestamp()
-    return scene.frames_mtime
+        others = ", ".join(s for s in marked if s != slug)
+        problems.add(f"several live scenes: {slug} stays live, not {others}")
+    return marked[slug]
 
 
 def _sort_key(scene: Scene, is_live: bool) -> tuple[Any, ...]:

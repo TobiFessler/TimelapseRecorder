@@ -5,6 +5,7 @@ import pytest
 
 from zeitmaschine.config import (
     CONFIG_FILE,
+    CameraSettings,
     Config,
     DisplaySettings,
     load_config,
@@ -53,6 +54,15 @@ cache_mb = 256
 [keys]
 play = "space"
 next = "right"
+
+[camera]
+device = 1
+backend = "v4l2"
+width = 1280
+height = 720
+
+[recorder]
+min_free_mb = 200
 """,
     )
 
@@ -65,6 +75,8 @@ next = "right"
     assert config.keys[pygame.K_RIGHT] is Button.NEXT
     assert config.keys[pygame.K_a] is Button.BACK
     assert pygame.K_s not in config.keys
+    assert config.camera == CameraSettings(1, "v4l2", 1280, 720)
+    assert config.min_free_mb == 200
 
 
 @pytest.mark.parametrize(
@@ -88,6 +100,13 @@ next = "right"
         ("[keys]\nplay = 32", "keys.play"),
         ('[keys]\nplay = "a"', "keys.play: key 'a' is already back"),
         ('[keys]\nnext = "escape"', "keys.next: escape is taken"),
+        ("[camera]\nresolution = 720", "camera.resolution"),
+        ("[camera]\ndevice = -1", "camera.device"),
+        ("[camera]\ndevice = true", "camera.device"),
+        ('[camera]\nbackend = "v4l"', "camera.backend"),
+        ("[camera]\nwidth = 0", "camera.width"),
+        ("[recorder]\nmin_free_mb = 0", "recorder.min_free_mb"),
+        ("[recorder]\nmin_free = 500", "recorder.min_free"),
         ("[display\n", CONFIG_FILE),
     ],
 )

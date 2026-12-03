@@ -42,6 +42,22 @@ Data flow (runtime): `CameraCapture` writes frames -> `ProjectManager` provides 
 - Slow motion (plant growth, construction progress): `60-300` seconds
 - Very slow / long-term projects (days to weeks): `300-1800+` seconds
 
+## Live-Szene am Mac testen
+
+Aufnahme und Wiedergabe laufen in zwei getrennten Terminalfenstern:
+
+```bash
+./tool.sh run scene new "Test" --interval 2   # neue Live-Szene, alle 2 s ein Bild
+./tool.sh run record                           # Fenster 1: Recorder
+./tool.sh run play --windowed                  # Fenster 2: Player
+```
+
+Die Live-Szene wächst, während sie läuft; mit ▶▶ bis zum Anschlag geht es
+zu `JETZT`. Einen Stromausfall simuliert man, indem man den Recorder
+mitten im Lauf hart beendet (`kill -9`) und neu startet: Die Szene lädt
+weiter, die Lücke wird markiert. Beim ersten Start fragt macOS einmal nach
+der Kamera-Erlaubnis für die Terminal-App. Die echte OV2710 über USB 2.0
+mit MJPG wird nur auf dem Pi geprüft.
 
 ## Materials
 

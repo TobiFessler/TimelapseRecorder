@@ -436,19 +436,21 @@ def test_l1_live_first_then_order_then_start_time_then_slug(data_dir):
     ]
 
 
-def test_l1_of_several_live_scenes_the_newest_stays_live(data_dir, caplog):
+def test_l1_of_several_live_scenes_the_one_written_last_stays_live(
+    data_dir, caplog
+):
     live = SceneMeta("Live", live=True, interval_s=10.0)
-    make_scene(data_dir, "old", live, frames=[timed(0)])
-    make_scene(
-        data_dir, "new", live, frames=[timed(0, start=START.replace(day=2))]
-    )
+    # The slug alone would pick "alt", the frames.csv written last "neu".
+    alt = make_scene(data_dir, "alt", live, frames=[timed(0)])
+    make_scene(data_dir, "neu", live, frames=[timed(0)])
+    os.utime(alt / FRAMES_FILE, (1, 1))
     with caplog.at_level(logging.WARNING):
         infos = Catalog(data_dir).scenes()
     assert [(i.id, i.is_live) for i in infos] == [
-        ("new", True),
-        ("old", False),
+        ("neu", True),
+        ("alt", False),
     ]
-    assert caplog.messages == ["several live scenes: new stays live, not old"]
+    assert caplog.messages == ["several live scenes: neu stays live, not alt"]
 
 
 @pytest.mark.parametrize(

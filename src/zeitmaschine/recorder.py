@@ -1,0 +1,728 @@
+"""The recorder service: one camera frame per interval into the live scene.
+
+It runs apart from the player (decision 9), so a hanging camera never
+stalls playback (P5). Its writes are ordered so a power cut at any point
+leaves scenes the catalog loads (P7, docs/data-format.md).
+"""
+
+import csv
+import dataclasses
+import fcntl
+import itertools
+import json
+import logging
+import math
+import os
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import unicodedata
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, TextIO
+
+import cv2
+import numpy as np
+
+from zeitmaschine.camera import Camera, CameraError, OpenCvCamera
+from zeitmaschine.config import Config
+from zeitmaschine.recording_clock import (
+    MIN_RESTART_STEP_S,
+    Stamp,
+    next_stamp,
+)
+from zeitmaschine.scenes import (
+    FRAMES_FILE,
+    SCENE_FILE,
+    SCENES_DIR,
+    VERSION_FILE,
+    FrameEntry,
+    SceneError,
+    SceneMeta,
+    append_frame,
+    create_frames_file,
+    fsync_dir,
+    next_index,
+    pick_live,
+    read_scene_meta,
+    write_data_version,
+    write_scene_meta,
+)
+
+logger = logging.getLogger(__name__)
+
+STATUS_FILE = "recorder-status.json"
+# Held for the recorder's lifetime: a second one would reuse indices.
+RECORDER_LOCK = ".recorder.lock"
+# Held around every read-modify-write of a scene.toml.
+META_LOCK = ".meta.lock"
+JPEG_QUALITY = 80  # as the old recorder
+DEFAULT_INTERVAL_S = 30.0
+# Shorter would capture faster than a frame is stored on the Pi's SD card.
+MIN_INTERVAL_S = 1.0
+MAX_INTERVAL_S = 86400.0  # a day
+# How often the recorder looks again for a (new) live scene, at the latest.
+IDLE_RECHECK_S = 5.0
+# Camera retries wait 1, 2, 4 ... seconds, at most this long.
+MAX_BACKOFF_S = 60.0
+TIMEDATECTL_TIMEOUT_S = 2.0
+_MB = 1024 * 1024
+# Stands in for a frame line's missing or naive wall time. next_stamp
+# reads last.wall only when last.wall_confirmed, which such a line is not.
+_NO_WALL = datetime.fromtimestamp(0, UTC)
+
+
+# --- Machine -----------------------------------------------------------------
+
+
+def clock_confirmed(
+    platform: str = sys.platform,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> bool:
+    """Whether network time vouches for the system clock now (L9).
+
+    On Linux only systemd's exact answer counts; a missing timedatectl, a
+    hang or any other output means unconfirmed. macOS has no timedatectl,
+    but a battery clock and network time of its own: its clock counts as
+    confirmed.
+    """
+    if platform == "darwin":
+        return True
+    try:
+        result = run(
+            ["timedatectl", "show", "-p", "NTPSynchronized"],
+            capture_output=True,
+            text=True,
+            timeout=TIMEDATECTL_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return (
+        result.returncode == 0
+        and result.stdout.strip() == "NTPSynchronized=yes"
+    )
+
+
+class Machine:
+    """The clocks and the disk as the recorder reads them; tests fake it."""
+
+    def monotonic(self) -> float:
+        """Seconds on a clock that never jumps."""
+        return time.monotonic()
+
+    def wall_now(self) -> datetime:
+        """The system clock with the UTC offset in force now."""
+        return datetime.now().astimezone()
+
+    def clock_confirmed(self) -> bool:
+        """Whether network time confirmed the system clock."""
+        return clock_confirmed()
+
+    def free_bytes(self, path: Path) -> int:
+        """Free space on the file system holding path."""
+        return shutil.disk_usage(path).free
+
+
+# --- Frames on disk ----------------------------------------------------------
+
+
+def write_frame(scene_dir: Path, index: int, jpeg: bytes, stamp: Stamp) -> None:
+    """Store a frame so that a power cut at any point leaves it loadable.
+
+    The JPEG is whole under its final name before its line is appended. A
+    crash before the rename leaves a dot temp file that the reader ignores
+    and the next frame of the same index overwrites; one after it leaves an
+    orphan JPEG that the reader ignores and next_index() skips, so its
+    index is never used again.
+    """
+    name = f"{index:06d}.jpg"
+    tmp = scene_dir / f".{name}.tmp"
+    with tmp.open("wb") as file:
+        file.write(jpeg)
+        file.flush()
+        os.fsync(file.fileno())
+    os.rename(tmp, scene_dir / name)
+    # The rename must be durable before a line can point to the file.
+    fsync_dir(scene_dir)
+    append_frame(
+        scene_dir,
+        FrameEntry(
+            index,
+            name,
+            stamp.elapsed_s,
+            stamp.wall,
+            stamp.wall_confirmed,
+            stamp.gap_before,
+        ),
+    )
+
+
+def read_last_stamp(scene_dir: Path) -> tuple[Stamp | None, bool]:
+    """The stamp of the last frame line with a usable elapsed_s.
+
+    Also whether frames.csv has any frame line at all. A last line without
+    its newline counts if it is whole: its last field, gap_before, is one
+    character, so a cut line lacks it. A missing or naive wall time makes
+    the stamp unconfirmed. Bad content never raises.
+    """
+    try:
+        lines = (scene_dir / FRAMES_FILE).read_bytes().split(b"\n")
+    except FileNotFoundError:
+        return None, False
+    header = _row(lines[0]) or []
+    rows = [raw for raw in lines[1:] if raw.strip()]
+    for raw in reversed(rows):
+        stamp = _line_stamp(header, raw)
+        if stamp is not None:
+            return stamp, True
+    return None, bool(rows)
+
+
+def _line_stamp(header: list[str], raw: bytes) -> Stamp | None:
+    row = _row(raw)
+    if row is None or len(row) != len(header):
+        return None
+    return _stamp(dict(zip(header, row)))
+
+
+def _row(raw: bytes) -> list[str] | None:
+    try:
+        return next(csv.reader([raw.decode("utf-8")]), None)
+    except (UnicodeDecodeError, csv.Error):
+        return None
+
+
+def _stamp(fields: dict[str, str]) -> Stamp | None:
+    gap = fields.get("gap_before")
+    try:
+        elapsed = float(fields.get("elapsed_s", ""))
+    except ValueError:
+        return None
+    if gap not in ("0", "1") or not (math.isfinite(elapsed) and elapsed >= 0):
+        return None
+    wall = _aware_time(fields.get("wall", ""))
+    confirmed = wall is not None and fields.get("wall_confirmed") == "1"
+    return Stamp(elapsed, wall or _NO_WALL, confirmed, gap == "1")
+
+
+def _aware_time(text: str) -> datetime | None:
+    """text as a time with a UTC offset, else None."""
+    try:
+        when = datetime.fromisoformat(text)
+        when.timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+    return when if when.utcoffset() is not None else None
+
+
+# --- Scenes ------------------------------------------------------------------
+
+
+def lock_file(path: Path, wait: bool = True) -> TextIO:
+    """path opened and exclusively flocked; closing it releases the lock.
+
+    Without wait, raises BlockingIOError if another process holds it.
+    Opened read-only, so locking an existing file needs no write access.
+    """
+    file = os.fdopen(
+        os.open(path, os.O_RDONLY | os.O_CREAT, 0o644), encoding="utf-8"
+    )
+    try:
+        fcntl.flock(
+            file, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB
+        )
+    except BaseException:
+        file.close()
+        raise
+    return file
+
+
+def live_scenes(data_dir: Path) -> list[tuple[Path, SceneMeta]]:
+    """The scenes flagged live, read from their scene.toml files alone.
+
+    Not the catalog: it reads every frame of every scene, which would cost
+    the player (P5). The one pick_live() chooses comes first.
+    """
+    live, mtimes = {}, {}
+    try:
+        folders = list((data_dir / SCENES_DIR).iterdir())
+    except FileNotFoundError:
+        return []
+    for folder in folders:
+        if folder.name.startswith("."):
+            continue
+        try:
+            meta = read_scene_meta(folder / SCENE_FILE)
+        except SceneError:
+            continue  # not a scene the catalog loads, so not live either
+        if not meta.live:
+            continue
+        try:
+            # As the catalog computes it, so both choose alike.
+            mtime = (folder / FRAMES_FILE).stat().st_mtime_ns / 1e9
+        except FileNotFoundError:
+            mtime = 0.0
+        except OSError:
+            continue
+        live[folder.name], mtimes[folder.name] = (folder, meta), mtime
+    first = pick_live(mtimes)
+    return sorted(live.values(), key=lambda scene: scene[0].name != first)
+
+
+def slugify(title: str) -> str:
+    """A folder name from a title: lower-case ASCII words joined by -."""
+    text = title.lower()
+    for umlaut, spelled in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        text = text.replace(umlaut, spelled)
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore")
+    return re.sub(r"[^a-z0-9]+", "-", text.decode()).strip("-") or "szene"
+
+
+def new_scene(
+    data_dir: Path, title: str, interval_s: float = DEFAULT_INTERVAL_S
+) -> str:
+    """Create a scene and make it the only live one (L1); returns its id.
+
+    The new scene goes live only after all others stopped being live, so a
+    crash in between leaves no live scene, never two.
+    """
+    if not (math.isfinite(interval_s) and interval_s > 0):
+        raise ValueError(f"interval must be positive: {interval_s}")
+    scenes_dir = data_dir / SCENES_DIR
+    scenes_dir.mkdir(parents=True, exist_ok=True)
+    # Under the lock, so the recorder cannot write an old scene.toml back
+    # in between and leave two scenes live (L1).
+    with lock_file(data_dir / META_LOCK):
+        if not (data_dir / VERSION_FILE).exists():
+            write_data_version(data_dir)
+        slug = slugify(title)
+        for number in itertools.count(1):
+            scene_dir = scenes_dir / (
+                slug if number == 1 else f"{slug}-{number}"
+            )
+            try:
+                scene_dir.mkdir()
+                break
+            except FileExistsError:
+                continue
+        meta = SceneMeta(title, live=False, interval_s=interval_s)
+        write_scene_meta(scene_dir, meta)
+        create_frames_file(scene_dir)
+        for other in sorted(scenes_dir.iterdir()):
+            if other == scene_dir or other.name.startswith("."):
+                continue
+            try:
+                old = read_scene_meta(other / SCENE_FILE)
+            except SceneError:
+                continue  # not a scene the catalog loads, so not live either
+            if old.live:
+                write_scene_meta(other, dataclasses.replace(old, live=False))
+                logger.info("scene %s is no longer live", other.name)
+        write_scene_meta(scene_dir, dataclasses.replace(meta, live=True))
+        return scene_dir.name
+
+
+# --- Recorder ----------------------------------------------------------------
+
+
+class Recorder:  # pylint: disable=too-many-instance-attributes
+    """Captures into the live scene; tick() does one step, run() loops.
+
+    Problems (no live scene, disk low, camera, write errors) are logged when
+    they change and shown in recorder-status.json; none ends the run.
+    """
+
+    def __init__(
+        self,
+        data_dir: Path,
+        camera: Camera,
+        min_free_mb: int = 500,
+        machine: Machine | None = None,
+    ) -> None:
+        self._data_dir = data_dir
+        self._camera = camera
+        self._min_free = min_free_mb * _MB
+        self._machine = machine or Machine()
+        self.stop_requested = False
+        self._camera_open = False
+        self._backoff = 0.0
+        self._retry_at = -math.inf
+        # Per scene: taken up anew whenever the live scene changes. "" is
+        # no slug, so the first tick takes up the live scene or its lack.
+        self._scene_id: str | None = ""
+        self._scene_dir: Path | None = None
+        self._due = -math.inf
+        self._index: int | None = None
+        self._last: Stamp | None = None
+        self._last_mono: float | None = None
+        self._earlier_lines = False
+        self._start_pending = False
+        # What was logged last, so a repeat is not logged again.
+        self._ignored_start: datetime | None = None
+        self._clamped_interval: float | None = None
+        self._several_live = ""
+        self._start_error = ""
+        self.status: dict[str, Any] = dict.fromkeys(
+            (
+                "state",
+                "live_scene",
+                "interval_s",
+                "last_capture_wall",
+                "last_capture_wall_confirmed",
+                "last_capture_index",
+                "last_error",
+                "last_error_wall",
+                "free_disk_mb",
+                "camera_backend",
+                "camera_width",
+                "camera_height",
+            )
+        )
+        self._written_status: dict[str, Any] = {}
+
+    def stop(self) -> None:
+        """Ask run() to return after the step under way; signal-safe."""
+        self.stop_requested = True
+
+    def run(self, wait: Callable[[float], object] = time.sleep) -> None:
+        """Tick until stop(); wait(seconds) sleeps between ticks."""
+        try:
+            while not self.stop_requested:
+                delay = self.tick()
+                if not self.stop_requested:
+                    # Never longer, so a `scene new` is noticed soon even
+                    # in a scene with a long interval.
+                    wait(min(delay, IDLE_RECHECK_S))
+        finally:
+            self._camera.close()
+            self.status["state"] = "stopped"
+            self._write_status()
+
+    def tick(self) -> float:
+        """Capture if a frame is due; returns the seconds to the next tick."""
+        try:
+            delay = self._step()
+            if self._start_pending:
+                self._start_pending = not self._write_start_wall()
+            return delay
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            # The last resort: an error nobody foresaw must not end the
+            # service, or the installation stops recording unnoticed.
+            self._problem("error", f"unexpected: {error!r}", error)
+            self._backoff = min(2 * self._backoff or 1.0, MAX_BACKOFF_S)
+            return self._backoff
+        finally:
+            self._write_status()
+
+    def _step(self) -> float:
+        scene = self._live_scene()
+        if scene is None:
+            return IDLE_RECHECK_S
+        scene_dir, meta = scene
+        now = self._machine.monotonic()
+        if now < self._due:
+            return self._due - now
+        interval = self._interval(meta.interval_s)
+        self.status["interval_s"] = interval
+        if not self._disk_ok():
+            self._due = now + interval
+            return interval
+        if now < self._retry_at:
+            return self._retry_at - now
+        # Before the wall clock: a sync in between then gives a correct
+        # wall time marked unconfirmed, never a stale one marked confirmed.
+        confirmed = self._machine.clock_confirmed()
+        try:
+            frame = self._read_frame()
+        except CameraError as error:
+            self._camera.close()
+            self._camera_open = False
+            self._backoff = min(2 * self._backoff or 1.0, MAX_BACKOFF_S)
+            self._retry_at = now + self._backoff
+            self._problem("camera_error", f"camera: {error}")
+            return self._backoff
+        self._backoff, self._retry_at = 0.0, -math.inf
+        wall, mono = self._machine.wall_now(), self._machine.monotonic()
+        # Scheduled from the capture, so a late one is followed by the next
+        # one an interval later, not by a burst to catch up.
+        self._due = mono + interval
+        stamp = self._stamp(meta.start_wall, interval, wall, confirmed, mono)
+        self._capture(scene_dir, frame, stamp, mono)
+        return interval
+
+    def _disk_ok(self) -> bool:
+        try:
+            free = self._machine.free_bytes(self._data_dir)
+        except OSError as error:
+            self._problem("disk_error", f"free space unknown: {error}")
+            return False
+        self.status["free_disk_mb"] = free // _MB
+        if free < self._min_free:
+            self._problem(
+                "disk_low",
+                f"capture paused: {free // _MB} MB free, below"
+                f" {self._min_free // _MB} MB",
+            )
+            return False
+        return True
+
+    def _live_scene(self) -> tuple[Path, SceneMeta] | None:
+        live = live_scenes(self._data_dir)
+        several = ", ".join(folder.name for folder, _ in live[1:])
+        if several and several != self._several_live:
+            logger.warning(
+                "several live scenes: recording into %s, not into %s",
+                live[0][0].name,
+                several,
+            )
+        self._several_live = several
+        scene = live[0] if live else None
+        if (scene[0].name if scene else None) != self._scene_id:
+            self._take_up(scene)
+        return scene
+
+    def _take_up(self, scene: tuple[Path, SceneMeta] | None) -> None:
+        """Start on a newly live scene, or idle without one."""
+        if scene is None:
+            logger.warning("no live scene; idle until `scene new`")
+            self.status["state"] = "no_live_scene"
+            self._start_pending = False
+        else:
+            scene_dir, meta = scene
+            # Before anything is set: if this fails, the next tick takes
+            # the scene up anew.
+            if not (scene_dir / FRAMES_FILE).exists():
+                create_frames_file(scene_dir)  # live, so it gets frames (L7)
+            self._last, self._earlier_lines = read_last_stamp(scene_dir)
+            self._start_pending = meta.start_wall is None
+            logger.info("recording into scene %s", scene_dir.name)
+        self._scene_dir = scene[0] if scene else None
+        self._scene_id = scene[0].name if scene else None
+        self._due, self._index, self._last_mono = -math.inf, None, None
+        self.status["live_scene"] = self._scene_id
+
+    def _interval(self, interval_s: float) -> float:
+        interval = min(max(interval_s, MIN_INTERVAL_S), MAX_INTERVAL_S)
+        if interval_s not in (interval, self._clamped_interval):
+            logger.warning(
+                "interval_s %g outside %g..%g s; capturing every %g s",
+                interval_s,
+                MIN_INTERVAL_S,
+                MAX_INTERVAL_S,
+                interval,
+            )
+            self._clamped_interval = interval_s
+        return interval
+
+    def _read_frame(self) -> np.ndarray:
+        if not self._camera_open:
+            info = self._camera.open()
+            self._camera_open = True
+            logger.info(
+                "camera open: %s, %dx%d, %d driver buffer(s)",
+                info.backend,
+                info.width,
+                info.height,
+                info.buffers,
+            )
+            self.status.update(
+                camera_backend=info.backend,
+                camera_width=info.width,
+                camera_height=info.height,
+            )
+        return self._camera.read()
+
+    def _stamp(
+        self,
+        start: datetime | None,
+        interval: float,
+        wall: datetime,
+        confirmed: bool,
+        mono: float,
+    ) -> Stamp:
+        if start is not None and start.utcoffset() is None:
+            if start != self._ignored_start:
+                logger.warning(
+                    "%s: start_wall %s without UTC offset ignored",
+                    self._scene_id,
+                    start.isoformat(),
+                )
+                self._ignored_start = start
+            start = None
+        try:
+            stamp = next_stamp(
+                self._last,
+                last_mono=self._last_mono,
+                start_wall=start,
+                wall_now=wall,
+                wall_confirmed=confirmed,
+                mono_now=mono,
+                interval_s=interval,
+            )
+        except (ValueError, TypeError, OverflowError) as error:
+            # L8 without trusting anything else: count on the least step.
+            logger.error("time stamp from the last frame on: %s", error)
+            elapsed = (
+                self._last.elapsed_s + MIN_RESTART_STEP_S if self._last else 0.0
+            )
+            stamp = Stamp(elapsed, wall, confirmed, gap_before=True)
+        if self._last is None and self._earlier_lines:
+            # Frames without a usable time came before: mark the gap.
+            stamp = dataclasses.replace(stamp, gap_before=True)
+        return stamp
+
+    def _capture(
+        self, scene_dir: Path, frame: np.ndarray, stamp: Stamp, mono: float
+    ) -> None:
+        try:
+            if self._index is None:
+                self._index = next_index(scene_dir)
+            ok, jpeg = cv2.imencode(
+                ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY]
+            )
+            if not ok:
+                raise ValueError("JPEG encoding failed")
+            write_frame(scene_dir, self._index, jpeg.tobytes(), stamp)
+        # pylint: disable-next=catching-non-exception
+        except (OSError, ValueError, cv2.error) as error:
+            # Take the index from the disk again: the frame may be half there.
+            self._index = None
+            self._problem("write_error", f"frame not written: {error}")
+            return
+        self.status.update(
+            last_capture_wall=stamp.wall.isoformat(timespec="seconds"),
+            last_capture_wall_confirmed=stamp.wall_confirmed,
+            last_capture_index=self._index,
+        )
+        if self.status["state"] != "recording":
+            logger.info("capturing into %s", scene_dir.name)
+            self.status["state"] = "recording"
+        self._last, self._last_mono = stamp, mono
+        self._index += 1
+
+    def _write_start_wall(self) -> bool:
+        """Record the confirmed start from the first frame; whether done.
+
+        From the first frame line only, so restarts measure from when the
+        recording began, not from `scene new` or a later frame. Retried
+        each tick until written, so a crash or failed write after the
+        first frame does not lose it (P7). Under the meta lock and read
+        again, so a live flag changed by `scene new` is kept (L1).
+        """
+        scene_dir = self._scene_dir
+        assert scene_dir is not None
+        try:
+            with (scene_dir / FRAMES_FILE).open("rb") as file:
+                header, first = _row(file.readline()) or [], file.readline()
+            if not first:
+                return False  # no frame yet
+            stamp = _line_stamp(header, first)
+            if not (stamp and stamp.elapsed_s == 0 and stamp.wall_confirmed):
+                return True  # the start is unknown for good
+            with lock_file(self._data_dir / META_LOCK):
+                meta = read_scene_meta(scene_dir / SCENE_FILE)
+                if meta.start_wall is None:
+                    write_scene_meta(
+                        scene_dir,
+                        dataclasses.replace(meta, start_wall=stamp.wall),
+                    )
+        except (SceneError, OSError) as error:
+            message = f"{scene_dir.name}: start_wall not written: {error}"
+            if message != self._start_error:
+                logger.error("%s", message)
+            self._start_error = message
+            # Not a state of its own: capture goes on meanwhile.
+            self.status.update(
+                last_error=message,
+                last_error_wall=self._machine.wall_now().isoformat(
+                    timespec="seconds"
+                ),
+            )
+            return False
+        return True
+
+    def _problem(
+        self, state: str, message: str, error: Exception | None = None
+    ) -> None:
+        # Once per problem, not per retry; the status has the latest text.
+        # An unforeseen error is logged once per distinct error, with its
+        # traceback.
+        if state != self.status["state"] or (
+            error is not None and message != self.status["last_error"]
+        ):
+            logger.error("%s", message, exc_info=error)
+        self.status.update(
+            state=state,
+            last_error=message,
+            last_error_wall=self._machine.wall_now().isoformat(
+                timespec="seconds"
+            ),
+        )
+
+    def _write_status(self) -> None:
+        """Replace the status file when it changed; atomic, not fsynced.
+
+        It only describes the moment: after a power cut the next tick
+        writes it anew.
+        """
+        if self.status == self._written_status:
+            return
+        path = self._data_dir / STATUS_FILE
+        tmp = path.with_name(f".{STATUS_FILE}.tmp")
+        try:
+            tmp.write_text(json.dumps(self.status, indent=2) + "\n", "utf-8")
+            tmp.replace(path)
+        except OSError as error:
+            logger.warning("%s not written: %s", path, error)
+            return
+        self._written_status = dict(self.status)
+
+
+def serve(recorder: Recorder) -> int:
+    """Run until SIGTERM or SIGINT; the write under way finishes first."""
+    # The handler only sets a flag, so no write is cut short; the wakeup
+    # pipe ends the wait between ticks at once.
+    wake_read, wake_write = os.pipe()
+    os.set_blocking(wake_write, False)
+    old_fd = signal.set_wakeup_fd(wake_write)
+    old_handlers = {
+        signum: signal.signal(signum, lambda *_: recorder.stop())
+        for signum in (signal.SIGTERM, signal.SIGINT)
+    }
+    try:
+        recorder.run(lambda delay: select.select([wake_read], [], [], delay))
+    finally:
+        for signum, handler in old_handlers.items():
+            signal.signal(signum, handler)
+        signal.set_wakeup_fd(old_fd)
+        os.close(wake_read)
+        os.close(wake_write)
+    return 0
+
+
+def record(config: Config) -> int:
+    """The `record` command: capture with the configured camera.
+
+    Refuses to start while another recorder runs on the same data folder.
+    """
+    config.data_dir.mkdir(parents=True, exist_ok=True)
+    path = config.data_dir / RECORDER_LOCK
+    try:
+        lock = lock_file(path, wait=False)
+    except BlockingIOError:
+        logger.error("another recorder holds %s; not starting", path)
+        return 1
+    except OSError as error:
+        logger.error("%s not locked, not starting: %s", path, error)
+        return 1
+    with lock:
+        # The player needs the other cores (P5).
+        cv2.setNumThreads(1)
+        camera = OpenCvCamera(config.camera)
+        return serve(Recorder(config.data_dir, camera, config.min_free_mb))

@@ -1,4 +1,4 @@
-"""Player configuration: the data dir and its optional config.toml.
+"""Configuration of player and recorder: the data dir and its config.toml.
 
 A missing config.toml means the defaults. An unknown section or key, or a
 bad value, raises ValueError naming it, so a typo on site is loud.
@@ -29,6 +29,7 @@ DEFAULT_KEYS = {
     Button.NEXT: "e",
 }
 _ROTATIONS = (0, 90, 180, 270)
+_CAMERA_BACKENDS = ("auto", "v4l2", "avfoundation")
 _BUTTON_NAMES = {button.name.lower() for button in Button}
 
 
@@ -43,8 +44,18 @@ class DisplaySettings:
 
 
 @dataclass(frozen=True)
-class Config:
-    """Everything the player reads at start.
+class CameraSettings:
+    """The [camera] section; backend "auto" picks one by platform."""
+
+    device: int = 0
+    backend: str = "auto"
+    width: int = 1920
+    height: int = 1080
+
+
+@dataclass(frozen=True)
+class Config:  # pylint: disable=too-many-instance-attributes
+    """Everything the player and the recorder read at start.
 
     keys maps pygame key codes to buttons.
     """
@@ -57,6 +68,9 @@ class Config:
     keys: Mapping[int, Button] = field(
         default_factory=lambda: _key_codes(DEFAULT_KEYS)
     )
+    camera: CameraSettings = CameraSettings()
+    # Below this the recorder stops capturing, so the SD card never fills.
+    min_free_mb: int = 500
 
 
 def load_config(data_dir: Path) -> Config:
@@ -76,7 +90,7 @@ def load_config(data_dir: Path) -> Config:
 
 
 def _config(data_dir: Path, document: dict[str, Any]) -> Config:
-    sections = {"display", "params", "loader", "keys"}
+    sections = {"display", "params", "loader", "keys", "camera", "recorder"}
     for name, value in document.items():
         if name not in sections:
             raise ValueError(f"unknown section: {name}")
@@ -87,6 +101,8 @@ def _config(data_dir: Path, document: dict[str, Any]) -> Config:
     display_keys = {f.name for f in dataclasses.fields(DisplaySettings)}
     _check_keys("display", display, display_keys)
     _check_keys("loader", loader, {"workers", "cache_mb"})
+    recorder = document.get("recorder", {})
+    _check_keys("recorder", recorder, {"min_free_mb"})
     try:
         params = Params.from_mapping(document.get("params", {}))
     except ValueError as error:
@@ -98,6 +114,10 @@ def _config(data_dir: Path, document: dict[str, Any]) -> Config:
         workers=_positive_int("loader.workers", loader.get("workers", 3)),
         cache_mb=_positive_int("loader.cache_mb", loader.get("cache_mb", 512)),
         keys=_key_codes(DEFAULT_KEYS | _buttons(document.get("keys", {}))),
+        camera=_camera(document.get("camera", {})),
+        min_free_mb=_positive_int(
+            "recorder.min_free_mb", recorder.get("min_free_mb", 500)
+        ),
     )
 
 
@@ -134,6 +154,28 @@ def _display(table: dict[str, Any]) -> DisplaySettings:
             )
         rotations[key] = value
     return DisplaySettings(size=size, fullscreen=fullscreen, **rotations)
+
+
+def _camera(table: dict[str, Any]) -> CameraSettings:
+    defaults = CameraSettings()
+    _check_keys("camera", table, {f.name for f in dataclasses.fields(defaults)})
+    device = table.get("device", defaults.device)
+    if isinstance(device, bool) or not isinstance(device, int) or device < 0:
+        raise ValueError(
+            f"camera.device: expected a device number, got {device!r}"
+        )
+    backend = table.get("backend", defaults.backend)
+    if backend not in _CAMERA_BACKENDS:
+        raise ValueError(
+            f"camera.backend: expected one of {_CAMERA_BACKENDS}, got"
+            f" {backend!r}"
+        )
+    return CameraSettings(
+        device=device,
+        backend=backend,
+        width=_positive_int("camera.width", table.get("width", 1920)),
+        height=_positive_int("camera.height", table.get("height", 1080)),
+    )
 
 
 def _buttons(table: dict[str, Any]) -> dict[Button, str]:
