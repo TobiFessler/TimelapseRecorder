@@ -268,30 +268,25 @@ def test_s10_empty_shows_the_title_on_black(make_renderer):
 
 
 def test_e6_service_screen_replaces_everything_else(make_renderer):
-    service = ServiceView(lines=("Szenen: 3",), shutdown_progress=0.5)
     view = View(
         scene_id="s",
         overlay=overlay(),
         preview=card(),
         paused=True,
-        service=service,
+        service=ServiceView(lines=("Szenen: 3",)),
     )
     screen = shot(make_renderer(), view, make_frame(grey(255)))
-    brightness = screen.mean(axis=-1)
-    drawn = brightness > 40
+    drawn = screen.mean(axis=-1) > 40
     text = drawn[: HEIGHT // 8, : WIDTH // 2]
-    shutdown_bar = brightness[HEIGHT * 3 // 4 :]
     assert text.sum() > 20
-    assert (shutdown_bar[:, : WIDTH // 3] > BRIGHT).any()
-    assert (shutdown_bar[:, WIDTH * 3 // 4 :] < BRIGHT).all()
-    assert drawn.sum() == text.sum() + (shutdown_bar > 40).sum()
+    assert drawn.sum() == text.sum()
 
 
 LONG_ERROR = "Letzter Fehler: frame not written: " + "/sehr/langer/pfad" * 30
 
 
 def test_e6_a_long_service_line_wraps_within_the_margins(make_renderer):
-    view = View(service=ServiceView(lines=(LONG_ERROR,), shutdown_progress=0))
+    view = View(service=ServiceView(lines=(LONG_ERROR,)))
 
     lit = shot(make_renderer(), view).mean(axis=-1) > 40
 
@@ -303,11 +298,7 @@ def test_e6_a_long_service_line_wraps_within_the_margins(make_renderer):
 def test_e6_a_long_service_line_takes_at_most_three_lines(
     make_renderer, rendered
 ):
-    view = View(
-        service=ServiceView(
-            lines=(LONG_ERROR, "Netzwerk: —"), shutdown_progress=0
-        )
-    )
+    view = View(service=ServiceView(lines=(LONG_ERROR, "Netzwerk: —")))
 
     make_renderer().draw(view, None, None)
 

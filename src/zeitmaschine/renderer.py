@@ -55,7 +55,7 @@ _SHADOW_ALPHA = 0.5
 _PREVIEW_CENTRE = 0.45  # vertical centre of the card text, of the height
 _LINE_GAP = 0.6  # between card lines, in units of the small text height
 # A long service line (an error with a path) wraps, but may not push the
-# lines below it or the shutdown bar off the screen.
+# lines below it off the screen.
 _SERVICE_MAX_LINES = 3
 
 # Text textures kept, least recently used dropped first: at full speed
@@ -309,7 +309,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self._pause(x, y, size, OFF_WHITE, 1.0)
 
     def _draw_service(self, service: ServiceView) -> None:
-        width, height = self._logical
+        width, _ = self._logical
         margin = width * _MARGIN
         top = margin
         # The small font is monospaced, so a character count is a width.
@@ -323,13 +323,6 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             ):
                 rect = self._text("small", part, 1.0, topleft=(margin, top))
                 top = rect.bottom + rect.height * 0.3
-        if service.shutdown_progress > 0:
-            bar_h = height * _BAR_HEIGHT * 3
-            bar_y = height - margin - bar_h
-            track = (margin, bar_y, width - 2 * margin, bar_h)
-            self._fill(track, OFF_WHITE, _BAR_TRACK_ALPHA)
-            done = min(service.shutdown_progress, 1.0) * (width - 2 * margin)
-            self._fill((margin, bar_y, done, bar_h), OFF_WHITE, 1.0)
 
     def _symbol(
         self, symbol: Symbol, x: float, y: float, size: float, alpha: float

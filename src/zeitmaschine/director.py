@@ -1,11 +1,14 @@
-"""Scene sequence and modes as pure logic: buttons and time in, a View out.
+"""Scene sequence and modes as pure logic: buttons and time in, a View and
+service actions out.
 
 Covers preview, playback, visitor and attract mode, the live scene and the
-service mode (spec S1-S10, L1-L7, A1-A4, E1, E6, E7, O1-O7, Z14, Z15).
+service mode (spec S1-S10, L1-L7, A1-A4, E1, E6-E8, O1-O7, Z14, Z15).
 """
 
+import enum
 import logging
 import math
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,6 +22,8 @@ from zeitmaschine.view import (
     NOW_LABEL,
     Overlay,
     PreviewCard,
+    ServiceDialog,
+    ServicePage,
     ServiceView,
     Symbol,
     View,
@@ -41,6 +46,12 @@ OVERLAY_FADE = 0.3
 BUMP_FLASH = 0.3
 # The service mode closes after this long without a press (E6).
 SERVICE_TIMEOUT = 30.0
+# The hold that opens the service mode shows its progress from here (E6).
+SERVICE_PROGRESS_DELAY = 1.0
+# The key test closes after this long without a press (E6).
+KEY_TEST_IDLE = 5.0
+# How many of the last key names the key test keeps.
+KEY_TEST_SHOWN = 5
 
 # The transport is stepped this far past the predicted end of a scene, so
 # rounding cannot leave it a hair short of the last frame.
@@ -51,6 +62,80 @@ _DIRECTIONS = {
     Button.FORWARD: Direction.FORWARD,
 }
 _SCENE_STEPS = {Button.PREV: -1, Button.NEXT: 1}
+_MENU_STEPS = {Button.BACK: -1, Button.FORWARD: 1}
+
+
+class ServiceAction(enum.Enum):
+    """What the service mode asks of the app (E6, E7, E8)."""
+
+    AIM_START = enum.auto()
+    AIM_STOP = enum.auto()
+    HOTSPOT_TOGGLE = enum.auto()
+    NEW_PASSWORD = enum.auto()
+    NEW_LIVE_SCENE = enum.auto()
+    REBOOT = enum.auto()
+    SHUTDOWN = enum.auto()
+    DESKTOP = enum.auto()
+
+
+@dataclass(frozen=True)
+class _Entry:
+    """A menu entry: a page it opens, or an action it asks question for."""
+
+    label: str
+    page: ServicePage | None = None
+    action: ServiceAction | None = None
+    question: str = ""
+
+
+# The texts of the service mode (E6, E8), the menu in the spec's order.
+_MENU = (
+    _Entry("Kamera ausrichten", page=ServicePage.AIM),
+    _Entry("WLAN", page=ServicePage.WLAN),
+    _Entry(
+        "Hotspot an/aus",
+        action=ServiceAction.HOTSPOT_TOGGLE,
+        question="Wirklich Hotspot umschalten?",
+    ),
+    _Entry(
+        "WLAN-Passwort neu",
+        action=ServiceAction.NEW_PASSWORD,
+        question="Wirklich neues WLAN-Passwort?",
+    ),
+    _Entry("Tastentest", page=ServicePage.KEY_TEST),
+    _Entry(
+        "Neue Live-Szene",
+        action=ServiceAction.NEW_LIVE_SCENE,
+        question="Wirklich neue Live-Szene starten?",
+    ),
+    _Entry(
+        "Pi neu starten",
+        action=ServiceAction.REBOOT,
+        question="Wirklich neu starten?",
+    ),
+    _Entry(
+        "Herunterfahren",
+        action=ServiceAction.SHUTDOWN,
+        question="Wirklich herunterfahren?",
+    ),
+    _Entry(
+        "Desktop",
+        action=ServiceAction.DESKTOP,
+        question="Wirklich zum Desktop wechseln?",
+    ),
+)
+_MENU_LABELS = tuple(entry.label for entry in _MENU)
+# "Abbrechen" comes first and is preselected.
+_DIALOG_BUTTONS = ("Abbrechen", "Ja")
+_CANCEL, _YES = 0, 1
+# The names of spec section 3.
+_KEY_NAMES = {
+    Button.BACK: "◀◀ Zurück",
+    Button.PLAY: "▶/❚❚ Play/Pause",
+    Button.FORWARD: "▶▶ Vor",
+    Button.PREV: "|◀ Vorherige",
+    Button.NEXT: "▶| Nächste",
+}
 
 
 @dataclass(frozen=True)
@@ -145,6 +230,8 @@ class Director:  # pylint: disable=too-many-instance-attributes
         self._attract = True
         # Buttons down as the director has seen them, with press times.
         self._down: dict[Button, float] = {}
+        # Buttons the current event's advance let go of (S3, E6).
+        self._let_go_now: set[Button] = set()
         # Directions handed to the transport and not released, in press
         # order; the last one drives the ride, as in the transport.
         self._held_dirs: list[Direction] = []
@@ -154,10 +241,13 @@ class Director:  # pylint: disable=too-many-instance-attributes
         self._service_hold_from: float | None = None
         # Set while the service mode is open.
         self._service_last_press: float | None = None
-        self._shutdown_hold_from: float | None = None
-        self._shutdown_requested = False
-        self._desktop_hold_from: float | None = None
-        self._desktop_requested = False
+        self._menu_index = 0
+        # Index into _DIALOG_BUTTONS while a dialog is open.
+        self._dialog_choice: int | None = None
+        self._page: ServicePage | None = None
+        self._key_names: deque[str] = deque(maxlen=KEY_TEST_SHOWN)
+        # Requested and not yet taken; the app takes them every step.
+        self._actions: list[ServiceAction] = []
         self._status_lines: tuple[str, ...] = ()
 
     @property
@@ -165,15 +255,10 @@ class Director:  # pylint: disable=too-many-instance-attributes
         """Attract mode (True) or visitor mode (False)."""
         return self._attract
 
-    @property
-    def shutdown_requested(self) -> bool:
-        """Play was held in the service mode; the app shuts down."""
-        return self._shutdown_requested
-
-    @property
-    def desktop_requested(self) -> bool:
-        """Forward was held in the service mode; the app makes way (E7)."""
-        return self._desktop_requested
+    def take_actions(self) -> list[ServiceAction]:
+        """The service actions requested since the last call, in order."""
+        actions, self._actions = self._actions, []
+        return actions
 
     def set_status_lines(self, lines: Sequence[str]) -> None:
         """System status for the service screen, as the app reads it."""
@@ -185,10 +270,15 @@ class Director:  # pylint: disable=too-many-instance-attributes
 
     def handle(self, event: ButtonEvent) -> None:
         """A clean button event from the input gate."""
+        self._let_go_now.clear()
         t = self._advance(event.t)
         if t is None:
             return
-        if event.pressed:
+        if event.button in self._let_go_now:
+            # A timer came due before this press and let go of its key:
+            # the key acts again only after it is released.
+            self._visit(t)
+        elif event.pressed:
             self._press(event.button, t)
         else:
             self._release(event.button, t)
@@ -199,15 +289,11 @@ class Director:  # pylint: disable=too-many-instance-attributes
         now = self._advance(t)
         service = None
         if self._service_last_press is not None:
-            service = self._service_view(now)
+            service = self._service_view()
+        opening = self._opening_progress(now)
         scene, transport = self._scene, self._transport
         if now is None or scene is None:
-            return View(
-                empty=True,
-                service=service,
-                shutdown_requested=self._shutdown_requested,
-                desktop_requested=self._desktop_requested,
-            )
+            return View(empty=True, service=service, service_opening=opening)
         card_alpha = self._card_alpha(now)
         visible = service is None
         preview = None
@@ -226,8 +312,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
             overlay=overlay,
             paused=visible and paused,
             service=service,
-            shutdown_requested=self._shutdown_requested,
-            desktop_requested=self._desktop_requested,
+            service_opening=opening,
         )
 
     # Time
@@ -285,12 +370,9 @@ class Director:  # pylint: disable=too-many-instance-attributes
         if self._service_last_press is not None:
             close_t = self._service_last_press + SERVICE_TIMEOUT
             timers.append((close_t, self._close_service))
-        if self._shutdown_hold_from is not None:
-            shutdown_t = self._shutdown_hold_from + params.service_halten
-            timers.append((shutdown_t, self._request_shutdown))
-        if self._desktop_hold_from is not None:
-            desktop_t = self._desktop_hold_from + params.service_halten
-            timers.append((desktop_t, self._request_desktop))
+        if self._page is ServicePage.KEY_TEST:
+            idle_t = self._service_last_press + KEY_TEST_IDLE
+            timers.append((idle_t, self._close_page))
         return timers
 
     def _run(self, t: float) -> None:
@@ -351,6 +433,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
 
     def _enter_attract(self, now: float) -> None:
         logger.info("attract mode")
+        self._let_go(list(Button), now)
         self._attract = True
         if self._transport is not None and not self._transport.playing:
             self._transport.toggle_play(now)  # A3: a pause is lifted
@@ -367,24 +450,38 @@ class Director:  # pylint: disable=too-many-instance-attributes
 
     def _open_service(self, now: float) -> None:
         logger.info("service mode opened")
+        self._let_go(list(Button), now)
         self._service_hold_from = None
         self._service_last_press = now
+        self._menu_index = 0
 
-    def _close_service(self, _now: float) -> None:
+    def _close_service(self, now: float, closing: Button | None = None) -> None:
         logger.info("service mode closed")
+        self._close_page(now)
+        self._dialog_choice = None  # E6: an open dialog counts as cancelled
+        # The closing scene key stays down, so the other one pressed with it
+        # changes no scene (S5).
+        self._let_go([b for b in Button if b is not closing], now)
         self._service_last_press = None
-        self._shutdown_hold_from = None
-        self._desktop_hold_from = None
+        # An overlay from before the service mode is stale; letting go of
+        # the closing key does not bring it back (O2).
+        self._last_activity = None
 
-    def _request_shutdown(self, _now: float) -> None:
-        logger.warning("shutdown requested from the service mode")
-        self._shutdown_hold_from = None
-        self._shutdown_requested = True
+    def _let_go(self, buttons: list[Button], now: float) -> None:
+        """S3, E6: no key acts across a change of scene or mode.
 
-    def _request_desktop(self, _now: float) -> None:
-        logger.warning("desktop requested from the service mode")
-        self._desktop_hold_from = None
-        self._desktop_requested = True
+        The buttons down now count as let go: a ride they hold ends, and
+        they act again only after they are released, a press arriving with
+        the change included.
+        """
+        for event in self._gate.suppress_until_release(buttons, now):
+            self._let_go_now.add(event.button)
+            self._release(event.button, now)
+
+    def _close_page(self, _now: float) -> None:
+        if self._page is ServicePage.AIM:
+            self._actions.append(ServiceAction.AIM_STOP)
+        self._page = None
 
     # Scenes
 
@@ -428,11 +525,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
         self._fade_from = None
         self._end_since = None
         self._last_activity = None
-        # S3: a held direction key acts again only after it is let go.
-        for event in self._gate.suppress_until_release(
-            [Button.BACK, Button.FORWARD], now
-        ):
-            self._down.pop(event.button, None)
+        self._let_go([Button.BACK, Button.FORWARD], now)
 
     def _start_playback(self, now: float) -> None:
         """A new visit of the scene: frame 0, Play, 1x (S2)."""
@@ -445,11 +538,15 @@ class Director:  # pylint: disable=too-many-instance-attributes
 
     # Buttons
 
-    def _press(self, button: Button, t: float) -> None:
+    def _visit(self, t: float) -> None:
+        """A4: every press counts for visitor mode."""
         self._last_press_t = t
         if self._attract:
             logger.info("visitor mode")
-            self._attract = False  # A4
+            self._attract = False
+
+    def _press(self, button: Button, t: float) -> None:
+        self._visit(t)
         self._down[button] = t
         if self._service_last_press is not None:
             self._service_press(button, t)
@@ -459,21 +556,53 @@ class Director:  # pylint: disable=too-many-instance-attributes
             self._time_press(button, t)
 
     def _service_press(self, button: Button, t: float) -> None:
-        """E6: buttons leave playback alone; Play and Forward hold, any
-        other closes.
-        """
-        if button is Button.PLAY:
-            self._service_last_press = t
-            self._shutdown_hold_from = t
-        elif button is Button.FORWARD:
-            self._service_last_press = t
-            self._desktop_hold_from = t  # E7
+        """E6: in the service mode no button reaches playback."""
+        self._service_last_press = t
+        if self._page is ServicePage.KEY_TEST:
+            self._key_names.append(_KEY_NAMES[button])
+        elif button in _SCENE_STEPS and self._other_scene_key_down(button):
+            pass  # S5: both scene keys together do what the first one did
+        elif self._page is not None:
+            self._close_page(t)
+        elif self._dialog_choice is not None:
+            self._dialog_press(button)
+        elif button in _SCENE_STEPS:
+            self._close_service(t, closing=button)
+        elif button is Button.PLAY:
+            self._open_entry(_MENU[self._menu_index])
         else:
-            self._close_service(t)
+            # The ends stop the selection: pressing on is a safe way to the
+            # first or last entry.
+            index = self._menu_index + _MENU_STEPS[button]
+            self._menu_index = min(max(index, 0), len(_MENU) - 1)
+
+    def _dialog_press(self, button: Button) -> None:
+        if button is Button.PLAY:
+            if self._dialog_choice == _YES:
+                self._actions.append(_MENU[self._menu_index].action)
+            self._dialog_choice = None
+        elif button in _SCENE_STEPS:
+            self._dialog_choice = None
+        else:
+            # Abbrechen is on the left, Ja on the right; like the menu, the
+            # choice stops at the ends.
+            self._dialog_choice = _CANCEL if button is Button.BACK else _YES
+
+    def _open_entry(self, entry: _Entry) -> None:
+        if entry.action is not None:
+            self._dialog_choice = _CANCEL
+            return
+        self._page = entry.page
+        if entry.page is ServicePage.AIM:
+            self._actions.append(ServiceAction.AIM_START)
+        self._key_names.clear()
+
+    def _other_scene_key_down(self, button: Button) -> bool:
+        other = Button.NEXT if button is Button.PREV else Button.PREV
+        return other in self._down
 
     def _scene_press(self, button: Button, t: float) -> None:
-        other = Button.NEXT if button is Button.PREV else Button.PREV
-        if other in self._down:
+        if self._other_scene_key_down(button):
             self._service_hold_from = t  # S5: no change; E6 hold starts
             return
         if self._playable:
@@ -502,11 +631,8 @@ class Director:  # pylint: disable=too-many-instance-attributes
         self._down.pop(button, None)
         if button in _SCENE_STEPS:
             self._service_hold_from = None
-        if button is Button.PLAY:
-            self._shutdown_hold_from = None
-        if button is Button.FORWARD:
-            self._desktop_hold_from = None
-        if self._overlay_alpha(t) > 0.0:
+        service_open = self._service_last_press is not None
+        if not service_open and self._overlay_alpha(t) > 0.0:
             self._last_activity = t  # O2
         direction = _DIRECTIONS.get(button)
         if direction in self._held_dirs:
@@ -591,14 +717,29 @@ class Director:  # pylint: disable=too-many-instance-attributes
         wall = frame_time.wall if frame_time.wall_confirmed else None
         return time_label(frame_time.elapsed_s, wall)
 
-    def _service_view(self, now: float) -> ServiceView:
-        progress = 0.0
-        if self._shutdown_requested:
-            progress = 1.0
-        elif self._shutdown_hold_from is not None:
-            held = now - self._shutdown_hold_from
-            progress = min(1.0, held / self._params.service_halten)
+    def _opening_progress(self, now: float | None) -> float | None:
+        """E6: a hold shorter than SERVICE_PROGRESS_DELAY shows nothing."""
+        if self._service_hold_from is None:
+            return None
+        held = now - self._service_hold_from
+        if held < SERVICE_PROGRESS_DELAY:
+            return None
+        return min(1.0, held / self._params.service_halten)
+
+    def _service_view(self) -> ServiceView:
         count = scene_count_line(self._scene_total, len(self._playable))
+        dialog = None
+        if self._dialog_choice is not None:
+            dialog = ServiceDialog(
+                question=_MENU[self._menu_index].question,
+                buttons=_DIALOG_BUTTONS,
+                selected=self._dialog_choice,
+            )
         return ServiceView(
-            lines=(count, *self._status_lines), shutdown_progress=progress
+            lines=(count, *self._status_lines),
+            entries=_MENU_LABELS,
+            selected=self._menu_index,
+            dialog=dialog,
+            page=self._page,
+            keys=tuple(self._key_names),
         )

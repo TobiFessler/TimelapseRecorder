@@ -111,6 +111,18 @@ def open_service_script(at=0):
     }
 
 
+def confirm_script(entry):
+    """Open the service mode, then select menu entry number entry and
+    confirm it with Ja (E6)."""
+    script = open_service_script()
+    poll = HALTEN_FRAMES + 10
+    presses = [Button.FORWARD] * entry
+    for button in [*presses, Button.PLAY, Button.FORWARD, Button.PLAY]:
+        script |= hold(button, poll, 1)
+        poll += 2
+    return script
+
+
 def write_scene(data_dir, slug, frames):
     """A scene of small JPEGs, written with the format writers."""
     scene_dir = data_dir / SCENES_DIR / slug
@@ -266,11 +278,9 @@ def _window_closed(source, player):
     source.quit_requested = True
 
 
-def _service_hold(button):
+def _confirm(entry):
     def script(source, _player):
-        source.script = open_service_script() | hold(
-            button, HALTEN_FRAMES + 10, 2 * HALTEN_FRAMES
-        )
+        source.script = confirm_script(entry)
 
     return script
 
@@ -279,10 +289,8 @@ def _service_hold(button):
     ("request_it", "expected"),
     [
         pytest.param(_escape, ["desktop"], id="e7-escape"),
-        pytest.param(
-            _service_hold(Button.FORWARD), ["desktop"], id="e7-forward"
-        ),
-        pytest.param(_service_hold(Button.PLAY), ["shutdown"], id="e6-play"),
+        pytest.param(_confirm(8), ["desktop"], id="e7-desktop-entry"),
+        pytest.param(_confirm(7), ["shutdown"], id="e6-shutdown-entry"),
         pytest.param(_window_closed, [], id="window-closed"),
     ],
 )
@@ -368,22 +376,19 @@ def test_the_bench_player_keeps_its_background_upkeep_running(data_dir, caplog):
     assert "background upkeep failed" not in caplog.text
 
 
-def test_e7_forward_hold_is_cancelled_when_the_service_mode_closes(
-    make_player,
+def test_e6_other_service_actions_only_log_and_play_on(
+    make_player, calls, caplog
 ):
-    forward_at = HALTEN_FRAMES + 10
-    script = open_service_script() | hold(
-        Button.FORWARD, forward_at, 2 * HALTEN_FRAMES
-    )
-    # Back closes the service mode while Forward is still held.
-    script |= hold(Button.BACK, forward_at + 10, 5)
-    player = make_player(ScriptedSource(script))
+    # Entry 6: Pi neu starten.
+    player = make_player(ScriptedSource(confirm_script(6)))
 
-    views = [player.step().view for _ in range(forward_at + 2 * HALTEN_FRAMES)]
+    with caplog.at_level(logging.INFO, logger="zeitmaschine.app"):
+        for _ in range(HALTEN_FRAMES + 60):
+            player.step()
 
-    assert views[forward_at].service is not None
-    assert views[-1].service is None
     assert not player.done
+    assert calls == []
+    assert "service action REBOOT" in caplog.text
 
 
 def test_heartbeat_stops_while_the_render_loop_stalls_and_resumes_with_it(

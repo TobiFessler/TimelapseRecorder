@@ -60,12 +60,43 @@ class Overlay:
     bump: float
 
 
+class ServicePage(enum.Enum):
+    """A view of the service menu; it replaces the menu until it closes."""
+
+    AIM = enum.auto()
+    WLAN = enum.auto()
+    KEY_TEST = enum.auto()
+
+
+@dataclass(frozen=True)
+class ServiceDialog:
+    """Confirmation of a service action (E6).
+
+    selected is the index of the highlighted button in buttons.
+    """
+
+    question: str
+    buttons: tuple[str, ...]
+    selected: int
+
+
 @dataclass(frozen=True)
 class ServiceView:
-    """Service screen (E6); shutdown_progress shows the Play hold, 0..1."""
+    """Service screen (E6).
+
+    lines: the status at the top.
+    entries: the menu; selected is the index of the highlighted entry.
+    dialog: a confirmation over the menu, or None.
+    page: a view in place of the menu, or None.
+    keys: names of the last keys pressed in the key test, newest last.
+    """
 
     lines: tuple[str, ...]
-    shutdown_progress: float
+    entries: tuple[str, ...] = ()
+    selected: int = 0
+    dialog: ServiceDialog | None = None
+    page: ServicePage | None = None
+    keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -74,6 +105,8 @@ class View:  # pylint: disable=too-many-instance-attributes
 
     empty: no playable scene; show TITLE on black (S10).
     service: when set, the service screen replaces everything else.
+    service_opening: progress of the hold that opens the service mode,
+    0..1, shown over everything else; None while nothing is shown (E6).
     dim: how much to darken the frame, 0..1, under the preview card.
     speed: signed frames per second, for prefetching only.
     paused: show the small pause symbol (O4).
@@ -87,9 +120,8 @@ class View:  # pylint: disable=too-many-instance-attributes
     overlay: Overlay | None = None
     paused: bool = False
     service: ServiceView | None = None
+    service_opening: float | None = None
     empty: bool = False
-    shutdown_requested: bool = False
-    desktop_requested: bool = False
 
 
 def position_text(number: int, total: int) -> str:

@@ -1,25 +1,35 @@
-"""Spec sections 5, 5a, 6, 7 (E1, E6), 8 and Z14/Z15: the director's View."""
+# One module per source module, as for the recorder; its rules share the
+# fakes.
+# pylint: disable=too-many-lines
+"""Spec sections 5, 5a, 6, 7 (E1, E6-E8), 8 and Z14/Z15: the director."""
 
 import dataclasses
 from datetime import datetime
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from zeitmaschine.director import (
     BUMP_FLASH,
+    KEY_TEST_IDLE,
     OVERLAY_FADE,
     PREVIEW_DIM,
     PREVIEW_FADE,
+    SERVICE_PROGRESS_DELAY,
     SERVICE_TIMEOUT,
     Director,
     FrameTime,
     SceneInfo,
+    ServiceAction,
 )
 from zeitmaschine.events import Button, ButtonEvent, RawEvent
 from zeitmaschine.input_gate import InputGate
 from zeitmaschine.params import Params
 from zeitmaschine.view import (
     PreviewCard,
+    ServiceDialog,
+    ServicePage,
     Symbol,
     duration_text,
     live_text,
@@ -42,6 +52,38 @@ PREV = Button.PREV
 NEXT = Button.NEXT
 # Long enough that no test reaches its end by accident.
 LONG = 100_000
+# Short enough that attract mode soon moves on.
+SHORT = 2 * FPS
+# The service menu of E6, in its order.
+MENU = (
+    "Kamera ausrichten",
+    "WLAN",
+    "Hotspot an/aus",
+    "WLAN-Passwort neu",
+    "Tastentest",
+    "Neue Live-Szene",
+    "Pi neu starten",
+    "Herunterfahren",
+    "Desktop",
+)
+# The entries that ask first: their question and what Ja requests.
+ACTION_ENTRIES = {
+    "Hotspot an/aus": (
+        "Wirklich Hotspot umschalten?",
+        ServiceAction.HOTSPOT_TOGGLE,
+    ),
+    "WLAN-Passwort neu": (
+        "Wirklich neues WLAN-Passwort?",
+        ServiceAction.NEW_PASSWORD,
+    ),
+    "Neue Live-Szene": (
+        "Wirklich neue Live-Szene starten?",
+        ServiceAction.NEW_LIVE_SCENE,
+    ),
+    "Pi neu starten": ("Wirklich neu starten?", ServiceAction.REBOOT),
+    "Herunterfahren": ("Wirklich herunterfahren?", ServiceAction.SHUTDOWN),
+    "Desktop": ("Wirklich zum Desktop wechseln?", ServiceAction.DESKTOP),
+}
 
 
 def scene(  # pylint: disable=too-many-arguments
@@ -122,6 +164,56 @@ def open_service(director, t):
     release(director, NEXT, t + HALTEN)
     assert director.view(t + HALTEN).service is not None
     return t + HALTEN
+
+
+def gated(*scenes):
+    """A director behind a real input gate, and how to feed it raw edges."""
+    gate = InputGate(P)
+    director = Director(FakeCatalog(scenes), P, gate)
+    director.update(0.0)
+
+    def feed(button, pressed, t):
+        events = gate.feed(RawEvent(button, pressed, False, t))
+        for event in events:
+            director.handle(event)
+        return events
+
+    return director, feed
+
+
+def tap_keys(feed, t, *buttons):
+    """Tap raw keys 0.1 s apart after t; returns the last press time."""
+    for button in buttons:
+        t += 0.1
+        feed(button, True, t)
+        feed(button, False, t + 0.05)
+    return t
+
+
+def hold_open(feed, t):
+    """Hold both scene keys at t; the service mode opens at the time returned.
+
+    The keys are let go 0.2 s after it opens.
+    """
+    feed(PREV, True, t)
+    feed(NEXT, True, t)
+    opened = t + HALTEN
+    feed(PREV, False, opened + 0.2)
+    feed(NEXT, False, opened + 0.2)
+    return opened
+
+
+def taps(director, t, *buttons):
+    """Tap the buttons 0.1 s apart after t; returns the last press time."""
+    for button in buttons:
+        t += 0.1
+        tap(director, button, t)
+    return t
+
+
+def select(entry):
+    """The presses that move from the first menu entry to entry."""
+    return [FORWARD] * MENU.index(entry)
 
 
 # Section 5: scenes and preview
@@ -558,6 +650,42 @@ def test_e6_service_mode_opens_after_both_scene_buttons_held():
     assert director.view(10.5 + HALTEN).service is not None
 
 
+@pytest.mark.parametrize(
+    ("held", "progress"),
+    [
+        pytest.param(SERVICE_PROGRESS_DELAY - 0.01, None, id="before-1-s"),
+        pytest.param(
+            SERVICE_PROGRESS_DELAY,
+            SERVICE_PROGRESS_DELAY / HALTEN,
+            id="from-1-s",
+        ),
+        pytest.param(HALTEN / 2, 0.5, id="halfway"),
+        pytest.param(HALTEN, None, id="open"),
+    ],
+)
+def test_e6_opening_progress_shows_from_1_s_of_the_hold(held, progress):
+    director, _ = make(scene("a"), scene("b"))
+    press(director, PREV, 10.0)
+    press(director, NEXT, 10.0)
+
+    assert director.view(10.0 + held).service_opening == (
+        None if progress is None else pytest.approx(progress)
+    )
+
+
+def test_e6_letting_go_before_service_halten_leaves_no_trace():
+    director, _ = make(scene("a"), scene("b"))
+    press(director, PREV, 10.0)
+    press(director, NEXT, 10.0)
+    let_go = 10.0 + HALTEN - 0.1
+    release(director, NEXT, let_go)
+
+    for t in (let_go, let_go + HALTEN):
+        view = director.view(t)
+        assert (view.service, view.service_opening) == (None, None)
+    assert not director.take_actions()
+
+
 def test_e6_service_screen_shows_scene_count_and_status_lines():
     director, _ = make(scene("a", 0), scene("b"), scene("c"))
     director.set_status_lines(["Version 1.0", "Frei: 12 GB"])
@@ -573,94 +701,435 @@ def test_e6_service_screen_shows_scene_count_and_status_lines():
     assert (view.preview, view.overlay, view.paused) == (None, None, False)
 
 
-@pytest.mark.parametrize("button", [BACK, PREV, NEXT])
-def test_e6_any_button_but_play_and_forward_closes_service_and_nothing_else(
-    button,
-):
-    director, _ = make(scene("a"), scene("b"))
-    tap(director, PLAY, 1.0)
-    t = open_service(director, 10.0)
-    before = director.view(t)
-    press(director, button, t + 1.0)
+def test_e6_the_menu_opens_with_the_first_entry_selected():
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), FORWARD, FORWARD, PREV)
+    t = open_service(director, t + 1.0)
 
-    view = director.view(t + 1.0)
+    service = director.view(t).service
 
-    assert view.service is None
-    assert view.scene_id == before.scene_id
-    assert (view.speed, view.overlay) == (FPS, None)
-
-
-@pytest.mark.parametrize("button", [PLAY, FORWARD])
-def test_e6_play_or_forward_in_service_mode_does_not_act_or_close(button):
-    director, _ = make(scene("a"), scene("b"))
-    tap(director, PLAY, 1.0)
-    t = open_service(director, 10.0)
-    tap(director, button, t + 1.0)
-
-    view = director.view(t + 2.0)
-
-    assert view.service is not None
-    assert view.speed == FPS
-    assert not (view.shutdown_requested or view.desktop_requested)
+    assert service.entries == MENU
+    assert (service.selected, service.dialog, service.page) == (0, None, None)
 
 
 @pytest.mark.parametrize(
-    ("released_after", "t", "progress", "requested"),
+    ("presses", "selected"),
     [
-        pytest.param(None, HALTEN / 2, 0.5, False, id="holding"),
-        pytest.param(None, HALTEN, 1.0, True, id="held"),
-        pytest.param(HALTEN / 2, HALTEN, 0.0, False, id="let-go-early"),
+        pytest.param([FORWARD], 1, id="forward"),
+        pytest.param([FORWARD, FORWARD, BACK], 1, id="back"),
+        pytest.param([BACK], 0, id="stops-at-the-first"),
+        pytest.param([FORWARD] * (len(MENU) + 2), len(MENU) - 1, id="last"),
     ],
 )
-def test_e6_play_held_service_halten_requests_shutdown(
-    released_after, t, progress, requested
-):
+def test_e6_back_and_forward_select_and_stop_at_the_ends(presses, selected):
     director, _ = make(scene("a"))
-    start = open_service(director, 10.0) + 1.0
-    press(director, PLAY, start)
-    if released_after is not None:
-        release(director, PLAY, start + released_after)
+    t = taps(director, open_service(director, 10.0), *presses)
 
-    view = director.view(start + t)
+    assert director.view(t).service.selected == selected
 
-    assert view.service.shutdown_progress == pytest.approx(progress)
-    assert view.shutdown_requested is requested
-    assert director.shutdown_requested is requested
+
+@pytest.mark.parametrize("button", [PREV, NEXT])
+def test_e6_prev_or_next_closes_the_service_mode_from_the_menu(button):
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), FORWARD, button)
+
+    assert director.view(t).service is None
+
+
+@pytest.mark.parametrize("entry", ACTION_ENTRIES)
+def test_e6_an_action_asks_first_with_abbrechen_preselected(entry):
+    question, _ = ACTION_ENTRIES[entry]
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select(entry), PLAY)
+
+    dialog = director.view(t).service.dialog
+
+    assert dialog == ServiceDialog(question, ("Abbrechen", "Ja"), 0)
+    assert not director.take_actions()
+
+
+@pytest.mark.parametrize("entry", ACTION_ENTRIES)
+def test_e6_e7_e8_ja_requests_the_action_of_the_entry(entry):
+    _, action = ACTION_ENTRIES[entry]
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0)
+    t = taps(director, start, *select(entry), PLAY, FORWARD, PLAY)
+
+    service = director.view(t).service
+
+    assert director.take_actions() == [action]
+    assert (service.dialog, service.selected) == (None, MENU.index(entry))
 
 
 @pytest.mark.parametrize(
-    ("released_after", "t", "requested"),
+    "presses",
     [
-        pytest.param(None, HALTEN - 0.01, False, id="holding"),
-        pytest.param(None, HALTEN, True, id="held"),
-        pytest.param(HALTEN / 2, HALTEN, False, id="let-go-early"),
+        pytest.param([PLAY], id="play-on-abbrechen"),
+        pytest.param([FORWARD, BACK, PLAY], id="back-to-abbrechen"),
+        pytest.param([FORWARD, PREV], id="prev"),
+        pytest.param([FORWARD, NEXT], id="next"),
     ],
 )
-def test_e6_e7_forward_held_service_halten_requests_the_desktop(
-    released_after, t, requested
+def test_e6_a_cancelled_dialog_requests_nothing_and_returns_to_the_menu(
+    presses,
 ):
     director, _ = make(scene("a"))
-    start = open_service(director, 10.0) + 1.0
-    press(director, FORWARD, start)
-    if released_after is not None:
-        release(director, FORWARD, start + released_after)
+    start = open_service(director, 10.0)
+    t = taps(director, start, *select("Herunterfahren"), PLAY, *presses)
 
-    view = director.view(start + t)
+    service = director.view(t).service
 
-    assert view.desktop_requested is requested
-    assert director.desktop_requested is requested
-    assert not view.shutdown_requested
+    assert not director.take_actions()
+    assert (service.dialog, service.selected) == (
+        None,
+        MENU.index("Herunterfahren"),
+    )
 
 
+@pytest.mark.parametrize(
+    ("presses", "actions"),
+    [
+        pytest.param([PLAY, PLAY], [], id="on-abbrechen"),
+        pytest.param(
+            [FORWARD, PLAY, PLAY], [ServiceAction.SHUTDOWN], id="on-ja"
+        ),
+    ],
+)
+def test_e6_a_double_play_at_a_dialog_requests_at_most_once(presses, actions):
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0)
+    t = taps(director, start, *select("Herunterfahren"), PLAY, *presses)
+
+    dialog = director.view(t).service.dialog
+
+    assert director.take_actions() == actions
+    # The second Play only asks again, on Abbrechen.
+    assert dialog.selected == 0
+
+
+@pytest.mark.parametrize(
+    ("entry", "page"),
+    [
+        ("Kamera ausrichten", ServicePage.AIM),
+        ("WLAN", ServicePage.WLAN),
+        ("Tastentest", ServicePage.KEY_TEST),
+    ],
+)
+def test_e6_play_opens_the_view_of_the_entry(entry, page):
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select(entry), PLAY)
+
+    assert director.view(t).service.page is page
+
+
+@pytest.mark.parametrize("entry", ["Kamera ausrichten", "WLAN"])
+@pytest.mark.parametrize("button", list(Button))
+def test_e6_any_key_closes_a_view_back_to_the_menu(entry, button):
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select(entry), PLAY)
+    t = taps(director, t, button)
+
+    service = director.view(t).service
+
+    assert (service.page, service.selected) == (None, MENU.index(entry))
+
+
+@pytest.mark.parametrize(
+    ("closing", "idle"),
+    [
+        pytest.param([BACK], 0.0, id="key"),
+        pytest.param([], SERVICE_TIMEOUT, id="timeout"),
+    ],
+)
+def test_e6_aiming_starts_with_its_view_and_stops_when_it_closes(closing, idle):
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), PLAY)
+    assert director.take_actions() == [ServiceAction.AIM_START]
+    t = taps(director, t, *closing)
+
+    director.update(t + idle)
+
+    assert director.take_actions() == [ServiceAction.AIM_STOP]
+
+
+def test_e6_key_test_shows_the_names_of_the_last_keys_pressed():
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select("Tastentest"))
+    t = taps(director, t, PLAY, PLAY, PLAY, PREV, NEXT, BACK, FORWARD, PLAY)
+
+    service = director.view(t).service
+
+    assert service.page is ServicePage.KEY_TEST
+    assert service.keys == (
+        "|◀ Vorherige",
+        "▶| Nächste",
+        "◀◀ Zurück",
+        "▶▶ Vor",
+        "▶/❚❚ Play/Pause",
+    )
+
+
+def test_e6_key_test_starts_without_names_each_time_it_opens():
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0)
+    t = taps(director, start, *select("Tastentest"), PLAY, BACK, FORWARD)
+    t = taps(director, t + KEY_TEST_IDLE, PLAY)
+
+    service = director.view(t).service
+
+    assert (service.page, service.keys) == (ServicePage.KEY_TEST, ())
+
+
+@pytest.mark.parametrize(
+    ("idle", "page"),
+    [
+        (KEY_TEST_IDLE - 0.01, ServicePage.KEY_TEST),
+        (KEY_TEST_IDLE, None),
+    ],
+)
+def test_e6_key_test_closes_only_after_5_s_without_a_press(idle, page):
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0)
+    t = taps(director, start, *select("Tastentest"), PLAY)
+    t = taps(director, t + 3.0, PREV)
+
+    service = director.view(t + idle).service
+
+    assert (service.page, service.selected) == (
+        page,
+        MENU.index("Tastentest"),
+    )
+
+
+@pytest.mark.parametrize(
+    "presses",
+    [
+        pytest.param([], id="menu"),
+        pytest.param([*select("Herunterfahren"), PLAY, FORWARD], id="dialog"),
+        pytest.param([*select("WLAN"), PLAY], id="view"),
+    ],
+)
 @pytest.mark.parametrize(
     ("idle", "is_open"),
     [(SERVICE_TIMEOUT - 0.01, True), (SERVICE_TIMEOUT, False)],
 )
-def test_e6_service_closes_after_30_s_without_a_press(idle, is_open):
+def test_e6_service_closes_after_30_s_without_a_press(presses, idle, is_open):
     director, _ = make(scene("a"))
-    t = open_service(director, 10.0)
+    t = taps(director, open_service(director, 10.0), *presses)
 
     assert (director.view(t + idle).service is not None) is is_open
+    assert not director.take_actions()
+
+
+def test_e6_the_timeout_cancels_an_open_dialog():
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0)
+    t = taps(director, start, *select("Herunterfahren"), PLAY, FORWARD)
+    director.update(t + SERVICE_TIMEOUT)
+
+    t = open_service(director, t + SERVICE_TIMEOUT + 1.0)
+
+    assert director.view(t).service.dialog is None
+    assert not director.take_actions()
+
+
+@pytest.mark.parametrize(
+    "presses",
+    [
+        pytest.param([FORWARD, FORWARD, BACK], id="menu"),
+        pytest.param(
+            [*select("Herunterfahren"), PLAY, FORWARD, BACK, PREV],
+            id="dialog",
+        ),
+        pytest.param([PLAY, PLAY, FORWARD, PLAY, BACK], id="views"),
+        pytest.param(
+            [*select("Tastentest"), PLAY, BACK, FORWARD, PLAY], id="key-test"
+        ),
+    ],
+)
+def test_e6_buttons_never_reach_playback_while_service_mode_is_open(presses):
+    # The twin opens and closes the service mode at the same times and is
+    # pressed nothing else; ten seconds leave the key test time to close.
+    director, feed = gated(scene("a"), scene("b"))
+    twin, twin_feed = gated(scene("a"), scene("b"))
+    for each in (feed, twin_feed):
+        tap_keys(each, 0.9, PLAY)
+        start = hold_open(each, 10.0) + 0.2
+    scene_id = director.view(start).scene_id
+    close = start + 10.0
+    views = []
+
+    def look(t):
+        views.append((director.view(t), twin.view(t)))
+
+    tap_keys(feed, start, *presses)
+    look(close - 1.0)
+    # Forward is still held as Prev closes the service mode.
+    feed(FORWARD, True, close - 0.5)
+    for each in (feed, twin_feed):
+        tap_keys(each, close - 0.1, PREV)
+    look(close + 1.0)
+    let_go = feed(FORWARD, False, close + 2.0)
+    look(close + 3.0)
+
+    assert not let_go
+    for view, expected in views:
+        assert dataclasses.replace(view, service=None) == (
+            dataclasses.replace(expected, service=None)
+        )
+    view = views[-1][0]
+    assert (view.scene_id, view.speed, view.preview) == (scene_id, FPS, None)
+    assert view.service is None
+
+
+@pytest.mark.parametrize("first", [PREV, NEXT])
+@pytest.mark.parametrize(
+    "presses",
+    [
+        pytest.param([], id="menu"),
+        pytest.param([*select("Herunterfahren"), PLAY], id="dialog"),
+        pytest.param([*select("WLAN"), PLAY], id="view"),
+    ],
+)
+def test_s5_e6_both_scene_keys_in_service_mode_do_what_the_first_does(
+    presses, first
+):
+    other = NEXT if first is PREV else PREV
+    views = []
+    for both in (True, False):
+        director, feed = gated(scene("a"), scene("b"), scene("c"))
+        t = tap_keys(feed, hold_open(feed, 10.0) + 0.2, *presses) + 1.0
+        feed(first, True, t)
+        if both:
+            feed(other, True, t + 0.02)
+            feed(other, False, t + 0.1)
+        feed(first, False, t + 0.1)
+        views.append(director.view(t + 0.5))
+
+    assert views[0] == views[1]
+
+
+def edge_service_opens(feed):
+    """Hold both scene keys; returns when the service mode opens."""
+    feed(PREV, True, 10.0)
+    feed(NEXT, True, 10.0)
+    return 10.0 + HALTEN
+
+
+def edge_service_times_out(feed):
+    """Open the service mode; returns when it times out."""
+    return hold_open(feed, 10.0) + SERVICE_TIMEOUT
+
+
+def edge_attract_scene_ends(_feed):
+    """No press; returns when attract mode leaves the short first scene."""
+    return V + (SHORT - 1) / FPS + ENDE
+
+
+@pytest.mark.parametrize(
+    ("edge", "button"),
+    [
+        pytest.param(edge_service_opens, FORWARD, id="service-opens"),
+        pytest.param(edge_service_times_out, BACK, id="timeout-back"),
+        pytest.param(edge_service_times_out, PREV, id="timeout-prev"),
+        pytest.param(edge_attract_scene_ends, FORWARD, id="attract-scene"),
+    ],
+)
+def test_s3_e6_a_key_pressed_as_the_mode_changes_acts_only_after_release(
+    edge, button
+):
+    # The press comes in the first frame after the change came due; the
+    # twin is not pressed.
+    views = []
+    for pressed in (True, False):
+        director, feed = gated(scene("a", SHORT), scene("b"), scene("c"))
+        due = edge(feed)
+        if pressed:
+            feed(button, True, due + 0.005)
+            feed(button, False, due + 1.0)
+        views.append(director.view(due + 2.0))
+
+    assert views[0] == views[1]
+
+
+GAPS = st.one_of(
+    st.floats(0.0, 1.0), st.floats(0.0, 8.0), st.floats(20.0, 70.0)
+)
+
+
+@settings(deadline=None)
+@given(st.lists(st.tuples(GAPS, st.sampled_from(Button)), max_size=30))
+def test_e5_s3_e6_once_every_key_is_let_go_none_stays_held(toggles):
+    # Without frames between key edges, every timer that comes due fires
+    # in the advance of the next edge: a change of mode and a press meet.
+    gate = InputGate(P)
+    director = Director(FakeCatalog([scene("a", SHORT), scene("b")]), P, gate)
+    director.update(0.0)
+    down = set()
+    t = 0.0
+
+    def key(button, pressed):
+        for event in gate.feed(RawEvent(button, pressed, False, t)):
+            director.handle(event)
+        for event in gate.tick(t):
+            director.handle(event)
+
+    for gap, button in toggles:
+        t += gap
+        key(button, button not in down)
+        down ^= {button}
+    t += 0.01
+    for button in down:
+        key(button, False)
+    view = director.view(t + 1.0)
+
+    # pylint: disable-next=protected-access
+    assert (director._down, director._held_dirs) == ({}, [])
+    assert view.speed in (0.0, FPS)
+
+
+def test_e6_a_ride_held_into_the_service_mode_ends_as_it_opens():
+    director, feed = gated(scene("a"), scene("b"))
+    feed(PREV, True, 10.0)
+    feed(NEXT, True, 10.0)
+    feed(FORWARD, True, 11.0)
+    director.update(10.0 + HALTEN)
+    let_go = feed(FORWARD, False, 10.0 + HALTEN + 2.0)
+
+    view = director.view(10.0 + HALTEN + 3.0)
+
+    assert not let_go
+    assert view.service is not None
+    assert view.speed == FPS
+
+
+@pytest.mark.parametrize(
+    "edges",
+    [
+        pytest.param(
+            [(BACK, True, 1.0), (BACK, False, 2.0), (PREV, True, 2.2)],
+            id="key-in-the-menu",
+        ),
+        pytest.param([(PREV, True, 1.0), (PREV, False, 2.0)], id="closing"),
+    ],
+)
+def test_e6_a_key_let_go_in_or_after_service_mode_does_not_wake_the_overlay(
+    edges,
+):
+    director, feed = gated(scene("a"), scene("b"))
+    feed(PREV, True, 10.0)
+    feed(NEXT, True, 10.0)
+    # A ride into the opening leaves an overlay that fades by 3 s after it.
+    feed(FORWARD, True, 14.0)
+    opened = 10.0 + HALTEN
+    for button in (PREV, NEXT, FORWARD):
+        feed(button, False, opened + 0.5)
+    for button, pressed, after in edges:
+        feed(button, pressed, opened + after)
+
+    view = director.view(opened + 3.0)
+
+    assert (view.service, view.overlay) == (None, None)
 
 
 def test_e6_presses_in_service_mode_count_for_visitor_mode():

@@ -24,7 +24,12 @@ from typing import Any, Protocol
 import pygame
 
 from zeitmaschine.config import Config, DisplaySettings
-from zeitmaschine.director import Director, FrameTime, SceneInfo
+from zeitmaschine.director import (
+    Director,
+    FrameTime,
+    SceneInfo,
+    ServiceAction,
+)
 from zeitmaschine.events import Button, RawEvent
 from zeitmaschine.frames import Frame, FrameLoader, jpeg_decoder
 from zeitmaschine.input_gate import InputGate
@@ -307,6 +312,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
             self._director.handle(event)
         self._director.set_status_lines(self._status_lines)
         view = self._director.view(t)
+        requests = self._director.take_actions()
         info = next(
             (s for s in self._catalog.scenes() if s.id == view.scene_id), None
         )
@@ -316,7 +322,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         self._pace(t)
         self._timing.presented(self._clock())
         if self._end is None:
-            self._end = self._ending(view)
+            self._end = self._ending(requests)
         end = None if info is None else info.frame_count - 1
         refresh = Refresh(t, view, frame, end)
         self.lost_frames.add(refresh)
@@ -369,13 +375,19 @@ class Player:  # pylint: disable=too-many-instance-attributes
         if now - started < self._period / 2:
             self._sleep(self._due - now)
 
-    def _ending(self, view: View) -> Callable[[], None] | None:
+    def _ending(
+        self, requests: list[ServiceAction]
+    ) -> Callable[[], None] | None:
         if self._source.quit_requested:
             return lambda: logger.info("window closed")
-        if self._source.desktop_requested or view.desktop_requested:
-            return self._actions.switch_to_desktop  # E7
-        if view.shutdown_requested:
-            return self._actions.shutdown  # E6
+        if self._source.desktop_requested:
+            return self._actions.switch_to_desktop  # E7: Esc
+        for request in requests:
+            if request is ServiceAction.DESKTOP:
+                return self._actions.switch_to_desktop  # E7
+            if request is ServiceAction.SHUTDOWN:
+                return self._actions.shutdown  # E6
+            logger.info("service action %s: not wired yet", request.name)
         return None
 
     # Background thread
