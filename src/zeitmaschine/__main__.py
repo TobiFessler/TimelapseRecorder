@@ -8,8 +8,15 @@ from pathlib import Path
 from zeitmaschine.app import Player, display_config, log_only_actions
 from zeitmaschine.bench import bench
 from zeitmaschine.config import DEFAULT_DATA_DIR, load_config
+from zeitmaschine.import_frames import import_frames
 from zeitmaschine.inputs import KeyboardSource
-from zeitmaschine.scenes import Catalog
+from zeitmaschine.scenes import (
+    DEFAULT_INTERVAL_S,
+    MAX_INTERVAL_S,
+    MIN_INTERVAL_S,
+    Catalog,
+    SceneError,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -76,15 +83,25 @@ def _parser() -> argparse.ArgumentParser:
         "new", help="create a scene and make it the only live one"
     )
     new_parser.add_argument("title", help="shown on the preview card")
-    new_parser.add_argument(
-        "--interval",
-        type=float,
-        metavar="S",
-        help="seconds between frames, at least 1 (default 30)",
-    )
     list_parser = scene_commands.add_parser("list", help="list the scenes")
+    import_parser = scene_commands.add_parser(
+        "import-frames",
+        help="import a folder of JPEG stills as a scene that is not live,"
+        " or add its new stills to that scene",
+    )
+    import_parser.add_argument("dir", type=Path, help="folder of the stills")
+    import_parser.add_argument(
+        "--title", required=True, help="shown on the preview card"
+    )
+    for sub in (new_parser, import_parser):
+        sub.add_argument(
+            "--interval",
+            type=float,
+            metavar="S",
+            help="seconds between frames, at least 1 (default 30)",
+        )
     data_parsers = (play_parser, bench_parser, record_parser, new_parser)
-    for sub in (*data_parsers, list_parser):
+    for sub in (*data_parsers, list_parser, import_parser):
         sub.add_argument(
             "--data-dir", type=Path, default=DEFAULT_DATA_DIR, metavar="D"
         )
@@ -117,32 +134,22 @@ def _scene(
 ) -> int:
     if args.action == "new":
         # pylint: disable-next=import-outside-toplevel
-        from zeitmaschine.recorder import (
-            DEFAULT_INTERVAL_S,
-            MAX_INTERVAL_S,
-            MIN_INTERVAL_S,
-            new_scene,
-        )
+        from zeitmaschine.recorder import new_scene
 
         interval = (
             DEFAULT_INTERVAL_S if args.interval is None else args.interval
         )
-        if interval < MIN_INTERVAL_S:
-            parser.error(
-                f"--interval {interval:g} is below the minimum of"
-                f" {MIN_INTERVAL_S:g} s"
-            )
-        if interval > MAX_INTERVAL_S:
-            parser.error(
-                f"--interval {interval:g} is above the maximum of"
-                f" {MAX_INTERVAL_S:g} s"
-            )
+        _check_interval(interval, parser)
         try:
             scene_id = new_scene(data_dir, args.title, interval)
         except ValueError as error:
             parser.error(str(error))
         print(f"{scene_id} is the live scene")
         return 0
+    if args.action == "import-frames":
+        if args.interval is not None:
+            _check_interval(args.interval, parser)
+        return _import_frames(args, data_dir)
     catalog = Catalog(data_dir)
     print("id\ttitle\tlive\tframes\tinterval_s")
     for info in catalog.scenes():
@@ -151,6 +158,37 @@ def _scene(
         live = "live" if info.is_live else "-"
         print(
             f"{info.id}\t{info.title}\t{live}\t{info.frame_count}\t{interval}"
+        )
+    return 0
+
+
+def _check_interval(interval: float, parser: argparse.ArgumentParser) -> None:
+    # not >=, so NaN is refused as well.
+    if not interval >= MIN_INTERVAL_S:
+        parser.error(
+            f"--interval {interval:g} is below the minimum of"
+            f" {MIN_INTERVAL_S:g} s"
+        )
+    if interval > MAX_INTERVAL_S:
+        parser.error(
+            f"--interval {interval:g} is above the maximum of"
+            f" {MAX_INTERVAL_S:g} s"
+        )
+
+
+def _import_frames(args: argparse.Namespace, data_dir: Path) -> int:
+    try:
+        result = import_frames(data_dir, args.dir, args.title, args.interval)
+    except (ValueError, SceneError, OSError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    if not (result.imported or result.skipped):
+        print(f"{result.scene_id}: nothing new to import")
+    else:
+        print(
+            f"{result.scene_id}: {result.imported} frames imported"
+            f" ({result.linked} linked, {result.copied} copied),"
+            f" {result.skipped} skipped"
         )
     return 0
 

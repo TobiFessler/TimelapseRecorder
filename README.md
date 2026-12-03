@@ -59,6 +59,23 @@ weiter, die Lücke wird markiert. Beim ersten Start fragt macOS einmal nach
 der Kamera-Erlaubnis für die Terminal-App. Die echte OV2710 über USB 2.0
 mit MJPG wird nur auf dem Pi geprüft.
 
+Eine Zeitraffer-Serie, die anderswo aufgenommen wurde (ein Ordner mit
+JPEG-Einzelbildern), wird so zu einer normalen Szene, die nicht live ist:
+
+```bash
+./tool.sh run scene import-frames ~/Bilder/Baustelle --title "Baustelle" --interval 30
+./tool.sh run scene list
+```
+
+Die Bilder werden nach Dateinamen sortiert und in den Szenenordner
+hart verlinkt (kein zusätzlicher Platz, die Quelle bleibt unverändert);
+liegt der Ordner auf einem anderen Laufwerk, werden sie kopiert. Bilder,
+die kein lesbares JPEG sind, werden mit einer Warnung übersprungen und
+als Lücke markiert. Ein zweiter Lauf mit demselben Titel übernimmt nur
+Bilder, die seitdem hinten dazugekommen sind. Uhrzeiten gibt es für
+importierte Bilder nicht, nur die Zeit seit Aufnahmebeginn
+(Position × Intervall).
+
 ## Materials
 
 * Rapsberry Pi 4 (with SD Card, microHDMI to HDMI Cable and Power Supply)

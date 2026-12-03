@@ -7,6 +7,7 @@ calls in the render loop never touch the disk (S10, L1, L7).
 
 import csv
 import errno
+import fcntl
 import io
 import json
 import logging
@@ -15,12 +16,13 @@ import os
 import re
 import time
 import tomllib
+import unicodedata
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TextIO
 
 from zeitmaschine.director import FrameTime, SceneInfo
 from zeitmaschine.params import Params
@@ -51,6 +53,9 @@ STATUS_REWRITE_S = 60.0
 # Shorter would capture faster than a frame is stored on the Pi's SD card.
 MIN_INTERVAL_S = 1.0
 MAX_INTERVAL_S = 86400.0  # a day
+DEFAULT_INTERVAL_S = 30.0
+# Held around every read-modify-write of a scene.toml.
+META_LOCK = ".meta.lock"
 
 
 class SceneError(Exception):
@@ -201,6 +206,34 @@ def next_index(scene_dir: Path) -> int:
         )
     usable = [index for index in indices if index <= _MAX_INDEX]
     return max(usable, default=-1) + 1
+
+
+def lock_file(path: Path, wait: bool = True) -> TextIO:
+    """path opened and exclusively flocked; closing it releases the lock.
+
+    Without wait, raises BlockingIOError if another process holds it.
+    Opened read-only, so locking an existing file needs no write access.
+    """
+    file = os.fdopen(
+        os.open(path, os.O_RDONLY | os.O_CREAT, 0o644), encoding="utf-8"
+    )
+    try:
+        fcntl.flock(
+            file, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB
+        )
+    except BaseException:
+        file.close()
+        raise
+    return file
+
+
+def slugify(title: str) -> str:
+    """A folder name from a title: lower-case ASCII words joined by -."""
+    text = title.lower()
+    for umlaut, spelled in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        text = text.replace(umlaut, spelled)
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore")
+    return re.sub(r"[^a-z0-9]+", "-", text.decode()).strip("-") or "szene"
 
 
 def _write_atomic(path: Path, text: str) -> None:

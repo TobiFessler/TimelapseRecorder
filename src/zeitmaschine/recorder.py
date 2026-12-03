@@ -7,24 +7,21 @@ leaves scenes the catalog loads (P7, docs/data-format.md).
 
 import csv
 import dataclasses
-import fcntl
 import itertools
 import json
 import logging
 import math
 import os
-import re
 import select
 import shutil
 import signal
 import subprocess
 import sys
 import time
-import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any
 
 import cv2
 import numpy as np
@@ -37,8 +34,10 @@ from zeitmaschine.recording_clock import (
     next_stamp,
 )
 from zeitmaschine.scenes import (
+    DEFAULT_INTERVAL_S,
     FRAMES_FILE,
     MAX_INTERVAL_S,
+    META_LOCK,
     MIN_INTERVAL_S,
     SCENE_FILE,
     SCENES_DIR,
@@ -52,9 +51,11 @@ from zeitmaschine.scenes import (
     capture_interval,
     create_frames_file,
     fsync_dir,
+    lock_file,
     next_index,
     pick_live,
     read_scene_meta,
+    slugify,
     write_data_version,
     write_scene_meta,
 )
@@ -63,10 +64,7 @@ logger = logging.getLogger(__name__)
 
 # Held for the recorder's lifetime: a second one would reuse indices.
 RECORDER_LOCK = ".recorder.lock"
-# Held around every read-modify-write of a scene.toml.
-META_LOCK = ".meta.lock"
 JPEG_QUALITY = 80  # as the old recorder
-DEFAULT_INTERVAL_S = 30.0
 # How often the recorder looks again for a (new) live scene, at the latest.
 IDLE_RECHECK_S = 5.0
 # Camera retries wait 1, 2, 4 ... seconds, at most this long.
@@ -225,25 +223,6 @@ def _aware_time(text: str) -> datetime | None:
 # --- Scenes ------------------------------------------------------------------
 
 
-def lock_file(path: Path, wait: bool = True) -> TextIO:
-    """path opened and exclusively flocked; closing it releases the lock.
-
-    Without wait, raises BlockingIOError if another process holds it.
-    Opened read-only, so locking an existing file needs no write access.
-    """
-    file = os.fdopen(
-        os.open(path, os.O_RDONLY | os.O_CREAT, 0o644), encoding="utf-8"
-    )
-    try:
-        fcntl.flock(
-            file, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB
-        )
-    except BaseException:
-        file.close()
-        raise
-    return file
-
-
 def live_scenes(data_dir: Path) -> list[tuple[Path, SceneMeta]]:
     """The scenes flagged live, read from their scene.toml files alone.
 
@@ -274,15 +253,6 @@ def live_scenes(data_dir: Path) -> list[tuple[Path, SceneMeta]]:
         live[folder.name], mtimes[folder.name] = (folder, meta), mtime
     first = pick_live(mtimes)
     return sorted(live.values(), key=lambda scene: scene[0].name != first)
-
-
-def slugify(title: str) -> str:
-    """A folder name from a title: lower-case ASCII words joined by -."""
-    text = title.lower()
-    for umlaut, spelled in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
-        text = text.replace(umlaut, spelled)
-    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore")
-    return re.sub(r"[^a-z0-9]+", "-", text.decode()).strip("-") or "szene"
 
 
 def new_scene(

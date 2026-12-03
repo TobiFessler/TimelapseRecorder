@@ -107,6 +107,14 @@ All writes go through `scenes.py`:
   `<index>.jpg` in the folder; an index above 999999999 is taken as
   corrupt and ignored with a warning, so it cannot make every later file
   name longer. The recorder must never rename over an existing file.
+- `scene import-frames` (step 3.4) writes a scene that is not live from a
+  folder of stills in the same order, except that each JPEG is hard-linked
+  from its source straight under its final name (copied through a temp
+  file only where the link fails). Such a frame shares its inode with the
+  source, so no writer may ever open a frame file for writing again; the
+  recorder only creates new files under new indices. Its lines have
+  `elapsed_s` = the still's position among the folder's JPEG names ×
+  `interval_s`, an empty `wall` and `wall_confirmed` 0.
 
 ## Reading and tolerance
 

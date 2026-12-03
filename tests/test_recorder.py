@@ -2,6 +2,7 @@
 
 import dataclasses
 import errno
+import fcntl
 import json
 import logging
 import os
@@ -467,7 +468,7 @@ def test_recorder_lock_errors_end_record_with_one_line(
     def no_locks(_file, _operation):
         raise OSError(errno.ENOLCK, "No locks available")
 
-    monkeypatch.setattr(recorder.fcntl, "flock", no_locks)
+    monkeypatch.setattr(fcntl, "flock", no_locks)
 
     with caplog.at_level(logging.ERROR, logger="zeitmaschine.recorder"):
         assert record(Config(tmp_path)) == 1
