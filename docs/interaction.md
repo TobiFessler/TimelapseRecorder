@@ -222,16 +222,26 @@ einem Neustart die Uhrzeit nicht.
   Servicemodus zeigt Status (Version, Szenenanzahl, freier Speicher, verlorene
   Frames, Netzwerkadresse). Solange er offen ist, wirken die Tasten nicht auf
   die Wiedergabe. Play/Pause `SERVICE_HALTEN` lang halten fährt das
-  System sauber herunter. Jede andere Taste oder 30 s ohne Eingabe beendet den
-  Servicemodus. Zum Status gehört auch die Kamera: Zeit seit der letzten
-  Aufnahme und der letzte Fehler.
+  System sauber herunter. ▶▶ `SERVICE_HALTEN` lang halten öffnet den Desktop
+  (E7). Kürzer gedrückt bewirken beide nichts. Jede andere Taste oder 30 s
+  ohne Eingabe beendet den Servicemodus. Zum Status gehört auch die Kamera:
+  Zeit seit der letzten Aufnahme und der letzte Fehler.
+- **E7** Desktop für Wartung. Hin: Esc auf einer angeschlossenen Tastatur,
+  oder ▶▶ im Servicemodus (E6). Die Zeitmaschine beendet sich, der Desktop
+  startet; der Recorder nimmt weiter auf. Das gilt nur bis zum nächsten
+  Neustart: Der Pi bootet immer in die Zeitmaschine, dauerhaft wechselt nur
+  `zm mode desktop`. Zurück: |◀ und ▶| gemeinsam `SERVICE_HALTEN` lang
+  halten, das Desktop-Symbol „Zeitmaschine starten“ oder ein Neustart.
+  Solange der Desktop läuft, tippen die Arcade-Tasten nichts in Fenster. Es
+  gibt keinen automatischen Rücksprung.
 
 ## 8. Display
 
 ### Normale Wiedergabe
 
 - **O1** Das Bild füllt das Display. Keine dauerhaft sichtbaren Elemente,
-  außer dem Pause-Symbol (O4).
+  außer dem Pause-Symbol (O4). Kein Mauszeiger, auch wenn eine Maus
+  angeschlossen ist.
 
 ### Overlay
 
