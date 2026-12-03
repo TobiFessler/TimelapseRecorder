@@ -1,0 +1,332 @@
+"""Renderer tests on the offscreen driver: pixels read back from the screen."""
+
+import dataclasses
+import math
+
+import numpy as np
+import pygame
+import pytest
+
+from zeitmaschine.frames import Frame
+from zeitmaschine.renderer import DisplayConfig, Renderer
+from zeitmaschine.scenes import Crop
+from zeitmaschine.view import Overlay, PreviewCard, ServiceView, Symbol, View
+
+WIDTH, HEIGHT = 180, 320
+BRIGHT = 180
+TOLERANCE = 3
+
+
+@pytest.fixture(name="make_renderer")
+def fixture_make_renderer():
+    """Makes renderers and closes them, and SDL, after the test."""
+    renderers = []
+
+    def make(size=(WIDTH, HEIGHT), **kwargs):
+        renderer = Renderer(DisplayConfig(size=size, **kwargs))
+        renderers.append(renderer)
+        return renderer
+
+    yield make
+    for renderer in renderers:
+        renderer.close()
+    pygame.quit()
+
+
+def shot(renderer, view, frame=None, crop=None):
+    """The physical screen as an H x W x 3 int array."""
+    renderer.draw(view, frame, crop)
+    pixels = pygame.surfarray.array3d(renderer.to_surface())
+    return pixels.swapaxes(0, 1).astype(int)
+
+
+def make_frame(pixels):
+    """A frame of the given H x W x 3 pixels."""
+    height, width, _ = pixels.shape
+    return Frame("scene", 0, width, height, pixels, pixels.nbytes)
+
+
+def gradient(width=WIDTH, height=HEIGHT):
+    """A smooth picture, so scaling and colour conversion stay small."""
+    y, x = np.mgrid[0:height, 0:width]
+    pixels = np.stack(
+        [x * 200 // width + 20, y * 200 // height + 20, np.full_like(x, 90)],
+        axis=-1,
+    )
+    return pixels.astype(np.uint8)
+
+
+def grey(level, width=WIDTH, height=HEIGHT):
+    """A uniform grey picture."""
+    return np.full((height, width, 3), level, np.uint8)
+
+
+def overlay(**kwargs):
+    """A fully visible overlay; kwargs replace single fields."""
+    full = Overlay(
+        alpha=1.0, symbol=Symbol.PLAY, progress=1.0, time_label=None, bump=0.0
+    )
+    return dataclasses.replace(full, **kwargs)
+
+
+def card(alpha=1.0):
+    """A preview card with every line set."""
+    return PreviewCard(
+        alpha=alpha,
+        position_text="ZEITMASCHINE — 03 / 12",
+        title="Sonnenblumen",
+        description="Ein Sommer im Garten",
+        duration_text="7 Tage in 45 Sekunden",
+    )
+
+
+def is_red(pixels):
+    """Mask of the red marker pixels."""
+    return (pixels[..., 0] > 200) & (pixels[..., 1] < 60)
+
+
+@pytest.mark.parametrize(
+    "view",
+    [
+        View(scene_id="s"),
+        View(scene_id="s", overlay=overlay(alpha=0.0)),
+        View(scene_id="s", preview=card(alpha=0.0)),
+    ],
+    ids=["no overlay", "overlay alpha 0", "preview alpha 0"],
+)
+def test_o1_when_nothing_is_visible_the_screen_is_the_frame(
+    make_renderer, view
+):
+    pixels = gradient()
+    screen = shot(make_renderer(), view, make_frame(pixels))
+    assert np.abs(screen - pixels).max() <= TOLERANCE
+
+
+@pytest.mark.parametrize(
+    "frame_shape, crop",
+    [
+        ((HEIGHT + 40, WIDTH), Crop(top=40)),
+        ((HEIGHT, WIDTH * 2), None),
+    ],
+    ids=["crop cuts the inset", "wider frame is cut at the sides"],
+)
+def test_o1_picture_fills_the_screen_without_the_cut_parts(
+    make_renderer, frame_shape, crop
+):
+    height, width = frame_shape
+    pixels = grey(120, width, height)
+    # Red marks what must be cut: the inset, or the excess on the left.
+    if crop is not None:
+        pixels[: crop.top] = (255, 0, 0)
+    else:
+        pixels[:, : width // 4 - 2] = (255, 0, 0)
+    screen = shot(make_renderer(), View(scene_id="s"), make_frame(pixels), crop)
+    assert not is_red(screen).any()
+    assert np.abs(screen - 120).max() <= TOLERANCE
+
+
+@pytest.mark.parametrize(
+    "frame_rotation, corner",
+    [
+        (0, "top left"),
+        (90, "top right"),
+        (180, "bottom right"),
+        (270, "bottom left"),
+    ],
+)
+def test_o1_frame_rotation_turns_recorded_frames_into_the_picture(
+    make_renderer, frame_rotation, corner
+):
+    turned = frame_rotation % 180
+    pixels = grey(0, HEIGHT, WIDTH) if turned else grey(0)
+    pixels[:20, :20] = (255, 0, 0)
+    renderer = make_renderer(frame_rotation=frame_rotation)
+    red = is_red(shot(renderer, View(scene_id="s"), make_frame(pixels)))
+    rows = slice(0, 30) if corner.startswith("top") else slice(-30, None)
+    columns = slice(0, 30) if corner.endswith("left") else slice(-30, None)
+    assert red[rows, columns].sum() > 300
+    assert red.sum() == red[rows, columns].sum()
+
+
+@pytest.mark.parametrize("frame_rotation", [0, 90])
+@pytest.mark.parametrize("inset", [40, 41], ids=["whole", "half-pixel"])
+def test_o1_crop_insets_are_recorded_pixels_on_a_shrunk_frame(
+    make_renderer, frame_rotation, inset
+):
+    # Decoded at half size: the 40 recorded rows of the inset are 20 here;
+    # 41 make the 21st decoded row half inset, so it is cut too.
+    cut = math.ceil(inset / 2)
+    width, height = (HEIGHT, WIDTH) if frame_rotation else (WIDTH, HEIGHT)
+    pixels = grey(120, width, height + cut)
+    pixels[:cut] = (255, 0, 0)
+    pixels[cut : cut + 10] = (0, 0, 255)
+    frame = dataclasses.replace(make_frame(pixels), scale=0.5)
+    renderer = make_renderer(frame_rotation=frame_rotation)
+
+    screen = shot(renderer, View(scene_id="s"), frame, Crop(top=inset))
+
+    # The first rows after the inset are the frame's top, turned with it.
+    edge = screen[2:8] if frame_rotation == 0 else screen[:, -8:-2]
+    assert not is_red(screen).any()
+    assert np.abs(edge - (0, 0, 255)).max() <= TOLERANCE
+
+
+def test_o5_overlay_darkens_the_bottom_band_only(make_renderer):
+    pixels = grey(150)
+    view = View(scene_id="s", overlay=overlay(progress=0.0))
+    screen = shot(make_renderer(), view, make_frame(pixels))
+    assert np.abs(screen[: HEIGHT // 2] - 150).max() <= TOLERANCE
+    assert (screen[-HEIGHT // 10 :] < 140).mean() > 0.5
+
+
+@pytest.mark.parametrize(
+    "rotation, size, side",
+    [
+        (0, (WIDTH, HEIGHT), "bottom"),
+        (90, (HEIGHT, WIDTH), "left"),
+        (180, (WIDTH, HEIGHT), "top"),
+        (270, (HEIGHT, WIDTH), "right"),
+    ],
+)
+def test_o5_progress_bar_sits_on_the_physical_side_of_the_buttons(
+    make_renderer, rotation, size, side
+):
+    renderer = make_renderer(size=size, rotation=rotation)
+    screen = shot(renderer, View(scene_id="s", overlay=overlay(progress=1.0)))
+    brightness = screen.mean(axis=-1)
+    # The bar is the only line lit across the whole screen.
+    across = 0 if side in ("left", "right") else 1
+    lit = np.flatnonzero((brightness > BRIGHT).all(axis=across))
+    extent = size[0] if across == 0 else size[1]
+    assert lit.size > 0
+    if side in ("bottom", "right"):
+        assert lit.min() > extent * 3 // 4
+    else:
+        assert lit.max() < extent // 4
+
+
+def test_o3_progress_bar_fills_to_progress(make_renderer):
+    view = View(scene_id="s", overlay=overlay(progress=0.5))
+    brightness = shot(make_renderer(), view).mean(axis=-1)
+    # Rows lit across the left half are the bar; its right half stays dark.
+    filled = (brightness[:, : WIDTH // 2 - 2] > BRIGHT).all(axis=1)
+    assert filled.any()
+    assert (brightness[filled, WIDTH // 2 + 2 :] < BRIGHT).all()
+
+
+def test_o3_bump_flashes_the_bar_amber(make_renderer):
+    view = View(scene_id="s", overlay=overlay(progress=0.0, bump=1.0))
+    screen = shot(make_renderer(), view)
+    amber = (
+        (screen[..., 0] > 200) & (screen[..., 1] > 120) & (screen[..., 2] < 60)
+    )
+    rows = np.flatnonzero(amber.all(axis=1))
+    assert rows.size > 0
+    assert rows.min() > HEIGHT * 3 // 4
+
+
+def test_o3_time_label_is_drawn_in_the_band(make_renderer):
+    without = shot(make_renderer(), View(scene_id="s", overlay=overlay()))
+    view = View(scene_id="s", overlay=overlay(time_label="JETZT"))
+    with_label = shot(make_renderer(), view)
+    changed = np.flatnonzero(np.abs(with_label - without).max(axis=(1, 2)) > 60)
+    assert changed.size > 0
+    assert changed.min() > HEIGHT * 3 // 4
+
+
+def test_o4_paused_draws_the_corner_symbol(make_renderer):
+    screen = shot(make_renderer(), View(scene_id="s", paused=True))
+    lit = screen.mean(axis=-1) > BRIGHT
+    assert lit[: HEIGHT // 8, -WIDTH // 4 :].sum() > 20
+    assert lit.sum() == lit[: HEIGHT // 8, -WIDTH // 4 :].sum()
+
+
+def test_s6_preview_text_appears_over_the_dimmed_frame(make_renderer):
+    pixels = grey(200)
+    view = View(scene_id="s", dim=0.5, preview=card())
+    screen = shot(make_renderer(), view, make_frame(pixels))
+    brightness = screen.mean(axis=-1)
+    assert np.abs(brightness[:20] - 100).max() <= TOLERANCE
+    assert (brightness[HEIGHT // 4 : HEIGHT * 3 // 4] > 190).sum() > 100
+
+
+def test_s7_preview_fades_with_its_alpha(make_renderer):
+    renderer = make_renderer()
+    full = shot(renderer, View(scene_id="s", preview=card(alpha=1.0)))
+    half = shot(renderer, View(scene_id="s", preview=card(alpha=0.5)))
+    assert full.max() > BRIGHT
+    assert 0 < half.max() < full.max() * 0.6
+
+
+def test_s10_empty_shows_the_title_on_black(make_renderer):
+    view = View(empty=True)
+    screen = shot(make_renderer(), view, make_frame(grey(255)))
+    lit = screen.mean(axis=-1) > BRIGHT
+    middle = lit[HEIGHT * 2 // 5 : HEIGHT * 3 // 5]
+    assert middle.sum() > 50
+    assert lit.sum() == middle.sum()
+
+
+def test_e6_service_screen_replaces_everything_else(make_renderer):
+    service = ServiceView(lines=("Szenen: 3",), shutdown_progress=0.5)
+    view = View(
+        scene_id="s",
+        overlay=overlay(),
+        preview=card(),
+        paused=True,
+        service=service,
+    )
+    screen = shot(make_renderer(), view, make_frame(grey(255)))
+    brightness = screen.mean(axis=-1)
+    drawn = brightness > 40
+    text = drawn[: HEIGHT // 8, : WIDTH // 2]
+    shutdown_bar = brightness[HEIGHT * 3 // 4 :]
+    assert text.sum() > 20
+    assert (shutdown_bar[:, : WIDTH // 3] > BRIGHT).any()
+    assert (shutdown_bar[:, WIDTH * 3 // 4 :] < BRIGHT).all()
+    assert drawn.sum() == text.sum() + (shutdown_bar > 40).sum()
+
+
+def test_missing_font_names_the_file(make_renderer):
+    with pytest.raises(FileNotFoundError, match="NoSuchFont.ttf"):
+        make_renderer(title_font="NoSuchFont.ttf")
+
+
+@pytest.fixture(name="rendered")
+def fixture_rendered(monkeypatch):
+    """The texts the renderer's fonts render, in order."""
+    texts = []
+
+    class CountingFont(pygame.font.Font):
+        """Records each text it renders."""
+
+        def render(self, text, *args, **kwargs):
+            texts.append(text)
+            return super().render(text, *args, **kwargs)
+
+    monkeypatch.setattr(pygame.font, "Font", CountingFont)
+    return texts
+
+
+def draw_time_labels(renderer, labels):
+    """Draw an overlay with each time label in turn."""
+    for label in labels:
+        view = View(scene_id="s", overlay=overlay(time_label=label))
+        renderer.draw(view, None, None)
+
+
+def test_text_is_rendered_only_when_it_changes(make_renderer, rendered):
+    draw_time_labels(make_renderer(), ["0:01", "0:01", "0:01", "0:02", "0:02"])
+
+    assert rendered == ["0:01", "0:02"]
+
+
+def test_text_cache_keeps_only_the_32_texts_used_last(make_renderer, rendered):
+    labels = [f"{n:03d}" for n in range(100)]
+    renderer = make_renderer()
+
+    draw_time_labels(renderer, labels)
+    draw_time_labels(renderer, reversed(labels[-32:]))
+    draw_time_labels(renderer, labels[:1])
+
+    assert rendered == [*labels, labels[0]]
