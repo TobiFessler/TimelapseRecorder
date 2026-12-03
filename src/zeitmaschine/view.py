@@ -1,0 +1,138 @@
+"""What the display shows, as plain data, and the German texts on it.
+
+The renderer draws a View as it is: every decision about what is visible,
+and every text, is made here or in the director.
+"""
+
+import enum
+import math
+from dataclasses import dataclass
+from datetime import datetime
+
+TITLE = "ZEITMASCHINE"
+NOW_LABEL = "JETZT"
+
+_DAY_S = 86400
+_HOUR_S = 3600
+
+# Spans below the bound are told in the unit: (bound in seconds, unit in
+# seconds, singular, plural, dative plural).
+_UNITS = (
+    (2 * 60, 1, "Sekunde", "Sekunden", "Sekunden"),
+    (2 * _HOUR_S, 60, "Minute", "Minuten", "Minuten"),
+    (2 * _DAY_S, _HOUR_S, "Stunde", "Stunden", "Stunden"),
+    (math.inf, _DAY_S, "Tag", "Tage", "Tagen"),
+)
+
+
+class Symbol(enum.Enum):
+    """State symbol of the overlay (O3)."""
+
+    BACK = enum.auto()
+    FORWARD = enum.auto()
+    PLAY = enum.auto()
+    PAUSE = enum.auto()
+
+
+@dataclass(frozen=True)
+class PreviewCard:
+    """Title card over the dimmed first frame of a scene (S6)."""
+
+    alpha: float
+    position_text: str
+    title: str
+    description: str | None
+    duration_text: str | None
+
+
+@dataclass(frozen=True)
+class Overlay:
+    """Overlay at the bottom edge after a press (O2, O3, O5).
+
+    progress runs from 0 to 1 over the scene, bump is the flash of the
+    progress bar at a bound (Z12), from 1 down to 0.
+    """
+
+    alpha: float
+    symbol: Symbol
+    progress: float
+    time_label: str | None
+    bump: float
+
+
+@dataclass(frozen=True)
+class ServiceView:
+    """Service screen (E6); shutdown_progress shows the Play hold, 0..1."""
+
+    lines: tuple[str, ...]
+    shutdown_progress: float
+
+
+@dataclass(frozen=True)
+class View:  # pylint: disable=too-many-instance-attributes
+    """One frame of the display.
+
+    empty: no playable scene; show TITLE on black (S10).
+    service: when set, the service screen replaces everything else.
+    dim: how much to darken the frame, 0..1, under the preview card.
+    speed: signed frames per second, for prefetching only.
+    paused: show the small pause symbol (O4).
+    """
+
+    scene_id: str | None = None
+    frame: int = 0
+    speed: float = 0.0
+    dim: float = 0.0
+    preview: PreviewCard | None = None
+    overlay: Overlay | None = None
+    paused: bool = False
+    service: ServiceView | None = None
+    empty: bool = False
+    shutdown_requested: bool = False
+
+
+def position_text(number: int, total: int) -> str:
+    """Place of a scene in the collection, e.g. `ZEITMASCHINE — 03 / 12`."""
+    return f"{TITLE} — {number:02d} / {total:02d}"
+
+
+def duration_text(real_s: float, runtime_s: float) -> str:
+    """Recorded time against running time, e.g. `7 Tage in 45 Sekunden`."""
+    return f"{_span(real_s)} in {_span(runtime_s)}"
+
+
+def live_text(real_s: float) -> str:
+    """Duration line of a live scene (L5), e.g. `seit 3 Tagen · live`."""
+    return f"seit {_span(real_s, dative=True)} · live"
+
+
+def time_label(elapsed_s: float, wall: datetime | None) -> str:
+    """Real time at a frame (O6), e.g. `Tag 03 · 14:32` or `Tag 03 · 14 h`.
+
+    wall is the frame's confirmed local time (L9); without it the label
+    counts hours since the start of the recording day.
+    """
+    day = math.floor(elapsed_s / _DAY_S) + 1
+    if wall is not None:
+        return f"Tag {day:02d} · {wall:%H:%M}"
+    hours = math.floor((elapsed_s % _DAY_S) / _HOUR_S)
+    # Two digits, so the label keeps its width while scrubbing.
+    return f"Tag {day:02d} · {hours:02d} h"
+
+
+def scene_count_line(total: int, playable: int) -> str:
+    """Scene count for the service screen (E6)."""
+    if playable == total:
+        return f"Szenen: {total}"
+    return f"Szenen: {total} ({playable} mit Bildern)"
+
+
+def _span(seconds: float, dative: bool = False) -> str:
+    _, unit, singular, plural, dative_plural = next(
+        (row for row in _UNITS if seconds < row[0]), _UNITS[-1]
+    )
+    # Round half up; a span is never told as zero.
+    count = max(1, math.floor(seconds / unit + 0.5))
+    if count == 1:
+        return f"1 {singular}"
+    return f"{count} {dative_plural if dative else plural}"
