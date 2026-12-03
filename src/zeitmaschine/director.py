@@ -60,6 +60,8 @@ class SceneInfo:  # pylint: disable=too-many-instance-attributes
     live_fresh: the newest frame is younger than LIVE_FRISCH (L6).
     real_duration_s: recorded time from first to last frame, None without
     timestamps.
+    hidden: hidden in the web interface; the player never gets such a
+    scene (S11), only a catalog that includes hidden ones lists it.
     """
 
     id: str
@@ -69,6 +71,7 @@ class SceneInfo:  # pylint: disable=too-many-instance-attributes
     is_live: bool
     live_fresh: bool
     real_duration_s: float | None
+    hidden: bool = False
 
 
 @dataclass(frozen=True)

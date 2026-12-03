@@ -159,6 +159,11 @@ Ergebnis in der Übersicht:
 - **S10** Szenen ohne lesbare Bilder werden übersprungen. Gibt es gar keine
   Szene, zeigt das Display ruhig `ZEITMASCHINE` auf Schwarz und reagiert
   weiter auf Tasten, ohne abzustürzen.
+- **S11** Szenen, die im Webinterface ausgeblendet sind, gehören nicht zur
+  Sammlung: Sie erscheinen weder beim Blättern noch im Ablaufmodus und zählen
+  in `03 / 12` nicht mit. Wird die laufende Szene ausgeblendet, zeigt das
+  Display die Vorschau der Szene, die jetzt an ihrer Stelle steht. Eine
+  ausgeblendete Live-Szene nimmt weiter auf.
 
 ## 5a. Live-Szene
 

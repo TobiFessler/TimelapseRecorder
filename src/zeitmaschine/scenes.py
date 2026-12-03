@@ -1,3 +1,5 @@
+# The one module that knows the format; splitting it would spread that.
+# pylint: disable=too-many-lines
 """Scene folders on disk: format, writers, loading and the catalog.
 
 This module is the only place that knows the format; docs/data-format.md
@@ -19,7 +21,7 @@ import tomllib
 import unicodedata
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple, TextIO
@@ -73,10 +75,11 @@ class Crop:
 
 
 @dataclass(frozen=True)
-class SceneMeta:
+class SceneMeta:  # pylint: disable=too-many-instance-attributes
     """The contents of scene.toml.
 
-    start_wall is the confirmed wall time of the recording start.
+    start_wall is the confirmed wall time of the recording start; hidden
+    takes the scene out of the player's collection (S11).
     """
 
     title: str
@@ -86,6 +89,7 @@ class SceneMeta:
     order: int | None = None
     crop: Crop | None = None
     start_wall: datetime | None = None
+    hidden: bool = False
 
 
 @dataclass(frozen=True)
@@ -277,6 +281,9 @@ def _scene_toml(meta: SceneMeta) -> str:
     if meta.order is not None:
         lines.append(f"order = {meta.order}")
     lines.append(f"live = {'true' if meta.live else 'false'}")
+    # Only when true, so the files of visible scenes stay as they were.
+    if meta.hidden:
+        lines.append("hidden = true")
     lines.append(f"interval_s = {float(meta.interval_s)!r}")
     if meta.crop is not None:
         crop = meta.crop
@@ -333,6 +340,7 @@ def read_scene_meta(path: Path) -> SceneMeta:
         ("order", (int,), None),
         ("crop", (dict,), _crop),
         ("start_wall", (str, datetime), _start_wall),
+        ("hidden", (bool,), None),
     ):
         if key in data:
             try:
@@ -718,6 +726,8 @@ class Catalog:  # pylint: disable=too-many-instance-attributes
     only read memory. Problems are logged when they first appear.
     recorder_status and live_age_s are as the last refresh() found them.
     clock is monotonic, wall_clock the system clock; both for tests.
+    Hidden scenes are left out (S11) unless include_hidden, which the web
+    interface sets; live_age_s follows the live scene either way.
     """
 
     def __init__(
@@ -727,8 +737,10 @@ class Catalog:  # pylint: disable=too-many-instance-attributes
         live_frisch_intervalle: float = Params.live_frisch_intervalle,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
+        include_hidden: bool = False,
     ) -> None:
         self._data_dir = data_dir
+        self._include_hidden = include_hidden
         self._scenes_dir = data_dir / SCENES_DIR
         self._scenes: dict[str, Scene] = {}
         self._infos: tuple[SceneInfo, ...] = ()
@@ -810,6 +822,8 @@ class Catalog:  # pylint: disable=too-many-instance-attributes
         fresh = live is not None and self._live_fresh(live)
         shown = []
         for scene in self._scenes.values():
+            if scene.meta.hidden and not self._include_hidden:
+                continue  # S11
             # A live scene without frames still counts: it gets frames (L7).
             if scene.frames or scene is live:
                 shown.append(scene)
@@ -939,4 +953,105 @@ def _info(scene: Scene, is_live: bool, live_fresh: bool) -> SceneInfo:
         is_live=is_live,
         live_fresh=live_fresh,
         real_duration_s=duration,
+        hidden=scene.meta.hidden,
     )
+
+
+# --- Scene meta updates ----------------------------------------------------
+# The web interface and the recorder are separate processes that both
+# rewrite scene.toml. Each update reads it again under the meta lock, so
+# neither writes back an old copy over the other's change.
+
+# The keys the web interface may change, with their exact types.
+_UPDATABLE = {
+    "title": (str,),
+    "description": (str, type(None)),
+    "order": (int, type(None)),
+    "hidden": (bool,),
+    "interval_s": (int, float),
+    "live": (bool,),
+}
+
+
+def update_scene_meta(scene_dir: Path, **changes: Any) -> SceneMeta:
+    """Change keys of a scene's scene.toml; returns the meta as written.
+
+    live can only be switched off: going live must stop every other scene
+    (L1), which only recorder.new_scene() does. Raises ValueError for any
+    other key, a wrong type, an empty title or an interval out of bounds.
+    """
+    for key, value in changes.items():
+        if key not in _UPDATABLE:
+            raise ValueError(f"{key} cannot be changed")
+        if type(value) not in _UPDATABLE[key]:
+            raise ValueError(f"{key}: unexpected value {value!r}")
+    if changes.get("live"):
+        raise ValueError("live can only be switched off")
+    if "title" in changes and not changes["title"].strip():
+        raise ValueError("title is empty")
+    if "interval_s" in changes:
+        try:
+            interval_s = changes["interval_s"] = float(changes["interval_s"])
+        except OverflowError:  # a JSON int too large for a float
+            raise ValueError("interval_s is too large") from None
+        if not MIN_INTERVAL_S <= interval_s <= MAX_INTERVAL_S:
+            raise ValueError(
+                f"interval_s must be {MIN_INTERVAL_S} to {MAX_INTERVAL_S} s:"
+                f" {interval_s}"
+            )
+    # Resolved, as the parent of a relative path like "a" is not the data dir.
+    with lock_file(scene_dir.resolve().parent.parent / META_LOCK):
+        meta = replace(read_scene_meta(scene_dir / SCENE_FILE), **changes)
+        write_scene_meta(scene_dir, meta)
+    return meta
+
+
+def set_scene_order(data_dir: Path, ids: Sequence[str]) -> None:
+    """Number the scenes 1, 2, … in the order of ids (L1).
+
+    ids must hold each scene the catalog lists, hidden ones included,
+    exactly once, else ValueError: a scene left out would keep an old
+    number among the new ones. Listed before taking the lock, as reading
+    every frame takes a while and the recorder must not wait for it.
+    """
+    listed = {
+        info.id for info in Catalog(data_dir, include_hidden=True).scenes()
+    }
+    if len(set(ids)) != len(ids) or set(ids) != listed:
+        raise ValueError(
+            f"order must name each scene once: {sorted(listed)},"
+            f" got {list(ids)}"
+        )
+    with lock_file(data_dir / META_LOCK):
+        for number, scene_id in enumerate(ids, start=1):
+            scene_dir = data_dir / SCENES_DIR / scene_id
+            meta = read_scene_meta(scene_dir / SCENE_FILE)
+            if meta.order != number:
+                write_scene_meta(scene_dir, replace(meta, order=number))
+
+
+def stop_live(data_dir: Path) -> str | None:
+    """Switch off live on every scene; the id that was recording, if any.
+
+    That is the one pick_live() chooses, as recorder and catalog do (L1).
+    """
+    mtimes = {}
+    with lock_file(data_dir / META_LOCK):
+        try:
+            folders = sorted((data_dir / SCENES_DIR).iterdir())
+        except FileNotFoundError:
+            folders = []  # no scene was ever made
+        for scene_dir in folders:
+            if scene_dir.name.startswith("."):
+                continue
+            try:
+                meta = read_scene_meta(scene_dir / SCENE_FILE)
+            except SceneError:
+                continue  # not a scene the catalog loads, so not live either
+            if not meta.live:
+                continue
+            sig = _signature(scene_dir / FRAMES_FILE)
+            mtimes[scene_dir.name] = 0.0 if sig is None else sig.mtime_ns / 1e9
+            write_scene_meta(scene_dir, replace(meta, live=False))
+            logger.info("scene %s is no longer live", scene_dir.name)
+    return pick_live(mtimes)

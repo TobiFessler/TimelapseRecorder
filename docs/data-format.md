@@ -60,6 +60,7 @@ start_wall = "2026-07-01T12:00:00+02:00"
 | `interval_s` | float | yes | Capture interval in seconds, positive |
 | `crop` | inline table | no | Insets in pixels cut off each edge (`left`, `top`, `right`, `bottom`; missing sides are 0) |
 | `start_wall` | string or TOML datetime | no | ISO 8601 wall time of the recording start, only when it was confirmed by network time (L9) |
+| `hidden` | bool | no | Hidden in the web interface: not in the player's collection (S11). A hidden live scene is still recorded. Written only as `hidden = true`; a visible scene has no `hidden` key |
 
 Integers are accepted for `interval_s`. Unknown keys are ignored. An
 optional key with a bad value (wrong type, negative crop inset, a time that
@@ -120,6 +121,22 @@ All writes go through `scenes.py`:
   `<index>.jpg` in the folder; an index above 999999999 is taken as
   corrupt and ignored with a warning, so it cannot make every later file
   name longer. The recorder must never rename over an existing file.
+- Every read-modify-write of a `scene.toml` holds the lock file
+  `<data_dir>/.meta.lock` (`flock`) and reads the file again inside it, so
+  the recorder and the web service, separate processes, never write back
+  an old copy over each other's change. The writers in `scenes.py` and
+  `recorder.py`:
+
+  | Writer | Caller | Writes |
+  | ------ | ------ | ------ |
+  | `new_scene()` | `scene new`, web | a new scene; `live = false` on all others, then `live = true` on it (L1) |
+  | recorder `start_wall` | recorder | `start_wall`, once, from the first confirmed frame |
+  | `update_scene_meta()` | web | `title` (not empty), `description`, `order`, `hidden`, `interval_s` (1 s … 86400 s), `live` only to `false`; any other key is refused |
+  | `set_scene_order()` | web | `order` = 1, 2, … for the given ids, which must name each scene the catalog lists, hidden ones included, exactly once |
+  | `stop_live()` | web | `live = false` on every live scene; returns the one that was recording (see One live scene) |
+
+  Going live only happens through `new_scene()`, which stops the others
+  first.
 - `scene import-frames` (step 3.4) writes a scene that is not live from a
   folder of stills in the same order, except that each JPEG is hard-linked
   from its source straight under its final name (copied through a temp

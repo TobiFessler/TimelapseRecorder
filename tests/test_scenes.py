@@ -1,12 +1,20 @@
-"""Scene format and catalog (step 2.1): S10, L1, L7, O6."""
+"""Scene format and catalog (step 2.1): S10, L1, L7, O6.
+
+Hidden scenes and scene.toml updates (step 5.1): S11.
+"""
 
 import logging
 import os
+import threading
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from zeitmaschine import recorder, scenes
+from zeitmaschine.camera import FakeCamera
 from zeitmaschine.director import FrameTime
+from zeitmaschine.recorder import Machine, Recorder, live_scenes, new_scene
 from zeitmaschine.scenes import (
     FRAMES_FILE,
     SCENE_FILE,
@@ -21,6 +29,9 @@ from zeitmaschine.scenes import (
     load_scene,
     next_index,
     read_scene_meta,
+    set_scene_order,
+    stop_live,
+    update_scene_meta,
     write_data_version,
     write_scene_meta,
 )
@@ -94,6 +105,7 @@ def fixture_data_dir(tmp_path):
             order=-3,
             crop=Crop(left=0, top=15, right=0, bottom=0),
             start_wall=START,
+            hidden=True,
         ),
         SceneMeta(
             title="Naive start",
@@ -161,6 +173,7 @@ def test_start_wall_is_an_iso_string_or_a_toml_datetime(tmp_path, toml):
         ('start_wall = "gestern"', "start_wall"),
         ("start_wall = 2026-07-01", "start_wall"),
         ("start_wall = 0001-01-01T00:00:00", "start_wall"),
+        ('hidden = "ja"', "hidden"),
     ],
 )
 def test_bad_optional_key_is_ignored_with_a_warning(
@@ -604,3 +617,190 @@ def test_unexpected_version_warns_and_loads_anyway(
         catalog = Catalog(data_dir)
     assert ids(catalog) == ["a"]
     assert [m for m in caplog.messages if expected in m]
+
+
+# --- Hidden scenes (S11) ------------------------------------------------------
+
+LIVE = SceneMeta("Live", live=True, interval_s=10.0)
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["scene", "live scene"])
+def test_s11_hidden_scene_is_not_in_the_collection(data_dir, live):
+    make_scene(data_dir, "shown", frames=[timed(0)])
+    make_scene(
+        data_dir,
+        "hidden",
+        SceneMeta("Hidden", live=live, interval_s=10.0, hidden=True),
+        frames=[timed(0)],
+    )
+    assert ids(Catalog(data_dir)) == ["shown"]
+
+
+def test_s11_web_catalog_lists_hidden_scenes_and_the_hidden_live_one_first(
+    data_dir,
+):
+    make_scene(data_dir, "shown", frames=[timed(0)])
+    make_scene(data_dir, "live", replace(LIVE, hidden=True), frames=[timed(0)])
+    infos = Catalog(data_dir, include_hidden=True).scenes()
+    assert [(i.id, i.is_live, i.hidden) for i in infos] == [
+        ("live", True, True),
+        ("shown", False, False),
+    ]
+
+
+def test_s11_hidden_live_scene_is_still_recorded(data_dir):
+    make_scene(data_dir, "live", replace(LIVE, hidden=True))
+    assert [path.name for path, _ in live_scenes(data_dir)] == ["live"]
+
+
+def test_s11_scene_hidden_at_runtime_leaves_and_rejoins_the_catalog(data_dir):
+    make_scene(data_dir, "shown", frames=[timed(0)])
+    scene_dir = make_scene(data_dir, "toggled", frames=[timed(0)])
+    catalog = Catalog(data_dir)
+    update_scene_meta(scene_dir, hidden=True)
+    catalog.refresh()
+    assert ids(catalog) == ["shown"]
+    update_scene_meta(scene_dir, hidden=False)
+    catalog.refresh()
+    assert ids(catalog) == ["shown", "toggled"]
+
+
+def test_visible_scene_toml_has_no_hidden_key(tmp_path):
+    write_scene_meta(tmp_path, META)
+    assert "hidden" not in (tmp_path / SCENE_FILE).read_text()
+
+
+# --- scene.toml updates -------------------------------------------------------
+
+ODD_TEXT = 'Grüße "aus" C:\\Bühne\\ \x00\x1f\x7f – ok'
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"title": ODD_TEXT},
+        {"description": "Zeile 1\nZeile 2\r\n\t" + ODD_TEXT},
+        {"description": None},
+        {"order": 3, "hidden": True},
+        {"hidden": False},
+        {"interval_s": 60},
+        {"live": False},
+    ],
+)
+def test_update_scene_meta_round_trips(data_dir, changes):
+    old = replace(LIVE, description="Alt", order=1, hidden=True)
+    scene_dir = make_scene(data_dir, "a", old)
+    written = update_scene_meta(scene_dir, **changes)
+    assert written == replace(old, **changes)
+    assert read_scene_meta(scene_dir / SCENE_FILE) == written
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"start_wall": None},
+        {"crop": None},
+        {"live": True},
+        {"title": " \n\t"},
+        {"title": None},
+        {"title": "\ud800"},
+        {"order": True},
+        {"hidden": 1},
+        {"interval_s": 0.5},
+        {"interval_s": 86401},
+        {"interval_s": float("nan")},
+        {"interval_s": 10**400},
+    ],
+)
+def test_update_scene_meta_refuses_what_it_must_not_write(data_dir, changes):
+    scene_dir = make_scene(data_dir, "a", LIVE)
+    before = (scene_dir / SCENE_FILE).read_bytes()
+    with pytest.raises(ValueError):
+        update_scene_meta(scene_dir, **changes)
+    assert (scene_dir / SCENE_FILE).read_bytes() == before
+
+
+class ConfirmedMachine(Machine):
+    """The real clocks, confirmed by network time, so start_wall is written."""
+
+    def clock_confirmed(self):
+        """Always confirmed."""
+        return True
+
+
+@pytest.mark.parametrize("first", ["recorder", "web"])
+def test_web_update_and_recorder_start_wall_lose_neither_change(
+    data_dir, monkeypatch, first
+):
+    scene_dir = data_dir / SCENES_DIR / new_scene(data_dir, "Alt")
+    rec = Recorder(data_dir, FakeCamera(), machine=ConfirmedMachine())
+
+    def web():
+        update_scene_meta(scene_dir, title="Neu")
+
+    # The first writer starts the other one just before it writes.
+    module, racer = (
+        (recorder, web) if first == "recorder" else (scenes, rec.tick)
+    )
+    real_write = module.write_scene_meta
+    racers = []
+
+    def write_with_racer(path, meta):
+        if not racers:
+            racers.append(threading.Thread(target=racer))
+            racers[0].start()
+            # Time enough for the racer to finish, were it not locked out.
+            racers[0].join(0.5)
+        real_write(path, meta)
+
+    monkeypatch.setattr(module, "write_scene_meta", write_with_racer)
+    if first == "recorder":
+        rec.tick()
+    else:
+        web()
+    racers[0].join()
+
+    meta = read_scene_meta(scene_dir / SCENE_FILE)
+    assert meta.title == "Neu"
+    assert meta.start_wall is not None
+
+
+def test_l1_set_scene_order_numbers_every_scene_hidden_ones_too(data_dir):
+    make_scene(data_dir, "a", frames=[timed(0)])
+    make_scene(data_dir, "b", replace(META, order=1), frames=[timed(0)])
+    make_scene(data_dir, "c", replace(META, hidden=True), frames=[timed(0)])
+    set_scene_order(data_dir, ["c", "a", "b"])
+    assert ids(Catalog(data_dir, include_hidden=True)) == ["c", "a", "b"]
+    assert ids(Catalog(data_dir)) == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    "order",
+    [["a"], ["a", "b", "c"], ["a", "b", "b"], ["a", "x"], []],
+    ids=["missing", "unknown", "twice", "unknown instead", "empty"],
+)
+def test_l1_set_scene_order_refuses_ids_other_than_the_scenes(data_dir, order):
+    make_scene(data_dir, "a", frames=[timed(0)])
+    make_scene(data_dir, "b", replace(META, hidden=True), frames=[timed(0)])
+    with pytest.raises(ValueError):
+        set_scene_order(data_dir, order)
+    assert ids(Catalog(data_dir, include_hidden=True)) == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    "live, recording",
+    [([], None), (["a"], "a"), (["a", "b", "c"], "b")],
+    ids=["none", "one", "several"],
+)
+def test_l1_stop_live_stops_every_live_scene_and_names_the_recording_one(
+    data_dir, live, recording
+):
+    for slug in ("a", "b", "c", "d"):
+        make_scene(
+            data_dir, slug, replace(META, live=slug in live), frames=[timed(0)]
+        )
+    # b's frames.csv changed last, so of several live ones b records.
+    for mtime, slug in ((1, "a"), (3, "b"), (2, "c")):
+        os.utime(data_dir / SCENES_DIR / slug / FRAMES_FILE, (mtime, mtime))
+    assert stop_live(data_dir) == recording
+    assert live_scenes(data_dir) == []

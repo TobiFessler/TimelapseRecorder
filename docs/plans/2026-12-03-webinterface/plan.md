@@ -1,0 +1,416 @@
+# Zeitmaschine: web interface, priority 1
+
+## Goal
+
+A mobile-first web interface on the Pi that the team opens on a phone in
+the installation's WLAN: see whether the recorder works and how long the
+disk lasts, start and stop the live scene, edit and hide scenes, aim the
+camera with a live preview, and shut the Pi down. We know it works when
+every step's criteria hold in tests, the interface runs on the Mac against
+demo data at a phone-sized viewport, and the Pi checklist items of step 5.8
+pass on the Pi.
+
+## Context
+
+- The rebuild plan `docs/plans/2026-12-03-zeitmaschine/plan.md` (M1–M4) and
+  the behaviour spec `docs/interaction.md` stay the source of truth for the
+  player. This plan adds one spec rule (S11, step 5.1).
+- On-disk contract: `docs/data-format.md`. `src/zeitmaschine/scenes.py` is
+  the only code that writes it (atomic writes, `.meta.lock`).
+- Recorder: `src/zeitmaschine/recorder.py` (status file
+  `recorder-status.json`, `new_scene()`, camera via `camera.py`).
+  Player heartbeat: `player-heartbeat.json` in the data dir (`app.py`).
+- Probe results and pitfalls: `findings.md` next to this file.
+- M4 (Pi integration, `zm`, systemd units) runs in parallel in the main
+  checkout on `zm/4-pi`. Only step 5.8 depends on it.
+- Access protection is the WLAN password (user's decision). The QR code on
+  the service screen is built by another agent, outside this plan; it needs
+  the URL `http://<pi-address>/` (port 80).
+
+## Global constraints
+
+- Work only in the worktree
+  `/Users/tobiasfessler/workspace/andreaheilrath/TimelapseRecorder-web`
+  (branch `zm/5-web`). Never touch the main checkout
+  `/Users/tobiasfessler/workspace/andreaheilrath/TimelapseRecorder`: another
+  orchestrator works there on M4.
+- No push, no pull request, no merge, no deploy: those stay with the user.
+- Never modify or delete existing image data. Writes to `scene.toml` go
+  through `scenes.py` under `<data_dir>/.meta.lock`, re-reading the file
+  inside the lock.
+- The web service must not disturb playback or recording (spec P1, P5): it
+  is a separate process, does its blocking file I/O off the event loop, and
+  runs with low CPU and I/O priority on the Pi. It never opens the camera;
+  only the recorder does.
+- The web service reaches no outside network: no CDN, no external fonts,
+  no telemetry (FastAPI `telemetry` all off), no update checks. Everything
+  the browser loads comes from the Pi.
+- Tests reach no network, no camera, no display, no real `systemctl`.
+  System actions and probes are injected and faked.
+- New runtime dependencies: exactly `fastapi` and `uvicorn` (no extras).
+  New Python dev dependency: `httpx2`. Frontend dependencies: those named
+  in step 5.4. Anything else needs a lead decision.
+- Python ≥ 3.12, code runs on 3.12 and 3.13. Logging through `logging`.
+- Code, comments, commits in English. Texts in the web interface in German.
+- Test names carry the spec rule or the step's rule they prove
+  (`test_s11_hidden_scene_not_in_catalog`, `test_preview_never_delays_capture`).
+- Readability over cleverness; the M1–M4 quality rules apply.
+
+## Decisions
+
+| # | Decision | Why | Decided by |
+| - | -------- | --- | ---------- |
+| 1 | Scope = priority 1: status page, live scene start/stop/interval, scene edit (title, description, order, hidden), camera preview, shutdown/reboot | Covers the risk "nobody notices that nothing is recorded" | user |
+| 2 | No PIN or login; the WLAN password protects access | Another agent sets up access; kept simple | user |
+| 3 | Port 80, URL `http://<pi-address>/`; systemd grants `CAP_NET_BIND_SERVICE`, the service does not run as root | Nicer URL in the QR code | user |
+| 4 | Hiding a scene is in scope, as new spec rule S11 and optional `scene.toml` key `hidden` | User's choice | user |
+| 5 | Branch `zm/5-web` from `zm/3-live` (08701bf); rebased onto the accepted `zm/4-pi` before step 5.8 | Start now without waiting for M4; only deployment needs M4 | user |
+| 6 | All roles on Opus | User's choice, as in M1–M4 | user |
+| 7 | Live updates by Server-Sent Events (FastAPI's built-in `EventSourceResponse`), not WebSocket. Event payloads are the REST response models (`Status`, `list[SceneSummary]`), so their TypeScript types come from codegen | Data flows Pi → phone only in P1; actions are POSTs; codegen cannot type SSE items (findings) | lead |
+| 8 | On connect the stream sends a snapshot of every event type, then changes; a comment line keeps it alive every 15 s | The client needs no separate initial fetch race; reconnect heals itself | lead |
+| 9 | One poller task in the web process reads the files (status 1 s, catalog 2 s, system 5 s) and fans out to all clients | Cost on the Pi independent of the number of phones | lead |
+| 10 | Frontend: React 19, TypeScript 7, Vite 8, Tailwind 4, shadcn (radix base), lucide-react, Redux Toolkit + RTK Query with `@rtk-query/codegen-openapi`, react-router, feature folders; no Redux slices until needed | User's stack; server state is all P1 needs | user + lead |
+| 11 | `web/openapi.json`, the generated API file and the built frontend (`src/zeitmaschine/web/static/`) are committed; `./tool.sh lint` fails when any is stale | `zm update` works by `git pull`; no Node on the Pi | lead |
+| 12 | Reordering by up/down buttons, no drag-and-drop library | No dependency, works with a thumb, accessible | lead |
+| 13 | Camera preview through the recorder: the web service touches `<data_dir>/preview-request`; while it is younger than 10 s the recorder writes `<data_dir>/preview.jpg` about once a second, also without a live scene | Only the recorder may hold the camera; set-up happens before a scene starts | lead |
+| 14 | Thumbnails decoded with simplejpeg at reduced scale and kept in an in-memory LRU in the web process; served with `Cache-Control: immutable` | A frame file never changes once written; no disk cache to invalidate | lead |
+| 15 | Look: dark theme in the installation's colours (near-black, off-white, amber accent), IBM Plex Serif for headings and IBM Plex Mono for numbers and times from `assets/fonts/`, system font for body text | Same identity as the display, readable at night | lead |
+| 16 | Stop recording = `live = false` on the live scene; resuming a stopped scene is not offered in P1; stop, shutdown and reboot ask for confirmation | Keeps L1 simple; the confirmation guards against a mis-tap | lead |
+
+## Models
+
+| Role | Model | Effort |
+| ---- | ----- | ------ |
+| Lead | opus | high |
+| Orchestrator | opus | high |
+| Implementer | opus | high |
+| Fix agent | opus | medium |
+| Mechanical work | opus | medium |
+| Review, round 1 | opus | high |
+| Review, delta | opus | high |
+| Review, high-risk unit | opus | high |
+
+## Checks
+
+| Command | What it covers | Needs | Time | Cost per run |
+| ------- | -------------- | ----- | ---- | ------------ |
+| `./tool.sh lint` | black, isort, pylint on `src tests tools`; from step 5.4 on also `npm --prefix web run lint` (oxlint, `tsc -b`, prettier --check) and the freshness check (`openapi.json`, generated API, `static/` equal a fresh build) | Poetry venv; from 5.4 `web/node_modules` (`./tool.sh web-init`) | ~30 s | none |
+| `./tool.sh test` | pytest fast suite, incl. the web backend tests | Poetry venv | ~1 min | none |
+| `npm --prefix web test` | vitest run (frontend units and components) | `web/node_modules` | ~20 s | none |
+| `./tool.sh test-slow` | slow pytest suite, unchanged | Poetry venv | ~2–3 min | none |
+| `./tool.sh web-build` | export `openapi.json`, run codegen, `vite build` into `src/zeitmaschine/web/static/` | both | ~10 s | none |
+| `shellcheck zm deploy/*.sh` | step 5.8 only, if installed | `brew install shellcheck` (user) | seconds | none |
+
+The full suite (`lint`, `test`, `npm --prefix web test`, `test-slow`, and
+the Python 3.13 run of the fast tests as in M1–M4) runs once at the end of
+the milestone. Visual check: the orchestrator opens each page at 390×844
+against demo data (`tools/make_demo_scenes.py`) if it has a browser tool,
+and stores screenshots in its scratchpad.
+
+## Milestone 5: Web interface, priority 1 (branch `zm/5-web`, on `zm/3-live`)
+
+Review units: step 5.1 alone (high risk: stored data, spec change);
+step 5.2 alone (high risk: recorder, camera); steps 5.3 and 5.4 together
+(the contract and both of its sides); steps 5.5 and 5.6 together; step 5.7
+alone (shutdown); step 5.8 alone (high risk: system configuration, after
+the rebase); step 5.9 none (mechanical).
+
+### Step 5.1: Hidden scenes and scene-meta updates
+
+- Goal: the data and player side of "hide a scene" and the safe writers the
+  web service needs, before any web code.
+- Files: `docs/interaction.md` (new rule S11, text below),
+  `docs/data-format.md` (`hidden` key, the update helpers),
+  `src/zeitmaschine/scenes.py`, `tests/test_scenes.py`. Commit this plan and
+  `findings.md` with this step.
+- S11 (German, into section 5 after S10): "**S11** Szenen, die im
+  Webinterface ausgeblendet sind, gehören nicht zur Sammlung: Sie erscheinen
+  weder beim Blättern noch im Ablaufmodus und zählen in `03 / 12` nicht mit.
+  Wird die laufende Szene ausgeblendet, zeigt das Display die Vorschau der
+  Szene, die jetzt an ihrer Stelle steht. Eine ausgeblendete Live-Szene nimmt
+  weiter auf."
+- Interfaces: `SceneMeta.hidden: bool = False`, read and written by the TOML
+  reader and writer (a bad value is ignored with a warning, like other
+  optional keys). `Catalog(data_dir, include_hidden=False)`: hidden scenes
+  are left out of `scenes()` unless `include_hidden`; `SceneInfo` gets
+  `hidden`. New writers, each under `.meta.lock`, re-reading inside it:
+  `update_scene_meta(scene_dir, **changes) -> SceneMeta` (only `title`,
+  `description`, `order`, `hidden`, `interval_s`, `live=False`; anything
+  else raises `ValueError`), `set_scene_order(data_dir, ids)` (writes
+  `order` 1..n in the given order; ids must be exactly the loadable scenes,
+  else `ValueError`), `stop_live(data_dir) -> str | None` (sets
+  `live = false` on every live scene, returns the id that was recording).
+  Used by steps 5.5 and 5.6.
+- Acceptance criteria:
+  - S11 holds in the catalog; a hidden live scene still appears in
+    `live_scenes()` for the recorder.
+  - A recorder writing `start_wall` concurrently with any web update loses
+    neither change (lock + re-read).
+  - Title and description stay valid TOML for any text (quotes,
+    backslashes, newlines in the description, umlauts); an empty title is
+    refused.
+  - Data written with `hidden` stays readable by the version before this
+    step (unknown keys are ignored), as the compatibility rule requires.
+- Tests: S11 table (hidden left out, counted out, live hidden still
+  recorded); update helpers round-trip; concurrent update vs. recorder
+  `start_wall` with two processes or threads; order with wrong ids refused;
+  `stop_live` with zero, one and several live scenes.
+- Mechanical: no
+
+### Step 5.2: Camera preview in the recorder
+
+- Goal: a live picture for aiming the camera, from the process that owns
+  the camera, without disturbing timed captures.
+- Files: `src/zeitmaschine/recorder.py`, `src/zeitmaschine/scenes.py`
+  (constants `PREVIEW_REQUEST_FILE`, `PREVIEW_FILE`), `docs/data-format.md`
+  (both files and the new status keys), `tests/test_recorder.py`.
+- Interfaces: a preview is requested while
+  `<data_dir>/preview-request` has an mtime younger than
+  `PREVIEW_WINDOW_S` = 10 s (machine wall clock, injected). While requested,
+  the recorder grabs a frame about every `PREVIEW_PERIOD_S` = 1 s and
+  replaces `<data_dir>/preview.jpg` atomically (temp + rename, no fsync),
+  scaled to at most 960 px on the long side, JPEG quality 70. Status gets
+  `preview_active` (bool) and `preview_index` (counter, rises with each
+  preview frame). Used by step 5.7.
+- Acceptance criteria:
+  - Works with and without a live scene; without one the camera is opened
+    for the preview and closed again `PREVIEW_WINDOW_S` after the last
+    request.
+  - A due capture is never skipped or delayed by more than one preview grab;
+    the capture schedule (`_due`) is unchanged by previews.
+  - The preview frame is never written into a scene; `next_index()` and
+    `frames.csv` are untouched by previews.
+  - A camera error during a preview follows the existing backoff and
+    status rules; `SIGTERM` during a preview exits as before.
+  - No request file, or a stale one: behaviour and wait times exactly as
+    before this step.
+- Tests: fake camera and fake machine clock: preview frames appear at the
+  period; capture timing with and without preview identical in a long
+  simulated run; camera closed after the window without a live scene;
+  preview not in the scene; error during preview.
+- Mechanical: no
+
+### Step 5.3: Web backend skeleton and the status contract
+
+- Goal: a FastAPI service with the event stream and the status endpoint,
+  served by a CLI command, with the built frontend mounted.
+- Files: `pyproject.toml`, `poetry.lock` (fastapi, uvicorn; dev httpx2),
+  `src/zeitmaschine/web/__init__.py`, `web/app.py` (`create_app(config,
+  system)`), `web/events.py` (poller and fan-out), `web/status.py` (router,
+  models), `web/system.py` (`System` protocol: temperature, throttling,
+  uptime, version, power actions; `LinuxSystem` and a `FakeSystem` for
+  tests), `src/zeitmaschine/config.py` (`[web]` section: `host` default
+  `"0.0.0.0"`, `port` default 80), `src/zeitmaschine/__main__.py`
+  (`web [--host H] [--port P]`, runs uvicorn with one worker),
+  `tools/export_openapi.py`, `web/openapi.json` (repo root `web/`),
+  `tool.sh` (`openapi`), `tests/test_web_status.py`.
+- Interfaces: `GET /api/health` → `{"ok": true}`. `GET /api/status` →
+  `Status`: recorder (state, live scene id and title, interval, last
+  capture age in s from the machine clock, last error and its time,
+  camera resolution), disk (free MB, `min_free_mb`, forecast days or
+  null), system (CPU temperature °C or null, throttled flags or null,
+  uptime s, version: package version + git commit if known), player
+  (heartbeat age in s or null). `GET /api/events` (SSE): events `status`
+  (payload `Status`) and `scenes` (payload `list[SceneSummary]`, defined
+  in 5.6; until then an empty list), snapshot on connect, then on change.
+  Static files: `src/zeitmaschine/web/static/` at `/`, any other non-`/api`
+  path answers `index.html` (client routing); a missing static folder
+  answers a short German placeholder page, not an error.
+- Forecast rule: average size of the last 20 JPEGs of the live scene ×
+  captures per day (86400 / interval) = MB per day;
+  days = (free MB − `min_free_mb`) / MB per day; null without a live scene
+  or with fewer than 2 frames.
+- Acceptance criteria:
+  - All blocking I/O runs off the event loop; one poller serves any number
+    of clients; a client that disconnects is removed.
+  - Missing, empty or broken `recorder-status.json` or heartbeat gives
+    nulls, never a 500.
+  - FastAPI telemetry off; no request leaves the machine.
+  - `./tool.sh openapi` writes `web/openapi.json` deterministically.
+- Tests: TestClient: status with fake files and `FakeSystem`; forecast
+  table; SSE snapshot and a change pushed after a file update (fake
+  clock or short poll interval); placeholder without static files; SPA
+  fallback; broken status file.
+- Mechanical: no
+
+### Step 5.4: Frontend skeleton and status page
+
+- Goal: the React app with navigation, the typed API, the live event
+  client and the first real page.
+- Files: `web/` (Vite project: `package.json`, `package-lock.json`,
+  `vite.config.ts` with `@` alias, dev proxy `/api` → `localhost:8000`,
+  `build.outDir` = `../src/zeitmaschine/web/static`, `emptyOutDir`),
+  `web/openapi-config.cjs`, `web/src/app/` (store, router, layout with a
+  bottom tab bar: Status, Szenen, Kamera, System), `web/src/shared/api/`
+  (`baseApi.ts`, `generated.ts` from codegen, `events.ts`),
+  `web/src/components/ui/` (shadcn), `web/src/features/status/`,
+  `.gitignore` (`web/node_modules`), `tool.sh` (`web-init`, `web-dev`,
+  `web-build`, lint additions), `src/zeitmaschine/web/static/` (built).
+- Dependencies: react, react-dom, react-router, @reduxjs/toolkit,
+  react-redux, lucide-react, tailwindcss, @tailwindcss/vite, shadcn's
+  runtime packages (radix, class-variance-authority, clsx, tailwind-merge,
+  sonner); dev: vite, @vitejs/plugin-react, typescript, oxlint, prettier,
+  @rtk-query/codegen-openapi, vitest, jsdom, @testing-library/react,
+  @testing-library/user-event.
+- Interfaces: `events.ts` opens one `EventSource('/api/events')` for the
+  app's lifetime, writes `status` into the `getStatus` cache and `scenes`
+  into the `listScenes` cache with `updateQueryData`, and exposes the
+  connection state (connected, reconnecting) for a small indicator in the
+  layout. RTK Query `refetchOnFocus` and `refetchOnReconnect` on. Later
+  features add endpoints only through codegen.
+- Status page: recorder card (state as a coloured badge in German, live
+  scene title, "letzte Aufnahme vor 12 s", last error), disk card (free
+  space, "reicht noch für 4 Tage" or why unknown), system card
+  (temperature, throttling warning, player alive), all from `Status`.
+- Acceptance criteria:
+  - At 390×844 every page fits the width, tap targets ≥ 44 px, dark theme
+    and fonts per decision 15, no request to another host (check the
+    built `index.html` and CSS).
+  - A change in `recorder-status.json` shows on the open status page
+    within 2 s without reload; killing and restarting the web service
+    reconnects by itself and the indicator shows it.
+  - `./tool.sh lint` fails when `openapi.json`, `generated.ts` or
+    `static/` is stale.
+- Tests: vitest: event → cache update for both event types; status
+  formatting (ages, forecast, states in German); the status page renders
+  each recorder state. The pytest suite serves the built `index.html`.
+- Mechanical: no
+
+### Step 5.5: Recording controls
+
+- Goal: start, stop and retime the live scene from the phone.
+- Files: `src/zeitmaschine/web/recording.py` (router),
+  `src/zeitmaschine/web/app.py`, `web/openapi.json`, regenerated API,
+  `web/src/features/recording/`, status page, `static/`,
+  `tests/test_web_recording.py`.
+- Interfaces: `POST /api/recording` `{title, interval_s}` → `new_scene()`
+  (L1 handled there), returns the new scene id. `POST /api/recording/stop`
+  → `stop_live()`. `PATCH /api/recording` `{interval_s}` →
+  `update_scene_meta` on the live scene. Validation: title 1–80 chars after
+  trimming; interval within the recorder's 1 s … 86400 s; 409 when stop or
+  retime finds no live scene. German error texts in the response detail.
+- Frontend: on the status page a "Neue Aufnahme" sheet (title, interval
+  with presets from the README table: 10 s, 30 s, 60 s, 5 min, 30 min,
+  plus free input) and, with a live scene, "Intervall ändern" and
+  "Aufnahme beenden" (confirmation dialog naming the scene).
+- Acceptance criteria: starting while a scene is live stops the old one
+  (L1, via `new_scene`); the status page shows the new state from the
+  event stream without a manual refresh; validation errors appear at the
+  field.
+- Tests: endpoints with a temp data dir (start, start replaces live,
+  stop, stop without live → 409, retime, invalid input); vitest: the stop
+  dialog must be confirmed before the request is sent.
+- Mechanical: no
+
+### Step 5.6: Scenes
+
+- Goal: list, preview, rename, describe, reorder and hide scenes.
+- Files: `src/zeitmaschine/web/scenes.py` (router, `SceneSummary`),
+  `src/zeitmaschine/web/thumbs.py`, `web/events.py` (scenes event),
+  `web/openapi.json`, regenerated API, `web/src/features/scenes/`,
+  `static/`, `tests/test_web_scenes.py`.
+- Interfaces: `GET /api/scenes` → `list[SceneSummary]` in catalog order
+  with hidden scenes included (`Catalog(include_hidden=True)`, refreshed by
+  the poller): id, title, description, order, live, live_fresh, hidden,
+  frame_count, real duration s, first and last wall time (confirmed
+  flag), thumbnail index (last frame). `GET
+  /api/scenes/{id}/frames/{index}/thumb?w=` (w ∈ {160, 320, 640}) → JPEG,
+  404 for an unknown scene or index. `PATCH /api/scenes/{id}` `{title?,
+  description?, hidden?}` → `update_scene_meta`. `PUT /api/scenes/order`
+  `{ids}` → `set_scene_order`. The live scene stays first in the catalog
+  regardless of `order` (L1).
+- Frontend: list of cards (thumbnail, title, "7 Tage · 12.400 Bilder",
+  badges live / ausgeblendet), up/down buttons (the live scene has none),
+  detail page with title, description, "Im Ablauf zeigen" switch, the slug
+  in small monospace text, save with a toast.
+- Acceptance criteria: an edit shows on every open phone through the
+  event stream; a renamed title appears on the display's next preview card
+  (player reads `scene.toml`); thumbnails decode at reduced scale (simplejpeg
+  `min_factor`/`min_width`) and the LRU stays under 32 MB; no thumbnail
+  request writes to the data dir.
+- Tests: endpoints with demo-like scenes (list incl. hidden, patch each
+  field, order, bad ids, thumb sizes and 404s, LRU bound); vitest: reorder
+  buttons send the new order; hidden badge and switch.
+- Mechanical: no
+
+### Step 5.7: Camera page and system actions
+
+- Goal: aim the camera from the phone; shut down or reboot safely.
+- Files: `src/zeitmaschine/web/camera.py`, `src/zeitmaschine/web/system.py`
+  (router part), `web/openapi.json`, regenerated API,
+  `web/src/features/camera/`, `web/src/features/system/`, `static/`,
+  `tests/test_web_camera.py`, `tests/test_web_system.py`.
+- Interfaces: `POST /api/camera/preview` touches `preview-request` and
+  returns `{available, age_s, recorder_state}`; `GET
+  /api/camera/preview.jpg` returns the current `preview.jpg` with
+  `Cache-Control: no-store`, 404 when there is none. `POST
+  /api/system/shutdown`, `POST /api/system/reboot` call the injected
+  `System` power actions (`LinuxSystem`: `systemctl poweroff` /
+  `systemctl reboot`; on macOS and in tests: log only) after the response
+  is sent. `GET /api/system` → version, host name, addresses.
+- Frontend: Kamera page requests the preview every second while the page
+  is visible (stops when the tab is hidden), shows the picture with its
+  age and a clear German message when the recorder is not running or the
+  camera fails; System page with version, addresses and the two actions,
+  each behind a confirmation dialog that says what happens.
+- Acceptance criteria: no preview is requested while nobody looks; a
+  stale picture is marked as stale (age > 5 s); power actions run only
+  after confirmation and only once per request.
+- Tests: endpoints with `FakeSystem` (actions recorded, not run),
+  preview present / absent / stale; vitest: polling stops when the
+  document is hidden; confirmation required.
+- Mechanical: no
+
+### Step 5.8: Deployment on the Pi (after M4)
+
+- Precondition: the lead reports M4 accepted. The orchestrator rebases
+  `zm/5-web` onto the final `zm/4-pi`, resolves conflicts (expect
+  `tool.sh`, `pyproject.toml`, `poetry.lock` (re-lock), `__main__.py`,
+  `config.py`), and runs the full suite before this step.
+- Goal: `zm install` and `zm update` bring the web service up on the Pi.
+- Files: `deploy/zeitmaschine-web.service` (rendered at install time like
+  M4's units: service user, `ExecStart … -m zeitmaschine web`,
+  `AmbientCapabilities=CAP_NET_BIND_SERVICE`, `Nice=10`, `CPUWeight=20`,
+  `IOWeight=20`, `MemoryMax=200M`, `Restart=always`), a polkit rule that
+  lets the service user power off and reboot (only those actions), `zm`
+  (install, update restarts and health-checks the web service with
+  `/api/health`, rollback, status shows it), `requirements.lock`
+  re-exported, `tests/test_zm.py`, `docs/pi-checklist.md` (web items).
+- Acceptance criteria: re-running `zm install` changes nothing; a failing
+  web health check rolls back like a failing player; the player's health
+  check is unchanged; `shellcheck` clean if available.
+- Tests: PATH-stub harness of M4 extended: install order, unit and polkit
+  file content, update with web health check pass and fail.
+- Mechanical: no
+
+### Step 5.9: Docs
+
+- Goal: the team finds and uses the web interface.
+- Files: `README.md` (German section "Webinterface": URL, what each page
+  does, dev setup on the Mac with `./tool.sh web-init`, `web-dev` and
+  `./tool.sh run web --port 8000`), `docs/pi-checklist.md` (open on the
+  phone, live update, start/stop, preview, shutdown).
+- Acceptance criteria: all checks pass; the README commands work on a
+  fresh clone of the branch.
+- Mechanical: yes
+
+## Not in scope
+
+- Login or PIN (decision 2); the QR code and network set-up (another
+  agent).
+- Priority 2 and 3 features: exposure and white-balance lock, time from
+  the phone, parameter tuning, scrubbing scenes in the browser, deleting
+  to a trash folder, button test, remote control, visitor statistics,
+  clip export, frame skip ranges, USB import/export, capture schedule,
+  update and logs in the browser.
+- Resuming a stopped scene; renaming the slug (folder).
+- Drag-and-drop reordering, PWA install, HTTPS.
+
+## Open points for the user
+
+- Tell the QR-code agent: URL `http://<pi-address>/`, port 80.
+- After step 5.7: open the interface on the phone against the Mac
+  (`./tool.sh run web --port 8000 --host 0.0.0.0` and the Mac's LAN
+  address) and say whether look and flow fit.
+- After step 5.8: run the web items of `docs/pi-checklist.md` on the Pi.
+- Push, pull request and merge of `zm/5-web`.
