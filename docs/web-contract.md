@@ -1,0 +1,88 @@
+# Contract between the player side (zm/5-service) and the web interface (zm/5-web)
+
+Stand: agreed by both sides
+
+## Port and URL
+
+The web service listens on port 80; its URL is `http://<pi-address>/`
+(`[web]` in `config.toml`: host `0.0.0.0`, port 80). It runs as the
+installation's service user with `CAP_NET_BIND_SERVICE`, never as root. The
+second QR code of the service-mode WLAN view (E8) encodes this URL.
+
+## Access
+
+No login and no PIN. The WLAN password is the only protection, in hotspot
+and in client mode (E8; user decision).
+
+## Captive portal (user decision: redirect)
+
+A phone that joins the hotspot sends OS connectivity probes. The web
+service owns port 80 and answers GET and HEAD on these paths, whatever the
+Host header says, with `302` to `http://<local address the request arrived
+on>/` and `Cache-Control: no-store` (zm/5-web step 5.7a):
+
+- Android: `/generate_204`, `/gen_204`
+- Apple: `/hotspot-detect.html`, `/library/test/success.html` (case
+  ignored)
+- Windows: `/connecttest.txt`, `/ncsi.txt`, `/redirect`
+- Firefox and others: `/canonical.html`, `/success.txt`
+
+Besides these paths, every page GET or HEAD whose Host is not the web
+service's own (its IP literal, `localhost`, or the host name with or
+without `.local`) gets a `302` to `http://<local address>/`; under a
+foreign Host, `/api` answers `403` to every method. With the hotspot's DNS
+wildcard, a phone opening `http://anything/` thus lands on the interface
+at the Pi's address. The interface pops up on its own; phones then treat
+the hotspot as "no internet" (accepted by the user).
+
+zm/5-service (step 5.4) sets up, in hotspot mode only, a DNS wildcard that
+resolves every name to the Pi's hotspot address.
+
+## Camera preview
+
+One protocol, the web side's (zm/5-web a776b41): a requester touches
+`<data_dir>/preview-request`; while its mtime is younger than 10 s the
+recorder replaces `<data_dir>/preview.jpg` atomically about once a second
+(≤ 960 px on the long side, JPEG quality 70), also without a live scene,
+and reports `preview_active` and `preview_index` in `recorder-status.json`.
+Captures are never delayed; preview frames never reach a scene. Any number
+of requesters may touch the file: the service-mode view "Kamera ausrichten"
+and the web camera page both use it. Names: `PREVIEW_REQUEST_FILE`,
+`PREVIEW_FILE` in `scenes.py`. zm/5-service carries a776b41 by cherry-pick,
+after 666769e (below).
+
+## Control of the player
+
+Only through the data folder; the web side never signals the player
+process. Through the safe scene-meta writers in `scenes.py` (each under
+`.meta.lock`, re-reading inside it) it changes `scene.toml`:
+
+- `update_scene_meta`: `title`, `description`, `hidden` (S11),
+  `interval_s`, and `live = false` only;
+- `set_scene_order`: `order` 1..n over all scenes;
+- `stop_live`: `live = false` on every live scene;
+- `recorder.new_scene()`: a new live scene (L1).
+
+The player picks the changes up on its catalog refresh. `hidden` and the
+writers come from zm/5-web step 5.1 (666769e); zm/5-service carries them by
+cherry-pick, then a776b41, in that order.
+
+## Power
+
+Shutdown and reboot via `systemctl poweroff|reboot`, allowed by ONE shared
+polkit rule file, `deploy/zeitmaschine.rules`, installed by `zm install`.
+zm/5-service adds reboot and the network actions to it. zm/5-web's
+deployment step (5.8) extends that same file and `zm`, it adds no rule file
+of its own. zm/5-web's steps 5.1–5.7 touch neither `zm`, `deploy/` nor
+`app.py`. Merge order: zm/5-service first, zm/5-web rebases onto it.
+
+## Network mode
+
+Hotspot/client switching, the hotspot password and the DNS wildcard belong
+to zm/5-service (`zm wlan …`, service menu). The web interface shows
+nothing of it unless agreed later.
+
+## Worktrees
+
+The web session works only in its own worktree on zm/5-web, never in the
+zm/5-service checkout. zm/5-service never writes to zm/5-web.

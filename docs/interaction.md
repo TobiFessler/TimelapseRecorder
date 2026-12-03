@@ -218,22 +218,49 @@ einem Neustart die Uhrzeit nicht.
 - **E5** Jede Kombination gleichzeitig gedrückter Tasten führt zu einem
   definierten Zustand. Zeit- und Szenentasten beeinflussen sich nur über die
   Regeln S3 und Z9.
-- **E6** Servicemodus: |◀ und ▶| gemeinsam `SERVICE_HALTEN` lang halten. Der
-  Servicemodus zeigt Status (Version, Szenenanzahl, freier Speicher, verlorene
-  Frames, Netzwerkadresse). Solange er offen ist, wirken die Tasten nicht auf
-  die Wiedergabe. Play/Pause `SERVICE_HALTEN` lang halten fährt das
-  System sauber herunter. ▶▶ `SERVICE_HALTEN` lang halten öffnet den Desktop
-  (E7). Kürzer gedrückt bewirken beide nichts. Jede andere Taste oder 30 s
-  ohne Eingabe beendet den Servicemodus. Zum Status gehört auch die Kamera:
-  Zeit seit der letzten Aufnahme und der letzte Fehler.
+- **E6** Servicemodus. Öffnen: |◀ und ▶| gemeinsam `SERVICE_HALTEN` lang
+  halten; nach 1 s erscheint ein Fortschrittsring mit „Servicemodus – weiter
+  halten“, wer vorher loslässt, sieht nichts weiter. Oben steht immer eine
+  Statuszeile: Version, Szenenanzahl, freier Speicher, verlorene Frames,
+  Uhrzeit (bestätigt/unbestätigt), WLAN-Modus und Adresse, Kamera (Zeit seit
+  der letzten Aufnahme, letzter Fehler). Darunter ein Menü: Kamera ausrichten
+  · WLAN · Hotspot an/aus · WLAN-Passwort neu · Tastentest · Neue Live-Szene
+  · Pi neu starten · Herunterfahren · Desktop. ◀◀/▶▶ wählen, Play öffnet, |◀
+  oder ▶| schließt den Servicemodus. Aktionen (Hotspot an/aus,
+  WLAN-Passwort neu, Neue Live-Szene, Pi neu starten, Herunterfahren,
+  Desktop) öffnen einen Bestätigungsdialog, z. B. „Wirklich herunterfahren?“,
+  mit „Abbrechen“ und „Ja“; „Abbrechen“ ist vorausgewählt, ◀◀/▶▶ wechseln,
+  Play bestätigt, |◀ oder ▶| bricht ab. Ansichten schließt jede Taste (zurück
+  ins Menü), außer im Tastentest: Kamera ausrichten zeigt das Kamerabild im
+  Vollbild, etwa einmal pro Sekunde neu; diese Bilder werden nicht
+  gespeichert, die normale Aufnahme läuft weiter. WLAN zeigt Modus,
+  Netzname, Adresse und QR-Codes (E8). Tastentest zeigt jede gedrückte Taste
+  mit Namen; die Ansicht schließt erst nach 5 s ohne Tastendruck. Neue
+  Live-Szene startet sofort mit dem Titel „Live“ und Datum, wenn die Uhrzeit
+  bestätigt ist, sonst „Live“ mit fortlaufender Nummer. Solange der
+  Servicemodus offen ist, wirken die Tasten nicht auf die Wiedergabe. 30 s
+  ohne Eingabe schließt ihn; ein offener Dialog gilt dann als abgebrochen.
 - **E7** Desktop für Wartung. Hin: Esc auf einer angeschlossenen Tastatur,
-  oder ▶▶ im Servicemodus (E6). Die Zeitmaschine beendet sich, der Desktop
-  startet; der Recorder nimmt weiter auf. Das gilt nur bis zum nächsten
-  Neustart: Der Pi bootet immer in die Zeitmaschine, dauerhaft wechselt nur
-  `zm mode desktop`. Zurück: |◀ und ▶| gemeinsam `SERVICE_HALTEN` lang
-  halten, das Desktop-Symbol „Zeitmaschine starten“ oder ein Neustart.
-  Solange der Desktop läuft, tippen die Arcade-Tasten nichts in Fenster. Es
-  gibt keinen automatischen Rücksprung.
+  oder der Eintrag „Desktop“ im Servicemodus (E6). Die Zeitmaschine beendet
+  sich, der Desktop startet; der Recorder nimmt weiter auf. Das gilt nur bis
+  zum nächsten Neustart: Der Pi bootet immer in die Zeitmaschine, dauerhaft
+  wechselt nur `zm mode desktop`. Zurück: |◀ und ▶| gemeinsam
+  `SERVICE_HALTEN` lang halten, das Desktop-Symbol „Zeitmaschine starten“
+  oder ein Neustart. Solange der Desktop läuft, tippen die Arcade-Tasten
+  nichts in Fenster. Es gibt keinen automatischen Rücksprung.
+- **E8** WLAN. Zwei Modi: Hotspot (eigenes WLAN „Zeitmaschine“) oder Client
+  (sucht wie gewohnt bekannte Netze). Gewechselt wird nur von Hand über
+  „Hotspot an/aus“; nach einem Neustart gilt der zuletzt gewählte Modus. Das
+  Hotspot-Passwort wird bei der Installation zufällig erzeugt und bleibt
+  gleich; nur „WLAN-Passwort neu“ ändert es. Sichtbar ist es nur im
+  Servicemodus, als Text und als QR-Code. Die Ansicht WLAN zeigt im Hotspot
+  zwei QR-Codes (Verbinden; Adresse des Webinterface), im Client-Modus nur
+  die Adresse. Im Hotspot öffnet sich nach dem Verbinden das Webinterface
+  von selbst (Captive Portal; das Webinterface hat eine eigene Spec). Ein
+  WLAN-Wechsel unterbricht die Wiedergabe nie. Das Webinterface hat keinen
+  eigenen Schutz: Wer im selben WLAN ist, im Hotspot also mit dem
+  Hotspot-Passwort, kann es benutzen. Das gilt bewusst auch im Client-Modus
+  (Entscheidung des Betreibers).
 
 ## 8. Display
 
@@ -301,7 +328,7 @@ einem Neustart die Uhrzeit nicht.
 | `OVERLAY_NACHLAUF` | 2 s | Overlay nach der letzten Aktivität ausblenden |
 | `INAKTIV_TIMEOUT` | 60 s | Ohne Tastendruck: zurück in den Ablaufmodus |
 | `KLEMM_TIMEOUT` | 20 s | Länger gehaltene Taste gilt als losgelassen |
-| `SERVICE_HALTEN` | 5 s | Haltedauer für den Servicemodus und das Herunterfahren |
+| `SERVICE_HALTEN` | 5 s | Haltedauer zum Öffnen des Servicemodus (E6) und zur Rückkehr vom Desktop (E7) |
 | `LIVE_FRISCH` | 3 × Aufnahmeintervall | Bis zu diesem Alter des neuesten Bildes gilt die Live-Szene als live |
 
 ## 11. Offene Punkte
