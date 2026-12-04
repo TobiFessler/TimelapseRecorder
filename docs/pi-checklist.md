@@ -220,6 +220,42 @@ allem: [README](../README.md).
       höchstens zwei venvs bleiben.
 - [ ] Alle gepinnten Pakete haben Wheels für cp313/aarch64 (`./zm install`
       baut nichts aus Quellen).
+- [ ] `./zm update` prüft auch das Webinterface: Ausgabe „the player and
+      the web service run“.
+- [ ] `./zm update` auf einen Commit, dessen Webinterface nicht antwortet
+      (Test-Branch, z. B. `raise SystemExit(1)` am Anfang von `_web` in
+      `__main__.py`): automatischer Rollback nach etwa 30 s, die Meldung
+      nennt `GET http://127.0.0.1/api/health`; der Player-Check davor hat
+      bestanden. Danach antwortet das alte Webinterface wieder.
+- [ ] `./zm rollback` startet das Webinterface neu (`./zm status`).
+
+### Webinterface als Dienst
+
+- [ ] Nach dem Neustart im Festivalmodus und nach `./zm mode desktop` plus
+      Neustart im Desktopmodus: `./zm status` zeigt
+      `zeitmaschine-web.service active`, ohne Anmeldung am Desktop.
+- [ ] `curl -s http://127.0.0.1/api/health` gibt `{"ok":true}`; vom Laptop
+      im selben WLAN öffnet `http://<Pi-Adresse>/` die Seite.
+- [ ] Läuft als `xstage` mit Nice 10, nicht als root: PID aus
+      `systemctl show -p MainPID --value zeitmaschine-web`, dann
+      `ps -o user,ni,rss,cmd -p <pid>`. `systemctl show -p CPUWeight,IOWeight,MemoryMax zeitmaschine-web`
+      zeigt 20, 20, 209715200.
+- [ ] MemoryMax greift nur mit dem memory-Controller:
+      `cat /sys/fs/cgroup/cgroup.controllers` enthält `memory`. Ergebnis:
+      _offen_ (fehlt er, wirkt `MemoryMax=200M` nicht; dann
+      `cgroup_enable=memory` in `/boot/firmware/cmdline.txt` erwägen)
+- [ ] Speicher gegen `MemoryMax=200M`: nach ein paar Minuten mit offener
+      Statusseite und Szenenliste (Vorschaubilder) RSS aus `ps` und
+      `systemctl show -p MemoryCurrent,MemoryPeak zeitmaschine-web`
+      notieren. Am Mac (arm64 macOS) waren es 84 MiB, davon etwa 12 MiB
+      für pygame, das `config.py` lädt. Pi 3: _offen_,
+      Pi 4: _offen_
+- [ ] Spannungswarnung aus dem Dienst heraus (Gruppe `video` für
+      `/dev/vcio`): `curl -s http://127.0.0.1/api/status` enthält
+      `"throttled":{`, nicht `"throttled":null`.
+- [ ] Ein Pi, der vor dem Webinterface installiert wurde: `./zm update`
+      warnt „no zeitmaschine-web.service yet“; `./zm install` richtet es
+      ein, ein zweites `./zm install` ändert nichts.
 
 ### Stromausfall (P7)
 

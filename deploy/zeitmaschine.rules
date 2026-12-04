@@ -2,7 +2,9 @@
 // The Zeitmaschine's user may switch between the player and the desktop
 // for this boot (spec E7), switch the WLAN mode and renew the hotspot
 // password (E8), restart and power off (E6); nothing else. No sudoers
-// entry is needed.
+// entry is needed. The web service asks for restart and power off too
+// (its System page runs systemctl reboot|poweroff, web/system.py); it
+// runs as this user, so nothing below names it.
 polkit.addRule(function (action, subject) {
     if (subject.user !== "@USER@") {
         return polkit.Result.NOT_HANDLED;

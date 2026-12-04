@@ -44,14 +44,34 @@ DESKTOP=graphical.target
 PLAYER=zeitmaschine-player.service
 RECORDER=zeitmaschine-recorder.service
 WATCHER=zeitmaschine-watcher.service
+WEB=zeitmaschine-web.service
 WLAN_UNIT=zeitmaschine-wlan@.service
-UNITS="$FESTIVAL $PLAYER $RECORDER $WATCHER zeitmaschine-desktop.service
+UNITS="$FESTIVAL $PLAYER $RECORDER $WATCHER $WEB zeitmaschine-desktop.service
     zeitmaschine-festival.service $WLAN_UNIT"
 # The player rewrites its heartbeat every 5 s (app.py HEARTBEAT_FILE).
 HEARTBEAT_NAME=player-heartbeat.json
 HEALTH_TIMEOUT_S=30
 # Under half the 5 s between heartbeats.
 HEALTH_POLL_S=2
+# The web service's own address: an IP literal as Host passes its guard,
+# and a GET needs no X-Zeitmaschine header (web/app.py). Port 80, as
+# docs/web-contract.md fixes it: zm assumes [web] port in config.toml is
+# 80. Set to another port, the check never gets an answer and every zm
+# update rolls back.
+WEB_HEALTH_URL=http://127.0.0.1/api/health
+# GET URL with TIMEOUT_S: exit 0 if the web service answers {"ok": true},
+# else a one-line reason. Python, as preflight makes sure the Pi has it.
+# No proxy: one from the environment must not answer for the Pi.
+WEB_HEALTH_PY='
+import json, sys, urllib.request
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+try:
+    with opener.open(sys.argv[1], timeout=float(sys.argv[2])) as answer:
+        ok = json.load(answer).get("ok") is True
+except Exception as error:  # every way it can fail is a reason
+    sys.exit(f"{type(error).__name__}: {error}")
+sys.exit(0 if ok else "the answer has no \"ok\": true")
+'
 
 DRY_RUN=0
 NO_SYSTEMD=0
@@ -514,7 +534,7 @@ install_system_files() {
     if ((WROTE)); then
         run_root systemctl daemon-reload
     fi
-    for unit in $PLAYER $RECORDER $WATCHER; do
+    for unit in $PLAYER $RECORDER $WATCHER $WEB; do
         if ! systemctl is-enabled --quiet "$unit" 2>/dev/null; then
             run_root systemctl enable "$unit"
         fi
@@ -533,18 +553,37 @@ require_clean_tree() {
     fi
 }
 
+# The web service runs once zm install set it up. A Pi installed before it
+# gets it at the next zm install, which deploy_note asks for; until then
+# update and rollback leave it out, as systemctl fails on a unit it lacks.
+web_installed() {
+    [[ -f $UNIT_DIR/$WEB ]]
+}
+
 # Before venvs/current switches: a running service would import lazily
 # from the new venv. Migrate then also runs while nothing reads the data.
 stop_services() {
-    run_root systemctl stop "$PLAYER" "$RECORDER"
+    if web_installed; then
+        run_root systemctl stop "$PLAYER" "$RECORDER" "$WEB"
+    else
+        run_root systemctl stop "$PLAYER" "$RECORDER"
+    fi
 }
 
-# The recorder always; the player only in festival mode, where it runs.
+# The recorder and the web service always, as in both modes; the player
+# only in festival mode, where it runs. The web last, its failure told
+# only at the end: it must never cost the player (P1). start_services no
+# leaves the web stopped (go_back to a commit without it).
 start_services() {
+    local web=${1:-yes} failed=0
     run_root systemctl start "$RECORDER" || return
     if systemctl is-active --quiet "$FESTIVAL"; then
-        run_root systemctl start "$PLAYER"
+        run_root systemctl start "$PLAYER" || failed=1
     fi
+    if [[ $web == yes ]] && web_installed; then
+        run_root systemctl start "$WEB" || failed=1
+    fi
+    return "$failed"
 }
 
 player_restarts() {
@@ -596,9 +635,43 @@ healthy() {
     return 1
 }
 
+# web_healthy: within HEALTH_TIMEOUT_S, polled every HEALTH_POLL_S, the
+# web service answers GET WEB_HEALTH_URL. update stopped the one before,
+# so only the new one can answer. Each GET waits HEALTH_POLL_S at most,
+# so the check ends within HEALTH_TIMEOUT_S plus one poll. Else REASON
+# says what was missing, from the last poll, and after how long.
+web_healthy() {
+    local slept=0 waited answer start=$SECONDS
+    while :; do
+        if ! systemctl is-active --quiet "$WEB"; then
+            REASON="$WEB is not active"
+        elif answer=$(python3 -I -c "$WEB_HEALTH_PY" "$WEB_HEALTH_URL" \
+            "$HEALTH_POLL_S" 2>&1); then
+            return 0
+        else
+            REASON="GET $WEB_HEALTH_URL: ${answer%%$'\n'*}"
+        fi
+        # A deadline, not a count of polls: each GET may take
+        # HEALTH_POLL_S too. At least the time slept, where sleep takes
+        # none (the tests).
+        waited=$((SECONDS - start))
+        ((waited > slept)) || waited=$slept
+        # One more poll ends within HEALTH_TIMEOUT_S + HEALTH_POLL_S.
+        ((waited + HEALTH_POLL_S <= HEALTH_TIMEOUT_S)) || break
+        sleep "$HEALTH_POLL_S"
+        ((slept += HEALTH_POLL_S))
+    done
+    REASON+=" after $waited s"
+    return 1
+}
+
 # go_back COMMIT VENV: the checkout at COMMIT, current at VENV, the
-# services restarted; no pip. Else FAILED says what failed.
+# services restarted; no pip. Else FAILED says what failed. A COMMIT from
+# before the web service has no web subcommand: the web stops but does
+# not start, or it would fail and restart forever. Asked of COMMIT, not
+# the checkout: a dry run does not reset it.
 go_back() {
+    local web=yes
     FAILED="git reset --keep $1 failed"
     run_user git -C "$REPO" reset --keep "$1" || return
     FAILED="a service did not stop"
@@ -606,7 +679,8 @@ go_back() {
     FAILED="$VENV could not be switched to $2"
     switch_venv "$2" || return
     FAILED="a service did not start"
-    start_services
+    git_query cat-file -e "$1:deploy/$WEB" 2>/dev/null || web=no
+    start_services "$web"
 }
 
 # deploy_note FROM TO: update and rollback leave the installed units and
@@ -668,11 +742,24 @@ cmd_update() {
         reason="a service did not start"
     elif ((DRY_RUN)); then
         echo "+ check: a player of $new beats on within ${HEALTH_TIMEOUT_S} s"
+        if web_installed; then
+            echo "+ check: the web service answers GET $WEB_HEALTH_URL" \
+                "within ${HEALTH_TIMEOUT_S} s"
+        fi
     elif ! healthy "$since" "$new"; then
+        reason=$REASON
+    elif web_installed && ! web_healthy; then
         reason=$REASON
     fi
     if [[ -z $reason ]]; then
-        if ((!DRY_RUN)); then echo "zm: updated to $new, the player runs"; fi
+        if ((!DRY_RUN)); then
+            if web_installed; then
+                echo "zm: updated to $new, the player and the web service run"
+            else
+                echo "zm: updated to $new, the player runs"
+                warn "no $WEB yet; ./zm install sets up the web interface"
+            fi
+        fi
         deploy_note "$old" "$new"
         return 0
     fi
@@ -733,7 +820,7 @@ cmd_status() {
     if systemctl is-active --quiet "$DESKTOP"; then now=desktop; fi
     echo "mode:    $now now, $(mode_name "$(systemctl get-default)") at boot"
     wlan_line
-    for unit in $PLAYER $RECORDER $WATCHER; do
+    for unit in $PLAYER $RECORDER $WATCHER $WEB; do
         printf '%-30s %s\n' "$unit" "$(systemctl is-active "$unit" || true)"
     done
     if [[ -f $status_file ]]; then
@@ -760,7 +847,7 @@ json_value() {
 }
 
 cmd_logs() {
-    run journalctl -u "$PLAYER" -u "$RECORDER" -u "$WATCHER" \
+    run journalctl -u "$PLAYER" -u "$RECORDER" -u "$WATCHER" -u "$WEB" \
         -u 'zeitmaschine-wlan@*' "$@"
 }
 

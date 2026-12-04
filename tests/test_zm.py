@@ -1,6 +1,7 @@
 # One fake Pi for every zm command; its rules share it.
 # pylint: disable=too-many-lines
-"""zm install, update, rollback, mode (step 4.3) and wlan (step 5.4).
+"""zm install, update, rollback, mode (step 4.3), wlan (step 5.4) and the
+web service (web step 5.8).
 
 zm runs as it is, in bash, with fake system commands first on PATH
 (tests/zm_fakes.py) and ZM_ROOT pointing at a fake root with /etc,
@@ -19,6 +20,7 @@ import pytest
 import zm_fakes
 
 from zeitmaschine import network
+from zeitmaschine.web.buttons import DEFAULTS, parse_gpio_keys
 
 PROJECT = Path(__file__).parents[1]
 USER = "xstage"
@@ -70,11 +72,14 @@ UNITS = [
     "zeitmaschine-player.service",
     "zeitmaschine-recorder.service",
     "zeitmaschine-watcher.service",
+    "zeitmaschine-web.service",
     "zeitmaschine-desktop.service",
     "zeitmaschine-festival.service",
     "zeitmaschine-wlan@.service",
 ]
-SERVICES = ["zeitmaschine-player.service", "zeitmaschine-recorder.service"]
+WEB = "zeitmaschine-web.service"
+SERVICES = ["zeitmaschine-player.service", "zeitmaschine-recorder.service", WEB]
+HEALTH_URL = "http://127.0.0.1/api/health"
 UUID = network.HOTSPOT_UUID
 # Twelve of 32 characters, no l, o, 0 or 1, in groups of four.
 PASSWORD = re.compile("[a-km-np-z2-9]{4}-[a-km-np-z2-9]{4}-[a-km-np-z2-9]{4}")
@@ -84,6 +89,7 @@ FESTIVAL_RUNNING = [
     "zeitmaschine.target",
     "zeitmaschine-player.service",
     "zeitmaschine-recorder.service",
+    WEB,
 ]
 
 
@@ -141,6 +147,7 @@ class Pi:  # pylint: disable=too-many-instance-attributes
             ],
             "default": "graphical.target",
             "player": "beats",
+            "web": "answers",
             "first_frame_sleeps": 0,
             "player_commit": None,
             "life": None,
@@ -161,6 +168,8 @@ class Pi:  # pylint: disable=too-many-instance-attributes
             "nm_timeout": None,
             "up_kills_caller": False,
             "load_refusals": [],
+            "start_fails": [],
+            "without_web": [],
         }
         self.env = {
             "PATH": f"{self._bin}:/usr/bin:/bin",
@@ -322,6 +331,7 @@ def test_install_checks_first_then_runs_its_steps_in_order(new_pi):
         first(calls, "sudo", str(new_pi.helper), "setup"),
         first(calls, "sudo", "systemctl", "daemon-reload"),
         first(calls, "systemctl", "enable"),
+        first(calls, "systemctl", "enable", WEB),
         first(calls, "systemctl", "set-default", "zeitmaschine.target"),
     ]
     assert steps == sorted(steps)
@@ -396,6 +406,18 @@ def test_e7_config_txt_block_has_only_the_five_buttons(pi):
     assert gpio_lines == FIVE_BUTTONS
 
 
+def test_guide_fallback_pins_are_the_block_zm_writes(pi):
+    """web/buttons.py DEFAULTS (step 5.7c) equal deploy/config-txt.block as
+    zm renders it, with NEXT_GPIO=27: the guide's fallback is the wiring."""
+    block = "\n".join(block_of(pi.config_txt.read_text().splitlines()))
+
+    assert "gpio=27,keycode=18" in block
+    assert block.count("dtoverlay=gpio-key,") == len(DEFAULTS)
+    assert parse_gpio_keys(block) == {
+        button: default.gpio for button, default in DEFAULTS.items()
+    }
+
+
 def test_config_txt_old_gpio_key_lines_are_disabled_after_a_backup(pi):
     lines = pi.config_txt.read_text().splitlines()
     outside = lines[: lines.index(BLOCK_BEGIN)]
@@ -440,6 +462,64 @@ def test_install_again_changes_nothing(new_pi):
     assert new_pi.files() == before
     changing = [c for c in run.calls if changes_something(c)]
     assert [c for c in changing if not changes_nothing_twice(new_pi, c)] == []
+
+
+def test_install_enables_the_web_unit_once(new_pi):
+    first_run = new_pi.zm("install")
+
+    run = new_pi.zm("install")
+
+    assert first_run.code == run.code == 0, run.err
+    enable = ["sudo", "systemctl", "enable", WEB]
+    assert first_run.calls.count(enable) == 1
+    assert enable not in run.calls
+    assert WEB in new_pi.state["enabled"]
+
+
+def unit_lines(pi, name):
+    """The installed unit's lines without comments and blank lines."""
+    text = (pi.root / "etc/systemd/system" / name).read_text()
+    return [
+        line for line in text.splitlines() if line and not line.startswith("#")
+    ]
+
+
+def test_web_unit_runs_as_the_user_on_port_80_with_low_priority(pi):
+    """Decision 3: port 80 by capability, never root; P1, P5: it yields
+    to the player and the recorder; it runs in both modes."""
+    venv = pi.venvs / "current"
+
+    assert unit_lines(pi, WEB) == [
+        "[Unit]",
+        "Description=Zeitmaschine web interface",
+        "StartLimitIntervalSec=0",
+        "[Service]",
+        f"User={USER}",
+        "SupplementaryGroups=video",
+        f"WorkingDirectory={pi.home}",
+        "AmbientCapabilities=CAP_NET_BIND_SERVICE",
+        f"ExecStart={venv}/bin/python -m zeitmaschine web"
+        f" --data-dir {pi.data_dir}",
+        "Restart=always",
+        "RestartSec=2",
+        # Code from before the web service: its usage error, for good.
+        "RestartPreventExitStatus=2",
+        "Nice=10",
+        "CPUWeight=20",
+        "IOWeight=20",
+        "MemoryMax=200M",
+        "[Install]",
+        "WantedBy=multi-user.target",
+    ]
+
+
+def test_web_unit_is_wanted_in_both_modes_as_the_recorder(pi):
+    """Festival mode requires multi-user.target, the desktop pulls it in."""
+    target = unit_lines(pi, "zeitmaschine.target")
+    recorder = unit_lines(pi, "zeitmaschine-recorder.service")
+
+    assert "Requires=multi-user.target" in target
+    assert recorder[-1] == unit_lines(pi, WEB)[-1]
 
 
 @pytest.mark.parametrize(
@@ -510,6 +590,123 @@ def test_update_builds_then_stops_switches_migrates_starts_and_checks(pi):
     assert pi.state["head"] == NEW_HEAD
     assert pi.current_venv() != before
     assert pi.previous.read_text() == f"{OLD_HEAD} {NEW_HEAD} {before}\n"
+
+
+def health_checks(calls):
+    """The web health checks zm ran: python3 -I -c SCRIPT URL TIMEOUT_S."""
+    return [call[4:] for call in calls if call[:3] == ["python3", "-I", "-c"]]
+
+
+def test_update_restarts_the_web_service_and_checks_it_after_the_player(pi):
+    pi.state["upstream"] = NEW_HEAD
+
+    run = pi.zm("update")
+
+    assert run.code == 0, run.err
+    assert "the player and the web service run" in run.out
+    calls = run.calls
+    steps = [
+        first(calls, "systemctl", "stop", *SERVICES),
+        first(calls, "systemctl", "start", "zeitmaschine-recorder.service"),
+        first(calls, "systemctl", "start", "zeitmaschine-player.service"),
+        # Last: a web that fails to start must not cost the player (P1).
+        first(calls, "systemctl", "start", WEB),
+        # The player's check, unchanged: its heartbeat beat on.
+        first(calls, "systemctl", "show", "-p", "NRestarts"),
+        first(calls, "python3", "-I", "-c"),
+    ]
+    assert steps == sorted(steps)
+    assert health_checks(calls) == [[HEALTH_URL, "2"]]
+    assert WEB in pi.state["active"]
+
+
+@pytest.mark.parametrize(
+    "web, answer",
+    [
+        pytest.param(
+            "silent",
+            f"GET {HEALTH_URL}: URLError: <urlopen error [Errno 2]",
+            id="no-answer",
+        ),
+        pytest.param(
+            "not-ok",
+            f'GET {HEALTH_URL}: the answer has no "ok": true after 30 s',
+            id="answer-not-ok",
+        ),
+    ],
+)
+def test_update_with_a_failed_web_health_check_rolls_back_like_the_player(
+    pi, web, answer
+):
+    pi.state |= {"upstream": NEW_HEAD, "web": web}
+    before = pi.current_venv()
+
+    run = pi.zm("update")
+
+    assert run.code != 0
+    assert answer in run.err
+    assert run.err.splitlines()[-1].endswith(f"Rolled back to {OLD_HEAD}.")
+    assert "heartbeat" not in run.err
+    assert pi.state["head"] == OLD_HEAD
+    assert pi.current_venv() == before
+    calls = run.calls
+    # Polled as the player's check: at once, then every 2 s for 30 s.
+    assert len(health_checks(calls)) == 16
+    back = first(calls, "git", "-C", str(pi.repo), "reset", "--keep", OLD_HEAD)
+    assert first(calls, "python3", "-I", "-c") < back
+    after = calls[back:]
+    assert first(after, "systemctl", "stop", *SERVICES)
+    assert first(after, "systemctl", "start", WEB)
+    assert first(after, "systemctl", "start", "zeitmaschine-player.service")
+    assert not [call for call in after if "pip" in call]
+
+
+def test_a_web_that_fails_to_start_still_lets_the_player_start(pi):
+    """P1: the web fails during the update and again going back; the
+    player starts both times, and both failures are told."""
+    pi.state |= {"upstream": NEW_HEAD, "start_fails": [WEB]}
+
+    run = pi.zm("update")
+
+    assert run.code != 0
+    assert run.err.splitlines()[-1] == (
+        "zm: update failed: a service did not start. Going back to"
+        f" {OLD_HEAD} failed too: a service did not start"
+    )
+    assert pi.state["head"] == OLD_HEAD
+    back = first(run.calls, "git", "-C", str(pi.repo), "reset", "--keep")
+    player = ["systemctl", "start", "zeitmaschine-player.service"]
+    web_start = ["systemctl", "start", WEB]
+    for calls in (run.calls[:back], run.calls[back:]):
+        assert player in calls
+        assert calls.index(player) < calls.index(web_start)
+    assert "zeitmaschine-player.service" in pi.state["active"]
+    assert health_checks(run.calls) == []
+
+
+def test_a_failed_player_check_rolls_back_before_the_web_check(pi):
+    pi.state |= {"upstream": NEW_HEAD, "player": "silent", "web": "silent"}
+
+    run = pi.zm("update")
+
+    assert run.code != 0
+    assert "no heartbeat in" in run.err
+    assert health_checks(run.calls) == []
+    assert pi.state["head"] == OLD_HEAD
+
+
+def test_update_on_a_pi_installed_before_the_web_service_leaves_it_out(pi):
+    """systemctl would fail on the unit; zm install brings it."""
+    (pi.root / "etc/systemd/system" / WEB).unlink()
+    pi.state["upstream"] = NEW_HEAD
+
+    run = pi.zm("update")
+
+    assert run.code == 0, run.err
+    assert pi.state["head"] == NEW_HEAD
+    assert f"no {WEB} yet; ./zm install sets up the web interface" in run.err
+    assert not [call for call in run.calls if WEB in call]
+    assert health_checks(run.calls) == []
 
 
 def test_update_with_an_unchanged_lock_keeps_the_venv_and_runs_no_pip(pi):
@@ -693,8 +890,65 @@ def test_rollback_returns_to_the_commit_and_venv_before_without_pip(pi):
         first(run.calls, "systemctl", "stop", *SERVICES),
         first(run.calls, "mv", "-T"),
         first(run.calls, "systemctl", "start"),
+        first(run.calls, "systemctl", "start", WEB),
     ]
     assert steps == sorted(steps)
+    assert WEB in pi.state["active"]
+
+
+def test_rollback_in_desktop_mode_starts_the_web_but_not_the_player(pi):
+    """The web runs in both modes (E7): the phone stays the remote."""
+    pi.state["upstream"] = NEW_HEAD
+    assert pi.zm("update").code == 0
+    pi.state["active"] = [
+        "multi-user.target",
+        "graphical.target",
+        "NetworkManager.service",
+        "zeitmaschine-recorder.service",
+        WEB,
+    ]
+
+    run = pi.zm("rollback")
+
+    assert run.code == 0, run.err
+    assert ["systemctl", "start", WEB] in run.calls
+    assert ["systemctl", "start", "zeitmaschine-player.service"] not in (
+        run.calls
+    )
+    assert WEB in pi.state["active"]
+    assert "zeitmaschine-player.service" not in pi.state["active"]
+
+
+def test_rollback_to_a_commit_before_the_web_stops_it_for_good(pi):
+    """Its code has no web subcommand: started, the unit would fail."""
+    pi.state |= {"upstream": NEW_HEAD, "without_web": [OLD_HEAD]}
+    assert pi.zm("update").code == 0
+
+    run = pi.zm("rollback")
+
+    assert run.code == 0, run.err
+    assert first(run.calls, "systemctl", "stop", *SERVICES)
+    assert ["systemctl", "start", WEB] not in run.calls
+    assert ["systemctl", "start", "zeitmaschine-player.service"] in run.calls
+    assert WEB not in pi.state["active"]
+
+
+def test_dry_run_of_a_rollback_to_a_commit_before_the_web_starts_no_web(pi):
+    """The dry run leaves the checkout as it is: zm asks the commit."""
+    pi.state["without_web"] = [NEW_HEAD]
+    # A rollback to NEW_HEAD, as if the update before had reached OLD_HEAD.
+    pi.previous.write_text(f"{NEW_HEAD} {OLD_HEAD} {pi.current_venv()}\n")
+
+    run = pi.zm("rollback", "--dry-run")
+
+    assert run.code == 0, run.err
+    assert "systemctl stop" in run.out
+    assert not [
+        line
+        for line in run.out.splitlines()
+        if "systemctl start" in line and WEB in line
+    ]
+    assert "systemctl start zeitmaschine-recorder.service" in run.out
 
 
 def test_rollback_leaves_config_txt_as_install_wrote_it(pi):
@@ -864,6 +1118,7 @@ def test_dry_run_of_update_lists_the_venv_a_changed_lock_needs(pi):
 
     assert run.code == 0, run.err
     assert " -m pip install --require-hashes -r " in run.out
+    assert f"+ check: the web service answers GET {HEALTH_URL}" in run.out
 
 
 def test_status_prints_origin_branch_upstream_and_wlan(pi):
@@ -876,6 +1131,13 @@ def test_status_prints_origin_branch_upstream_and_wlan(pi):
         "wlan:    client now (Atelier, 192.168.1.20), client at boot\n"
         in run.out
     )
+
+
+def test_status_lists_the_web_service(pi):
+    run = pi.zm("status")
+
+    assert run.code == 0, run.err
+    assert f"{WEB:<30} yes\n" in run.out
 
 
 WLAN_PREFLIGHT = [
@@ -1375,3 +1637,14 @@ def test_e6_e8_polkit_rule_allows_the_user_exactly_these_actions(pi):
         "org.freedesktop.login1.reboot",
         "org.freedesktop.login1.reboot-multiple-sessions",
     }
+
+
+def test_web_power_actions_are_allowed_as_the_web_units_user(pi):
+    """The System page runs systemctl poweroff|reboot (web/system.py) as
+    the unit's user: the shared rule's user, whose power-off and reboot
+    the test above pins, so the web needs no rule of its own."""
+    rule = (pi.root / "etc/polkit-1/rules.d/50-zeitmaschine.rules").read_text()
+
+    assert f"User={USER}" in unit_lines(pi, WEB)
+    assert f'subject.user !== "{USER}"' in rule
+    assert WEB not in rule

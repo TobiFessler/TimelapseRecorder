@@ -5,7 +5,8 @@ the ASCII unit separator, and acts on a small machine state in
 $ZM_FAKE_STATE (JSON), after the commands' documented behaviour as far as
 zm uses it. Standard library only: it runs with python -I -S for speed.
 sudo, sync and journalctl are shell scripts, as zm calls sudo often: sudo
-logs and runs the rest, so files under the fake root really change.
+logs and runs the rest, so files under the fake root really change. A
+newline in an argument (zm's web health check script) is logged as \\n.
 
 The player is state["player"]: "beats" goes on beating, "silent" never
 beats, "crashes" beats once per start and is restarted by systemd at each
@@ -13,6 +14,15 @@ sleep, "restarted" beats on from one start while systemd's NRestarts
 grows, "early" beats on but names a start an hour ago. A started player
 beats at once, or after state["first_frame_sleeps"] sleeps, then at each
 sleep. A heartbeat of state["life"] names its commit, start and beats.
+
+The web service is state["web"]: while its unit is active, "answers"
+answers its health check with {"ok": true}, "not-ok" with {"ok": false};
+"silent" never answers. python3 -c runs zm's real check against a file
+with that answer, or a missing one. A unit in state["start_fails"] fails
+to start, as systemctl start says. A commit in state["without_web"] is
+from before the web service: git reset or pull to it removes
+deploy/zeitmaschine-web.service from the checkout, and git cat-file -e
+finds it not in that commit.
 
 NetworkManager knows the profile last loaded, state["nm_profile"], and
 wlan0 runs it ("hotspot") or a client network, Atelier ("client"). With
@@ -39,6 +49,8 @@ from pathlib import Path
 SEPARATOR = "\x1f"
 _TARGETS = ("zeitmaschine.target", "graphical.target")
 _PLAYER = "zeitmaschine-player.service"
+_WEB = "zeitmaschine-web.service"
+_WEB_ANSWERS = {"answers": {"ok": True}, "not-ok": {"ok": False}}
 _FAKES = Path(__file__)
 CLIENT_UUID = "0b3e5d1c-1111-4222-8333-944455556666"
 CLIENT_SSID = "Atelier"
@@ -47,7 +59,8 @@ CLIENT_SSID = "Atelier"
 def main(name, args):
     """Log the call, then act as NAME; returns the exit code."""
     with open(os.environ["ZM_FAKE_LOG"], "a", encoding="utf-8") as log:
-        log.write(SEPARATOR.join([name, *args]) + "\n")
+        line = SEPARATOR.join([name, *args]).replace("\n", "\\n")
+        log.write(line + "\n")
     state_path = Path(os.environ["ZM_FAKE_STATE"])
     state = json.loads(state_path.read_text(encoding="utf-8"))
     code = _FAKES_BY_NAME.get(name, _nothing)(state, args)
@@ -115,11 +128,29 @@ def _python3(state, args):
     if args == ["--version"]:
         print(f"Python {state['python']}")
         return 0
+    if "-c" in args:  # -I -c SCRIPT URL TIMEOUT_S: the web health check
+        return _web_health(state, args[args.index("-c") + 1 :])
     # -m venv --system-site-packages DIR
     python = Path(args[-1], "bin", "python")
     python.parent.mkdir(parents=True)
     _write_fake(python, "venv-python")
     return 0
+
+
+def _web_health(state, args):
+    """zm's check script, run for real against a file URL in place of
+    the web service's address."""
+    script, _url, timeout_s = args
+    answer = Path(os.environ["ZM_FAKE_STATE"]).with_name("health.json")
+    answer.unlink(missing_ok=True)
+    if _WEB in state["active"] and state["web"] in _WEB_ANSWERS:
+        answer.write_text(
+            json.dumps(_WEB_ANSWERS[state["web"]]), encoding="utf-8"
+        )
+    return subprocess.run(
+        [sys.executable, "-I", "-c", script, answer.as_uri(), timeout_s],
+        check=False,
+    ).returncode
 
 
 def _venv_python(state, args):
@@ -194,6 +225,9 @@ def _systemctl(state, args):
 def _start(state, unit):
     if unit.startswith("zeitmaschine-wlan@"):
         return _run_oneshot(state, unit)
+    if unit in state["start_fails"]:
+        print(f"Job for {unit} failed.", file=sys.stderr)
+        return 1
     state["active"].append(unit)
     if unit == _PLAYER:
         state["life"] = None
@@ -335,8 +369,9 @@ def _git(state, args):
     if f"git {args[0]}" in state["broken"]:
         print(f"error: {args[0]} failed", file=sys.stderr)
         return 1
-    if args[0] == "rev-parse":
-        return _rev_parse(state, args[1:])
+    query = {"rev-parse": _rev_parse, "cat-file": _cat_file}.get(args[0])
+    if query is not None:
+        return query(state, args[1:])
     if args[0] == "status":
         print(" M zm" if state["dirty"] else "", end="")
     elif args[0] == "show":  # REV:requirements.lock
@@ -352,9 +387,23 @@ def _git(state, args):
         print(state["origin"])
     elif args[0] in ("pull", "reset"):
         state["head"] = state["upstream"] if args[0] == "pull" else args[-1]
+        if state["head"] in state["without_web"]:
+            (repo / "deploy" / _WEB).unlink(missing_ok=True)
         lock = state["locks"].get(state["head"])
         if lock is not None:
             (repo / "requirements.lock").write_text(lock, encoding="utf-8")
+    return 0
+
+
+def _cat_file(state, args):
+    """git cat-file -e REV:PATH: the web unit is not in a commit from
+    before it."""
+    rev, path = args[args.index("-e") + 1].split(":", 1)
+    if path == f"deploy/{_WEB}" and rev in state["without_web"]:
+        print(
+            f"fatal: path '{path}' does not exist in '{rev}'", file=sys.stderr
+        )
+        return 128
     return 0
 
 
