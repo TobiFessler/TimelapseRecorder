@@ -5,9 +5,8 @@ import subprocess
 
 import pytest
 
-from zeitmaschine import network, system
-from zeitmaschine.network import HOTSPOT_UUID
-from zeitmaschine.service import NetworkMode, NetworkState
+from zeitmaschine.pi import network, system
+from zeitmaschine.pi.network import HOTSPOT_UUID, NetworkMode, NetworkState
 
 CLIENT_UUID = "0b3e5d1c-1111-4222-8333-944455556666"
 PASSWORD = "abcd-efgh-2345"

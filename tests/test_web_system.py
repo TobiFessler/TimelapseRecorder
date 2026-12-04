@@ -8,8 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 from web_helpers import OWN_PAGE, web
 
-from zeitmaschine.config import Config
-from zeitmaschine.scenes import write_data_version
+from zeitmaschine.core.config import Config
+from zeitmaschine.core.scenes.format import write_data_version
 from zeitmaschine.web import system as system_module
 from zeitmaschine.web.app import create_app
 from zeitmaschine.web.system import FakeSystem, LinuxSystem

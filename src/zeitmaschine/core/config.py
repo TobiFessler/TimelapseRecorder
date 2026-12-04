@@ -13,8 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from zeitmaschine.events import Button
-from zeitmaschine.params import Params
+from zeitmaschine.core.events import Button
+from zeitmaschine.core.params import Params
 
 DEFAULT_DATA_DIR = Path("~/zeitmaschine-data")
 CONFIG_FILE = "config.toml"
@@ -94,7 +94,8 @@ def load_config(data_dir: Path, *, check_keys: bool = True) -> Config:
     """Read config.toml in data_dir, if there is one.
 
     check_keys=False skips the check of the [keys] names, which loads
-    pygame: the web service reads no keys and need not pay its memory.
+    pygame: only the player reads keys through it, the other processes
+    need not pay its memory.
     """
     path = data_dir / CONFIG_FILE
     try:

@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from zeitmaschine import watcher
-from zeitmaschine.config import Config
-from zeitmaschine.events import Button, RawEvent
-from zeitmaschine.params import Params
-from zeitmaschine.watcher import NO_EVDEV_EXIT, POLL_S, watch_desktop
+from zeitmaschine.core.config import Config
+from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.core.params import Params
+from zeitmaschine.pi import watcher
+from zeitmaschine.pi.watcher import NO_EVDEV_EXIT, POLL_S, watch_desktop
 
 UNIT = Path(__file__).parents[1] / "deploy/zeitmaschine-watcher.service"
 

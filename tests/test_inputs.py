@@ -3,8 +3,8 @@
 import pygame
 import pytest
 
-from zeitmaschine.events import Button, RawEvent
-from zeitmaschine.inputs import KeyboardSource
+from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.inputs.keyboard import KeyboardSource
 
 
 @pytest.fixture(name="post")

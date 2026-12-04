@@ -16,9 +16,9 @@ import numpy as np
 import pygame
 from pygame._sdl2 import video
 
-from zeitmaschine.frames import Frame
-from zeitmaschine.scenes import Crop
-from zeitmaschine.service import (
+from zeitmaschine.core.scenes.format import Crop
+from zeitmaschine.player.frames import Frame
+from zeitmaschine.player.service import (
     KEY_TEST_EMPTY,
     KEY_TEST_HINT,
     KEY_TEST_TITLE,
@@ -28,7 +28,7 @@ from zeitmaschine.service import (
     QrCode,
     WlanPage,
 )
-from zeitmaschine.view import (
+from zeitmaschine.player.view import (
     TITLE,
     Overlay,
     PreviewCard,
@@ -41,7 +41,7 @@ from zeitmaschine.view import (
 
 logger = logging.getLogger(__name__)
 
-FONT_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+FONT_DIR = Path(__file__).resolve().parents[3] / "assets" / "fonts"
 
 BLACK = (0, 0, 0)
 OFF_WHITE = (237, 232, 223)

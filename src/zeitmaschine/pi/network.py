@@ -6,13 +6,14 @@ with nmcli and starts those units; the password never reaches a command
 line it runs, nor a log.
 """
 
+import enum
 import logging
+import socket
 import subprocess
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-
-from zeitmaschine.service import NetworkMode, NetworkState
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,28 @@ CACHE_S = 10.0
 # After a switch NetworkManager still joins a network and gets an address
 # for some seconds: meanwhile the view follows at every ask.
 SETTLING_S = 30.0
+
+
+class NetworkMode(enum.Enum):
+    """The WLAN mode (E8), named as the service screen shows it."""
+
+    HOTSPOT = "Hotspot"
+    CLIENT = "Client"
+    UNKNOWN = "unbekannt"
+
+
+@dataclass(frozen=True)
+class NetworkState:
+    """What the WLAN does now (E8); None where it is not known.
+
+    ssid is the hotspot's name or the network joined, address the Pi's
+    IPv4 address in it, password the hotspot's, set in hotspot mode only.
+    """
+
+    mode: NetworkMode = NetworkMode.UNKNOWN
+    ssid: str | None = None
+    address: str | None = None
+    password: str | None = None
 
 
 def read_state() -> NetworkState:
@@ -159,3 +182,20 @@ def _read_password() -> str | None:
     except (OSError, UnicodeDecodeError) as error:
         logger.debug("cannot read the hotspot password: %s", error)
         return None
+
+
+def network_address() -> str | None:
+    """The first non-loopback IPv4 address, None without one.
+
+    Connecting a UDP socket only picks the route and source address;
+    nothing is sent.
+    """
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))  # TEST-NET-1, never reached
+            address = probe.getsockname()[0]
+    except OSError:
+        return None
+    if address.startswith("127.") or address == "0.0.0.0":
+        return None
+    return address

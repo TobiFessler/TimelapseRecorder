@@ -13,7 +13,7 @@ import logging
 import sys
 from pathlib import Path
 
-from zeitmaschine.config import Config
+from zeitmaschine.core.config import Config
 from zeitmaschine.web.app import create_app
 from zeitmaschine.web.system import LinuxSystem
 

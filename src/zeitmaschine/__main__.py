@@ -6,20 +6,21 @@ import logging
 import sys
 from pathlib import Path
 
-from zeitmaschine.config import DEFAULT_DATA_DIR, Config, load_config
-from zeitmaschine.import_frames import import_frames
-from zeitmaschine.import_legacy import DEFAULT_LEGACY_DIR, import_legacy
-from zeitmaschine.migrations import MigrationError, migrate
-from zeitmaschine.scenes import (
+from zeitmaschine.core.config import DEFAULT_DATA_DIR, Config, load_config
+from zeitmaschine.core.migrations import MigrationError, migrate
+from zeitmaschine.core.scenes.catalog import Catalog
+from zeitmaschine.core.scenes.edit import new_scene
+from zeitmaschine.core.scenes.format import (
     DEFAULT_INTERVAL_S,
     MAX_INTERVAL_S,
     MIN_INTERVAL_S,
     SCENE_FILE,
     SCENES_DIR,
-    Catalog,
     SceneError,
 )
 
+# Where the old installation kept its projects (import-legacy).
+DEFAULT_LEGACY_DIR = Path("~/TimelapseRecorder/projects")
 _WEB_SHUTDOWN_S = 3.0
 # sysexits' EX_CONFIG. Not argparse's 2, after which systemd gives up on
 # the web service: after this one it keeps restarting it, so the web
@@ -38,8 +39,11 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     try:
+        # Only the player reads keys through pygame; checking their names
+        # loads it, which every other process need not pay for.
         config = load_config(
-            args.data_dir.expanduser(), check_keys=args.command != "web"
+            args.data_dir.expanduser(),
+            check_keys=args.command in ("play", "bench"),
         )
     except ValueError as error:
         print(f"{parser.prog}: error: {error}", file=sys.stderr)
@@ -47,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "record":
         # Here, not at the top: the recorder loads OpenCV, which the player
         # need not pay for at startup.
-        from zeitmaschine.recorder import (  # pylint: disable=import-outside-toplevel
+        from zeitmaschine.recorder.recorder import (  # pylint: disable=import-outside-toplevel
             record,
         )
 
@@ -60,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
         return _migrate(args, config.data_dir)
     if args.command == "watch-desktop":
         # pylint: disable-next=import-outside-toplevel
-        from zeitmaschine import watcher
+        from zeitmaschine.pi import watcher
 
         return watcher.run(config)
     if args.command == "web":
@@ -76,10 +80,10 @@ def _play_or_bench(
     # Here, not at the top: these load pygame, which the web service and the
     # recorder need not pay for.
     # pylint: disable=import-outside-toplevel
-    from zeitmaschine.app import Player, display_config, log_only_actions
-    from zeitmaschine.bench import bench
-    from zeitmaschine.inputs import play_source
-    from zeitmaschine.system import linux_actions
+    from zeitmaschine.inputs.keyboard import play_source
+    from zeitmaschine.pi.system import linux_actions, log_only_actions
+    from zeitmaschine.player.app import Player, display_config
+    from zeitmaschine.player.bench import bench
 
     display = display_config(config.display, args.windowed)
     catalog = Catalog(
@@ -225,9 +229,6 @@ def _scene(
     args: argparse.Namespace, data_dir: Path, parser: argparse.ArgumentParser
 ) -> int:
     if args.action == "new":
-        # pylint: disable-next=import-outside-toplevel
-        from zeitmaschine.recorder import new_scene
-
         interval = (
             DEFAULT_INTERVAL_S if args.interval is None else args.interval
         )
@@ -297,6 +298,11 @@ def _check_interval(interval: float, parser: argparse.ArgumentParser) -> None:
 
 
 def _import_frames(args: argparse.Namespace, data_dir: Path) -> int:
+    # Here, not at the top: simplejpeg loads numpy, which the watcher and
+    # the web service need not pay for.
+    # pylint: disable-next=import-outside-toplevel
+    from zeitmaschine.importers.import_frames import import_frames
+
     try:
         result = import_frames(data_dir, args.dir, args.title, args.interval)
     except (ValueError, SceneError, OSError) as error:
@@ -314,6 +320,10 @@ def _import_frames(args: argparse.Namespace, data_dir: Path) -> int:
 
 
 def _import_legacy(args: argparse.Namespace, data_dir: Path) -> int:
+    # Here, not at the top: as in _import_frames.
+    # pylint: disable-next=import-outside-toplevel
+    from zeitmaschine.importers.import_legacy import import_legacy
+
     path = (args.path or DEFAULT_LEGACY_DIR).expanduser()
     if not path.is_dir():
         if args.path is None:

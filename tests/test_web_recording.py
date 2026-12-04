@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from web_helpers import web
 
-from zeitmaschine.scenes import (
+from zeitmaschine.core.scenes.format import (
     FRAMES_FILE,
     SCENE_FILE,
     SCENES_DIR,

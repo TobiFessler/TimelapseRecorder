@@ -9,23 +9,20 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from zeitmaschine import app
-from zeitmaschine.app import LostFrames, Refresh, recorder_lines
-from zeitmaschine.camera import FakeCamera
-from zeitmaschine.director import Director, FrameTime, SceneInfo
-from zeitmaschine.events import Button, ButtonEvent
-from zeitmaschine.frames import Frame
-from zeitmaschine.input_gate import InputGate
-from zeitmaschine.params import Params
-from zeitmaschine.recorder import Recorder, new_scene
-from zeitmaschine.recording_clock import MIN_RESTART_STEP_S, next_stamp
-from zeitmaschine.scenes import (
+from zeitmaschine.core.events import Button, ButtonEvent
+from zeitmaschine.core.params import Params
+from zeitmaschine.core.scenes.catalog import (
+    Catalog,
+    FrameTime,
+    NewestFrameAge,
+    SceneInfo,
+)
+from zeitmaschine.core.scenes.edit import new_scene
+from zeitmaschine.core.scenes.format import (
     FRAMES_FILE,
     SCENES_DIR,
     STATUS_FILE,
-    Catalog,
     FrameEntry,
-    NewestFrameAge,
     SceneMeta,
     append_frame,
     create_frames_file,
@@ -33,7 +30,19 @@ from zeitmaschine.scenes import (
     write_data_version,
     write_scene_meta,
 )
-from zeitmaschine.view import View
+from zeitmaschine.inputs.input_gate import InputGate
+from zeitmaschine.player import app
+from zeitmaschine.player.director import Director
+from zeitmaschine.player.frames import Frame
+from zeitmaschine.player.service import recorder_lines
+from zeitmaschine.player.timing import LostFrames, Refresh
+from zeitmaschine.player.view import View
+from zeitmaschine.recorder.camera import FakeCamera
+from zeitmaschine.recorder.recorder import Recorder
+from zeitmaschine.recorder.recording_clock import (
+    MIN_RESTART_STEP_S,
+    next_stamp,
+)
 
 P = Params()
 FPS = P.grund_fps

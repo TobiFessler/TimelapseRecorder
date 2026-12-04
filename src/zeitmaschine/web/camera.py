@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from zeitmaschine.scenes import (
+from zeitmaschine.core.scenes.format import (
     PREVIEW_FILE,
     PREVIEW_REQUEST_FILE,
     STATUS_FILE,

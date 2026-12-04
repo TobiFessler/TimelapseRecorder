@@ -34,7 +34,7 @@ POLKIT_RULE=$ROOT/etc/polkit-1/rules.d/50-zeitmaschine.rules
 WATCHDOG_CONF=$ROOT/etc/systemd/system.conf.d/zeitmaschine-watchdog.conf
 # Runs as root in the WLAN units: root's own copy, not the user's checkout.
 WLAN_HELPER=$ROOT/usr/local/sbin/zeitmaschine-wlan
-# The hotspot's NetworkManager profile; network.py knows it by this too.
+# The hotspot's NetworkManager profile; pi/network.py knows it by this too.
 HOTSPOT_UUID=9c5aa21e-ac8e-4bfb-9294-cdab87a7563e
 BLOCK_BEGIN="# BEGIN zeitmaschine (written by zm, do not edit)"
 BLOCK_END="# END zeitmaschine"
@@ -48,7 +48,8 @@ WEB=zeitmaschine-web.service
 WLAN_UNIT=zeitmaschine-wlan@.service
 UNITS="$FESTIVAL $PLAYER $RECORDER $WATCHER $WEB zeitmaschine-desktop.service
     zeitmaschine-festival.service $WLAN_UNIT"
-# The player rewrites its heartbeat every 5 s (app.py HEARTBEAT_FILE).
+# The player rewrites its heartbeat every 5 s (HEARTBEAT_FILE in
+# core/scenes/format.py).
 HEARTBEAT_NAME=player-heartbeat.json
 HEALTH_TIMEOUT_S=30
 # Under half the 5 s between heartbeats.

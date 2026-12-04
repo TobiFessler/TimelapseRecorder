@@ -12,12 +12,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from zeitmaschine.scenes import (
-    Catalog,
-    Scene,
-    set_scene_order,
-    update_scene_meta,
-)
+from zeitmaschine.core.scenes.catalog import Catalog, Scene
+from zeitmaschine.core.scenes.edit import set_scene_order, update_scene_meta
 from zeitmaschine.web.recording import Description, Title, written
 
 UNKNOWN_SCENE = "Diese Szene gibt es nicht."

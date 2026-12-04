@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 import zm_fakes
 
-from zeitmaschine import network
+from zeitmaschine.pi import network
 from zeitmaschine.web.buttons import DEFAULTS, parse_gpio_keys
 
 PROJECT = Path(__file__).parents[1]
@@ -1037,7 +1037,9 @@ def test_rollback_refuses_in_one_line_changing_nothing(
 @pytest.mark.parametrize(
     "command, changed, note",
     [
-        pytest.param("update", ["src/zeitmaschine/app.py"], None, id="code"),
+        pytest.param(
+            "update", ["src/zeitmaschine/player/app.py"], None, id="code"
+        ),
         pytest.param(
             "update",
             ["deploy/zeitmaschine-player.service"],

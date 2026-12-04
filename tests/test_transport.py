@@ -6,8 +6,8 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from zeitmaschine.params import Params
-from zeitmaschine.transport import Direction, Transport
+from zeitmaschine.core.params import Params
+from zeitmaschine.player.transport import Direction, Transport
 
 P = Params()
 FPS = P.grund_fps

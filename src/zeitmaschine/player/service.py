@@ -1,33 +1,35 @@
 """What the service mode shows besides the menu, prepared off the render loop.
 
 The camera picture for aiming, the WLAN view with its QR codes, the title
-of a new live scene, and their German texts (E6, E8). The player's
-background thread makes these; the renderer only draws them.
+of a new live scene, the status lines, and their German texts (E6, E8).
+The player's background thread makes these; the renderer only draws them.
 """
 
-import enum
 import logging
 import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import segno
 
-from zeitmaschine.director import KEY_TEST_IDLE
-from zeitmaschine.frames import Decoder, Frame
-from zeitmaschine.scenes import (
+from zeitmaschine.core.scenes.format import (
     PREVIEW_FILE,
     PREVIEW_REQUEST_FILE,
     SCENE_FILE,
     SCENES_DIR,
+    STATUS_REWRITE_S,
     SceneError,
     read_scene_meta,
 )
-from zeitmaschine.view import ago_text
+from zeitmaschine.pi.network import NetworkMode, NetworkState
+from zeitmaschine.player.frames import Decoder, Frame
+from zeitmaschine.player.service_menu import KEY_TEST_IDLE
+from zeitmaschine.player.view import ago_text
 
 logger = logging.getLogger(__name__)
 
@@ -66,28 +68,6 @@ WLAN_VIEW_DROPS = (
 
 # [0-9], not \d: other scripts' digits are no running number.
 _LIVE_NUMBER = re.compile(r"Live ([0-9]+)")
-
-
-class NetworkMode(enum.Enum):
-    """The WLAN mode (E8), named as the service screen shows it."""
-
-    HOTSPOT = "Hotspot"
-    CLIENT = "Client"
-    UNKNOWN = "unbekannt"
-
-
-@dataclass(frozen=True)
-class NetworkState:
-    """What the WLAN does now (E8); None where it is not known.
-
-    ssid is the hotspot's name or the network joined, address the Pi's
-    IPv4 address in it, password the hotspot's, set in hotspot mode only.
-    """
-
-    mode: NetworkMode = NetworkMode.UNKNOWN
-    ssid: str | None = None
-    address: str | None = None
-    password: str | None = None
 
 
 @dataclass(frozen=True)
@@ -290,3 +270,90 @@ class Aim:  # pylint: disable=too-many-instance-attributes
         age = None if self._frame is None else now - self._new_at
         stale = age is not None and age > PREVIEW_STALE_S
         return AimPicture(self._frame, aim_text(age, now - self._since), stale)
+
+
+# A few missed rewrites, so a slow tick is not taken for a dead recorder.
+_STATUS_STALE_S = 3 * STATUS_REWRITE_S
+
+_RECORDER_STATES = {
+    "recording": "nimmt auf",
+    "paused": "pausiert",
+    "no_live_scene": "keine Live-Szene",
+    "disk_low": "pausiert, Speicher knapp",
+    "disk_error": "pausiert, freier Speicher unbekannt",
+    "camera_error": "Kamerafehler",
+    "write_error": "Schreibfehler",
+    "error": "Fehler",
+    "stopped": "beendet",
+}
+
+
+def recorder_lines(
+    status: dict[str, Any] | None,
+    status_age_s: float | None,
+    age_s: float | None,
+) -> tuple[str, ...]:
+    """The recorder's status for the service screen (E6), in German.
+
+    status is recorder-status.json, None if it is missing or unreadable,
+    status_age_s the age of that file; age_s is how long ago the live
+    scene's newest frame arrived.
+    """
+    if status is None:
+        return ("Recorder-Status fehlt",)
+    state, scene = status.get("state"), status.get("live_scene")
+    free, error = status.get("free_disk_mb"), status.get("last_error")
+    # A state of a newer recorder is shown as it is.
+    state_text = (
+        _RECORDER_STATES.get(state, state) if isinstance(state, str) else None
+    )
+    free_text = UNKNOWN
+    if isinstance(free, int) and not isinstance(free, bool):
+        free_text = gigabytes(free * 2**20)
+    state_text = state_text or UNKNOWN
+    # A recorder that hangs or died leaves its last state in the file;
+    # only a clean exit says so itself.
+    if (
+        state != "stopped"
+        and status_age_s is not None
+        and status_age_s > _STATUS_STALE_S
+    ):
+        state_text = f"meldet sich nicht (zuletzt: {state_text})"
+    lines = [
+        f"Recorder: {state_text}",
+        f"Live-Szene: {scene if isinstance(scene, str) else UNKNOWN}",
+        f"Letzte Aufnahme: {UNKNOWN if age_s is None else ago_text(age_s)}",
+        f"Frei laut Recorder: {free_text}",
+    ]
+    if isinstance(error, str) and error:
+        lines.append(f"Letzter Fehler: {error}")
+    return tuple(lines)
+
+
+def status_clock_confirmed(
+    status: dict[str, Any] | None, status_age_s: float | None
+) -> bool:
+    """Whether the recorder's status file vouches for the clock now (L9).
+
+    The player has no check of its own: the recorder asks timedatectl,
+    with or without captures, and writes the answer as clock_confirmed.
+    Only a fresh status counts, so after a reboot without a running
+    recorder the old file does not vouch for a clock that may be wrong.
+    """
+    return (
+        status is not None
+        and status.get("clock_confirmed") is True
+        and status_age_s is not None
+        and status_age_s <= _STATUS_STALE_S
+    )
+
+
+def clock_line(now: datetime, confirmed: bool) -> str:
+    """The time entry of the status line (E6)."""
+    state = "bestätigt" if confirmed else "unbestätigt"
+    return f"Uhrzeit: {now:%d.%m.%Y %H:%M}, {state}"
+
+
+def gigabytes(size: int) -> str:
+    """A byte count in German, as "1,5 GB"."""
+    return f"{size / 1e9:.1f} GB".replace(".", ",")

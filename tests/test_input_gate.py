@@ -6,9 +6,9 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from zeitmaschine.events import Button, ButtonEvent, RawEvent
-from zeitmaschine.input_gate import InputGate
-from zeitmaschine.params import Params
+from zeitmaschine.core.events import Button, ButtonEvent, RawEvent
+from zeitmaschine.core.params import Params
+from zeitmaschine.inputs.input_gate import InputGate
 
 P = Params()
 K = P.klemm_timeout

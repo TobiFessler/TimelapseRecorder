@@ -5,8 +5,8 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from zeitmaschine.config import Config
-from zeitmaschine.scenes import write_data_version
+from zeitmaschine.core.config import Config
+from zeitmaschine.core.scenes.format import write_data_version
 from zeitmaschine.web.app import STATIC_DIR, create_app
 from zeitmaschine.web.system import FakeSystem
 

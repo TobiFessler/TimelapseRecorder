@@ -10,23 +10,21 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from zeitmaschine.director import (
+from zeitmaschine.core.events import Button, ButtonEvent, RawEvent
+from zeitmaschine.core.params import Params
+from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
+from zeitmaschine.inputs.input_gate import InputGate
+from zeitmaschine.player.director import (
     BUMP_FLASH,
-    KEY_TEST_IDLE,
     OVERLAY_FADE,
     PREVIEW_DIM,
     PREVIEW_FADE,
     SERVICE_PROGRESS_DELAY,
     SERVICE_TIMEOUT,
     Director,
-    FrameTime,
-    SceneInfo,
-    ServiceAction,
 )
-from zeitmaschine.events import Button, ButtonEvent, RawEvent
-from zeitmaschine.input_gate import InputGate
-from zeitmaschine.params import Params
-from zeitmaschine.view import (
+from zeitmaschine.player.service_menu import KEY_TEST_IDLE, ServiceAction
+from zeitmaschine.player.view import (
     PreviewCard,
     ServiceDialog,
     ServicePage,

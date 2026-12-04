@@ -25,15 +25,9 @@ from typing import Any
 import cv2
 import numpy as np
 
-from zeitmaschine import scenes
-from zeitmaschine.camera import Camera, CameraError, OpenCvCamera
-from zeitmaschine.config import Config
-from zeitmaschine.recording_clock import (
-    MIN_RESTART_STEP_S,
-    Stamp,
-    next_stamp,
-)
-from zeitmaschine.scenes import (
+from zeitmaschine.core.config import Config
+from zeitmaschine.core.scenes.edit import live_scenes
+from zeitmaschine.core.scenes.format import (
     FRAMES_FILE,
     MAX_INTERVAL_S,
     META_LOCK,
@@ -50,18 +44,19 @@ from zeitmaschine.scenes import (
     capture_interval,
     create_frames_file,
     fsync_dir,
-    live_scenes,
     lock_file,
     next_index,
     read_scene_meta,
     write_scene_meta,
 )
+from zeitmaschine.recorder.camera import Camera, CameraError, OpenCvCamera
+from zeitmaschine.recorder.recording_clock import (
+    MIN_RESTART_STEP_S,
+    Stamp,
+    next_stamp,
+)
 
 logger = logging.getLogger(__name__)
-
-# It lives in scenes.py, so the player can start a live scene without
-# loading OpenCV; docs/web-contract.md and `scene new` name it here.
-new_scene = scenes.new_scene
 
 # Held for the recorder's lifetime: a second one would reuse indices.
 RECORDER_LOCK = ".recorder.lock"

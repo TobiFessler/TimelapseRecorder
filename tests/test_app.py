@@ -17,38 +17,36 @@ import pygame
 import pytest
 import simplejpeg
 
-from zeitmaschine import app
-from zeitmaschine.app import (
-    HEARTBEAT_FILE,
-    Actions,
-    LostFrames,
-    Player,
-    Refresh,
-)
-from zeitmaschine.bench import _AtMax, _p1_line, _p1_passed, bench
-from zeitmaschine.config import Config
-from zeitmaschine.events import Button, RawEvent
-from zeitmaschine.frames import Frame
-from zeitmaschine.params import Params
-from zeitmaschine.renderer import DisplayConfig
-from zeitmaschine.scenes import (
+from zeitmaschine.core.config import Config
+from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.core.params import Params
+from zeitmaschine.core.scenes.catalog import Catalog
+from zeitmaschine.core.scenes.edit import live_scenes
+from zeitmaschine.core.scenes.format import (
     DEFAULT_INTERVAL_S,
     FRAMES_FILE,
+    HEARTBEAT_FILE,
     MAX_INTERVAL_S,
     PREVIEW_REQUEST_FILE,
     SCENES_DIR,
     STATUS_FILE,
-    Catalog,
     FrameEntry,
     SceneMeta,
     append_frame,
     create_frames_file,
-    live_scenes,
     write_data_version,
     write_scene_meta,
 )
-from zeitmaschine.service import NetworkMode, NetworkState
-from zeitmaschine.view import View
+from zeitmaschine.pi import system
+from zeitmaschine.pi.network import NetworkMode, NetworkState
+from zeitmaschine.pi.system import Actions
+from zeitmaschine.player import app
+from zeitmaschine.player.app import Player
+from zeitmaschine.player.bench import _AtMax, _p1_line, _p1_passed, bench
+from zeitmaschine.player.frames import Frame
+from zeitmaschine.player.renderer import DisplayConfig
+from zeitmaschine.player.timing import LostFrames, Refresh
+from zeitmaschine.player.view import View
 
 P = Params()
 HZ = 60
@@ -179,7 +177,7 @@ def fixture_data_dir(tmp_path):
 @pytest.fixture(autouse=True)
 def fixture_no_network(monkeypatch):
     """The service screen's address lookup stays off the network."""
-    monkeypatch.setattr(app, "network_address", lambda: None)
+    monkeypatch.setattr(system, "network_address", lambda: None)
 
 
 @pytest.fixture(name="fast_upkeep")
@@ -419,7 +417,7 @@ def test_bench_reports_ram_cache_and_the_decoded_frames_that_fit(data_dir):
 def test_the_bench_player_keeps_its_background_upkeep_running(data_dir, caplog):
     clock = FakeClock()
     # The upkeep's first pass runs as the player starts; close() waits for it.
-    with caplog.at_level(logging.ERROR, logger="zeitmaschine.app"):
+    with caplog.at_level(logging.ERROR, logger="zeitmaschine.player.app"):
         try:
             bench(
                 Config(data_dir),
@@ -704,7 +702,7 @@ def test_e6_a_failing_new_live_scene_is_logged_and_shown(
     monkeypatch.setattr(app, "new_scene", fails)
     player = make_player(ScriptedSource(confirm_script(NEW_LIVE)))
 
-    with caplog.at_level(logging.ERROR, logger="zeitmaschine.app"):
+    with caplog.at_level(logging.ERROR, logger="zeitmaschine.player.app"):
         play_on(player)
         wait_until(lambda: "NEW_LIVE_SCENE failed" in caplog.text)
 
@@ -970,10 +968,13 @@ _PLAYER_RUN = """
 import json, sys, time
 from pathlib import Path
 
-from zeitmaschine import __main__ as cli, inputs, system
-from zeitmaschine.app import log_only_actions
-from zeitmaschine.events import Button, RawEvent
-from zeitmaschine.scenes import live_scenes, write_data_version
+from zeitmaschine import __main__ as cli
+from zeitmaschine.inputs import keyboard
+from zeitmaschine.pi import system
+from zeitmaschine.pi.system import log_only_actions
+from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.core.scenes.edit import live_scenes
+from zeitmaschine.core.scenes.format import write_data_version
 
 data_dir, hold_s = Path(sys.argv[1]), float(sys.argv[2])
 write_data_version(data_dir)
@@ -1009,7 +1010,7 @@ class Source:
 
 
 # The command line imports these when it plays, so patch them at home.
-inputs.play_source = Source
+keyboard.play_source = Source
 system.linux_actions = log_only_actions
 code = cli.main(["play", "--windowed", "--data-dir", str(data_dir)])
 print(json.dumps({

@@ -7,24 +7,24 @@ from datetime import date, datetime
 import numpy as np
 import pytest
 
-from zeitmaschine.app import clock_confirmed, clock_line
-from zeitmaschine.scenes import (
+from zeitmaschine.core.scenes.format import (
     PREVIEW_FILE,
     PREVIEW_REQUEST_FILE,
     SCENES_DIR,
     SceneMeta,
     write_scene_meta,
 )
-from zeitmaschine.service import (
+from zeitmaschine.pi.network import NetworkMode, NetworkState
+from zeitmaschine.player.service import (
     QR_QUIET_ZONE,
     Aim,
-    NetworkMode,
-    NetworkState,
     aim_text,
+    clock_line,
     live_title,
     network_line,
     qr_code,
     scene_titles,
+    status_clock_confirmed,
     web_url,
     wifi_payload,
     wlan_page,
@@ -149,7 +149,7 @@ def test_e6_status_line_shows_wlan_mode_and_address(state, line):
 def test_l9_the_clock_counts_as_confirmed_only_by_a_fresh_recorder(
     status, status_age_s, confirmed
 ):
-    assert clock_confirmed(status, status_age_s) is confirmed
+    assert status_clock_confirmed(status, status_age_s) is confirmed
 
 
 @pytest.mark.parametrize(
@@ -444,7 +444,7 @@ def test_e6_aim_logs_an_unreadable_preview_once_and_goes_on(
     write_preview(tmp_path, 10, wall.now)
     aim.start()
 
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.service"):
+    with caplog.at_level(logging.WARNING, logger="zeitmaschine.player.service"):
         pictures = [aim.update() for _ in range(3)]
 
     assert [p.frame for p in pictures] == [None] * 3

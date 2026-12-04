@@ -19,7 +19,7 @@ from typing import Protocol
 import cv2
 import numpy as np
 
-from zeitmaschine.config import CameraSettings
+from zeitmaschine.core.config import CameraSettings
 
 logger = logging.getLogger(__name__)
 

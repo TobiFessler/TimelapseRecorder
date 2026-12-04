@@ -11,7 +11,7 @@ import pytest
 import simplejpeg
 from web_helpers import read_events, web
 
-from zeitmaschine.scenes import (
+from zeitmaschine.core.scenes.format import (
     SCENE_FILE,
     SCENES_DIR,
     FrameEntry,

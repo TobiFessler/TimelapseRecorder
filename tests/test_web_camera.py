@@ -10,7 +10,11 @@ import cv2
 import pytest
 from web_helpers import web
 
-from zeitmaschine.scenes import PREVIEW_FILE, PREVIEW_REQUEST_FILE, STATUS_FILE
+from zeitmaschine.core.scenes.format import (
+    PREVIEW_FILE,
+    PREVIEW_REQUEST_FILE,
+    STATUS_FILE,
+)
 
 NOW = 1_800_000_000.0
 JPEG = b"\xff\xd8 a preview \xff\xd9"

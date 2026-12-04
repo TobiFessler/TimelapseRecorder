@@ -19,15 +19,17 @@ from dataclasses import dataclass
 import pygame
 import pytest
 
-from zeitmaschine import inputs
-from zeitmaschine.config import CONFIG_FILE, Config, load_config
-from zeitmaschine.events import Button, RawEvent
-from zeitmaschine.inputs import (
-    ButtonsAndKeyboard,
+from zeitmaschine.core.config import CONFIG_FILE, Config, load_config
+from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.inputs import evdev_source
+from zeitmaschine.inputs.evdev_source import (
     EvdevSource,
-    KeyboardSource,
     evdev_codes,
     find_gpio_keys,
+)
+from zeitmaschine.inputs.keyboard import (
+    ButtonsAndKeyboard,
+    KeyboardSource,
     play_source,
 )
 
@@ -287,7 +289,9 @@ def test_e7_a_gpio_keys_device_that_cannot_be_grabbed_is_warned_once(
     busy = evdev.add()
     busy.grab_error = OSError(errno.EBUSY, "Device or resource busy")
 
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.inputs"):
+    with caplog.at_level(
+        logging.WARNING, logger="zeitmaschine.inputs.evdev_source"
+    ):
         warned = set()
         find_gpio_keys(warned)
         find_gpio_keys(warned)
@@ -400,13 +404,15 @@ def test_events_are_never_later_than_the_refresh_that_polls_them(
 def test_device_loss_releases_held_buttons_logs_once_and_regrabs(
     evdev, make_source, monkeypatch, caplog
 ):
-    monkeypatch.setattr(inputs, "RESCAN_S", 0.01)
+    monkeypatch.setattr(evdev_source, "RESCAN_S", 0.01)
     device = evdev.add()
     source = make_source()
     device.send(key(KEY_A, 1), key(32, 1), key(32, 0))
     collect(source, 3)
 
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.inputs"):
+    with caplog.at_level(
+        logging.WARNING, logger="zeitmaschine.inputs.evdev_source"
+    ):
         device.unplug()
         evdev.plugged.clear()
         released = collect(source, 1)
@@ -431,14 +437,16 @@ def test_device_loss_releases_held_buttons_logs_once_and_regrabs(
 def test_e7_reader_survives_any_error_releases_and_regrabs(
     evdev, make_source, monkeypatch, caplog
 ):
-    monkeypatch.setattr(inputs, "RESCAN_S", 0.01)
+    monkeypatch.setattr(evdev_source, "RESCAN_S", 0.01)
     device = evdev.add()
     source = make_source()
     device.send(key(KEY_A, 1))
     collect(source, 1)
     odd = ValueError("odd event")
 
-    with caplog.at_level(logging.INFO, logger="zeitmaschine.inputs"):
+    with caplog.at_level(
+        logging.INFO, logger="zeitmaschine.inputs.evdev_source"
+    ):
         # The read fails, then the re-scans fail alike: one traceback.
         device.error = evdev.scan_error = odd
         device.send()
@@ -471,7 +479,7 @@ def test_e7_reader_survives_any_error_releases_and_regrabs(
 def test_e4_device_loss_also_releases_buttons_held_at_start(
     evdev, make_source, monkeypatch
 ):
-    monkeypatch.setattr(inputs, "RESCAN_S", 0.01)
+    monkeypatch.setattr(evdev_source, "RESCAN_S", 0.01)
     device = evdev.add(active=(KEY_A,))
     source = make_source()
 
@@ -507,7 +515,9 @@ def test_without_gpio_keys_play_reads_the_keyboard_alone(
     if platform == "linux":
         monkeypatch.setitem(sys.modules, "evdev", FakeEvdev().module)
 
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.inputs"):
+    with caplog.at_level(
+        logging.WARNING, logger="zeitmaschine.inputs.keyboard"
+    ):
         source = play_source(Config(tmp_path))
 
     assert isinstance(source, KeyboardSource)
@@ -528,10 +538,17 @@ def test_without_gpio_keys_the_warning_names_a_missing_group_input(
 ):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setitem(sys.modules, "evdev", FakeEvdev().module)
-    monkeypatch.setattr(inputs.glob, "glob", lambda pattern: list(access))
-    monkeypatch.setattr(inputs.os, "access", lambda path, mode: access[path])
+    monkeypatch.setattr(
+        "zeitmaschine.inputs.keyboard.glob.glob", lambda pattern: list(access)
+    )
+    monkeypatch.setattr(
+        "zeitmaschine.inputs.keyboard.os.access",
+        lambda path, mode: access[path],
+    )
 
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.inputs"):
+    with caplog.at_level(
+        logging.WARNING, logger="zeitmaschine.inputs.keyboard"
+    ):
         play_source(Config(tmp_path))
 
     assert ("group input" in caplog.records[0].message) == hint
@@ -544,7 +561,9 @@ def test_on_linux_without_python3_evdev_play_reads_the_keyboard_alone(
     # None in sys.modules makes the import raise ModuleNotFoundError.
     monkeypatch.setitem(sys.modules, "evdev", None)
 
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.inputs"):
+    with caplog.at_level(
+        logging.WARNING, logger="zeitmaschine.inputs.keyboard"
+    ):
         source = play_source(Config(tmp_path))
 
     assert isinstance(source, KeyboardSource)

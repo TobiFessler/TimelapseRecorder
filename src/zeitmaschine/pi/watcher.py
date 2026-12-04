@@ -10,12 +10,16 @@ import logging
 import time
 from collections.abc import Callable, Iterable
 
-from zeitmaschine.config import Config
-from zeitmaschine.events import Button, ButtonEvent, RawEvent
-from zeitmaschine.input_gate import InputGate
-from zeitmaschine.inputs import EvdevSource, evdev_codes, find_gpio_keys
-from zeitmaschine.params import Params
-from zeitmaschine.system import start_festival
+from zeitmaschine.core.config import Config
+from zeitmaschine.core.events import Button, ButtonEvent, RawEvent
+from zeitmaschine.core.params import Params
+from zeitmaschine.inputs.evdev_source import (
+    EvdevSource,
+    evdev_codes,
+    find_gpio_keys,
+)
+from zeitmaschine.inputs.input_gate import InputGate
+from zeitmaschine.pi.system import start_festival
 
 logger = logging.getLogger(__name__)
 

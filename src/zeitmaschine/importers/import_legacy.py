@@ -22,14 +22,8 @@ from typing import NamedTuple
 
 import simplejpeg
 
-from zeitmaschine.import_frames import (
-    PROGRESS_EVERY,
-    end_last_line,
-    open_scene,
-    place,
-)
-from zeitmaschine.recording_clock import GAP_INTERVALS, MIN_RESTART_STEP_S
-from zeitmaschine.scenes import (
+from zeitmaschine.core.scenes.catalog import Scene, load_scene
+from zeitmaschine.core.scenes.format import (
     DEFAULT_INTERVAL_S,
     MAX_INTERVAL_S,
     MIN_INTERVAL_S,
@@ -37,18 +31,25 @@ from zeitmaschine.scenes import (
     SCENES_DIR,
     Crop,
     FrameEntry,
-    Scene,
     SceneError,
     SceneMeta,
     append_frame,
     fsync_dir,
-    load_scene,
     slugify,
+)
+from zeitmaschine.importers.import_frames import (
+    PROGRESS_EVERY,
+    end_last_line,
+    open_scene,
+    place,
+)
+from zeitmaschine.recorder.recording_clock import (
+    GAP_INTERVALS,
+    MIN_RESTART_STEP_S,
 )
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_LEGACY_DIR = Path("~/TimelapseRecorder/projects")
 # As the old recorder named them: no leading zeros.
 _IMAGE_NAME = re.compile(r"image_(0|[1-9][0-9]*)\.jpg")
 # The old config.json's pixels_for_timestamp. The stamp is four squares of

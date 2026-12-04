@@ -13,7 +13,10 @@ import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from zeitmaschine.scenes import read_data_version, write_data_version
+from zeitmaschine.core.scenes.format import (
+    read_data_version,
+    write_data_version,
+)
 
 logger = logging.getLogger(__name__)
 

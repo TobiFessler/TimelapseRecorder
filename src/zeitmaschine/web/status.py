@@ -15,13 +15,12 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from zeitmaschine.config import Config
-from zeitmaschine.scenes import (
+from zeitmaschine.core.config import Config
+from zeitmaschine.core.scenes.catalog import Catalog, Scene
+from zeitmaschine.core.scenes.format import (
     HEARTBEAT_FILE,
     STATUS_FILE,
     STATUS_REWRITE_S,
-    Catalog,
-    Scene,
     capture_interval,
 )
 from zeitmaschine.web.system import System

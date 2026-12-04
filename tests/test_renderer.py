@@ -8,16 +8,12 @@ import numpy as np
 import pygame
 import pytest
 
-from zeitmaschine.frames import Frame
-from zeitmaschine.renderer import AMBER, DisplayConfig, Renderer
-from zeitmaschine.scenes import Crop
-from zeitmaschine.service import (
-    AimPicture,
-    NetworkMode,
-    NetworkState,
-    wlan_page,
-)
-from zeitmaschine.view import (
+from zeitmaschine.core.scenes.format import Crop
+from zeitmaschine.pi.network import NetworkMode, NetworkState
+from zeitmaschine.player.frames import Frame
+from zeitmaschine.player.renderer import AMBER, DisplayConfig, Renderer
+from zeitmaschine.player.service import AimPicture, wlan_page
+from zeitmaschine.player.view import (
     Overlay,
     PreviewCard,
     ServiceDialog,

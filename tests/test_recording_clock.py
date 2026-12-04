@@ -8,7 +8,11 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from zeitmaschine.recording_clock import MIN_RESTART_STEP_S, Stamp, next_stamp
+from zeitmaschine.recorder.recording_clock import (
+    MIN_RESTART_STEP_S,
+    Stamp,
+    next_stamp,
+)
 
 CET = timezone(timedelta(hours=1))
 START = datetime(2026, 7, 1, 12, 0, tzinfo=CET)

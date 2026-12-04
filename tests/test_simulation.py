@@ -6,15 +6,11 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from zeitmaschine.director import (
-    PREVIEW_FADE,
-    Director,
-    FrameTime,
-    SceneInfo,
-)
-from zeitmaschine.events import Button, RawEvent
-from zeitmaschine.input_gate import InputGate
-from zeitmaschine.params import Params
+from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.core.params import Params
+from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
+from zeitmaschine.inputs.input_gate import InputGate
+from zeitmaschine.player.director import PREVIEW_FADE, Director
 
 P = Params()
 # Time between two updates; coarser than the app's frame loop, as the

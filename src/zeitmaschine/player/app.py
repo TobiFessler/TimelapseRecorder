@@ -8,16 +8,13 @@ the service actions, which may block for seconds, in one of their own.
 
 import json
 import logging
-import math
 import os
 import queue
 import shutil
-import socket
 import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
 from datetime import date, datetime
 from importlib import metadata
 from pathlib import Path
@@ -25,62 +22,55 @@ from typing import Any, Protocol
 
 import pygame
 
-from zeitmaschine.config import Config, DisplaySettings
-from zeitmaschine.director import (
-    Director,
-    FrameTime,
-    SceneInfo,
-    ServiceAction,
-)
-from zeitmaschine.events import Button, RawEvent
-from zeitmaschine.frames import Frame, FrameLoader, jpeg_decoder
-from zeitmaschine.input_gate import InputGate
-from zeitmaschine.renderer import DisplayConfig, Renderer
-from zeitmaschine.scenes import (
+from zeitmaschine.core.config import Config, DisplaySettings
+from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.core.scenes.catalog import FrameTime, Scene, SceneInfo
+from zeitmaschine.core.scenes.edit import live_scenes, new_scene
+from zeitmaschine.core.scenes.format import (
     DEFAULT_INTERVAL_S,
     HEARTBEAT_FILE,
     STATUS_FILE,
-    STATUS_REWRITE_S,
     Crop,
-    Scene,
     capture_interval,
-    live_scenes,
-    new_scene,
 )
-from zeitmaschine.service import (
+from zeitmaschine.inputs.input_gate import InputGate
+from zeitmaschine.pi.network import NetworkState
+from zeitmaschine.pi.system import Actions
+from zeitmaschine.player.director import Director
+from zeitmaschine.player.frames import Frame, FrameLoader, jpeg_decoder
+from zeitmaschine.player.renderer import DisplayConfig, Renderer
+from zeitmaschine.player.service import (
     UNKNOWN,
     Aim,
     AimPicture,
-    NetworkState,
     WlanPage,
+    clock_line,
+    gigabytes,
     live_title,
     network_line,
+    recorder_lines,
     scene_titles,
+    status_clock_confirmed,
     wlan_page,
 )
-from zeitmaschine.view import View, ago_text
+from zeitmaschine.player.service_menu import ACTION_LABELS, ServiceAction
+from zeitmaschine.player.timing import LostFrames, Refresh, Timing
+from zeitmaschine.player.view import View
 
 logger = logging.getLogger(__name__)
 
 WINDOW_SIZE = (540, 960)
 HEARTBEAT_S = 5.0
 CATALOG_REFRESH_S = 2.0
-STATS_PERIOD_S = 60.0
 # Used when the driver does not report the display's refresh rate.
 DEFAULT_HZ = 60.0
-
-# A refresh interval longer than this many display periods is judder.
-JUDDER_PERIODS = 1.5
-# Longest start-up after a jump: a decode on the Pi takes 25-50 ms, plus
-# the frames queued before it.
-STARTUP_MAX_S = 0.25
 
 _UPKEEP_TICK_S = 1.0
 _JOIN_TIMEOUT_S = 5.0
 
 
 class InputSource(Protocol):
-    """Key edges from a device; see inputs.py."""
+    """Key edges from a device; see the inputs package."""
 
     desktop_requested: bool
     quit_requested: bool
@@ -96,7 +86,7 @@ class InputSource(Protocol):
 
 
 class SceneCatalog(Protocol):
-    """The director's catalog plus what the app needs (scenes.Catalog).
+    """The director's catalog plus what the app needs (catalog.Catalog).
 
     recorder_status and live_age_s are as the last refresh found them.
     """
@@ -115,142 +105,6 @@ class SceneCatalog(Protocol):
 
     def refresh(self) -> None:
         """Reread the disk; called from the background thread only."""
-
-
-@dataclass(frozen=True)
-class Actions:
-    """What the player asks of the system (E6, E7, E8).
-
-    switch_to_desktop, shutdown and reboot run once the player has closed
-    its window. toggle_hotspot and new_wlan_password run in the action
-    thread and may block; they return whether they worked. network_state
-    is read in the background thread every CATALOG_REFRESH_S while the
-    service mode is open or opening, and never raises: what it cannot
-    read is None or NetworkMode.UNKNOWN. The Pi's versions are in
-    system.py; on the Mac and in tests they only log.
-    """
-
-    switch_to_desktop: Callable[[], None]
-    shutdown: Callable[[], None]
-    reboot: Callable[[], None]
-    toggle_hotspot: Callable[[], bool]
-    new_wlan_password: Callable[[], bool]
-    network_state: Callable[[], NetworkState]
-
-
-def log_only_actions() -> Actions:
-    """Actions that only log, for the Mac; the network is unknown."""
-    return Actions(
-        switch_to_desktop=_log_only("desktop (E7)"),
-        shutdown=_log_only("shutdown (E6)"),
-        reboot=_log_only("reboot (E6)"),
-        toggle_hotspot=_log_only("hotspot on/off (E8)"),
-        new_wlan_password=_log_only("new WLAN password (E8)"),
-        network_state=lambda: NetworkState(address=network_address()),
-    )
-
-
-def _log_only(what: str) -> Callable[[], bool]:
-    def act() -> bool:
-        logger.info("%s requested, only logged here", what)
-        return True
-
-    return act
-
-
-@dataclass(frozen=True)
-class Refresh:
-    """One pass of the loop: its time, the view and the frame drawn.
-
-    end is the index of the scene's last frame, None without a scene.
-    """
-
-    t: float
-    view: View
-    frame: Frame | None
-    end: int | None = None
-
-
-@dataclass
-class LostFrames:  # pylint: disable=too-many-instance-attributes
-    """Frames lost while playing at 1x (P1); fed every refresh.
-
-    Only refreshes at 1x count: speed GRUND_FPS, no preview card, not
-    paused, no service screen; seconds is the time they cover. That
-    includes the ENDE_HALTEN hold at the end of each loop and the live
-    edge, where the transport keeps speed GRUND_FPS and nothing can be
-    lost. Lost are a refresh without the wanted frame (wrong: a fallback
-    or none), indices passed over (skipped) and refresh intervals over
-    JUDDER_PERIODS display periods (judder). After a jump (another scene,
-    the frame going back as in the Z14 restart, 1x starting, or the first
-    step past the end playback sat at, onto a frame new in the live scene)
-    the loader holds the previous picture until the new frame is decoded,
-    by design: refreshes until the first hit are start-up refreshes, not
-    lost, for at most STARTUP_MAX_S; every refresh after that without a
-    hit is wrong.
-    """
-
-    grund_fps: int
-    period: float
-    seconds: float = 0.0
-    wrong: int = 0
-    skipped: int = 0
-    judder: int = 0
-    startup: int = 0
-    longest_startup: int = 0
-    # Start-up refreshes since the jump; None once a hit ended them.
-    _run: int | None = None
-    _run_start: float = 0.0
-    _last: Refresh | None = None
-    # The scene's last frame when playback last sat on it, until a jump.
-    _edge: int | None = None
-
-    @property
-    def lost(self) -> int:
-        """All lost frames."""
-        return self.wrong + self.skipped + self.judder
-
-    def add(self, refresh: Refresh) -> None:
-        """Count a refresh."""
-        view, last = refresh.view, self._last
-        at_1x = (
-            view.preview is None
-            and view.service is None
-            and not view.paused
-            and math.isclose(view.speed, self.grund_fps)
-        )
-        self._last = refresh if at_1x else None
-        if not at_1x:
-            return
-        hit = refresh.frame is not None and refresh.frame.index == view.frame
-        if (
-            last is None
-            or last.view.scene_id != view.scene_id
-            or view.frame < last.view.frame
-            # The loader hears of a new live frame only once it arrives.
-            or (self._edge is not None and view.frame > self._edge)
-        ):
-            self._run, self._run_start = 0, refresh.t
-            self._edge = None
-        else:
-            self.seconds += refresh.t - last.t
-        if view.frame == refresh.end:
-            self._edge = view.frame
-        if self._run is not None:
-            if hit:
-                self._run = None
-                return
-            if refresh.t - self._run_start <= STARTUP_MAX_S:
-                self._run += 1
-                self.startup += 1
-                self.longest_startup = max(self.longest_startup, self._run)
-                return
-            self._run = None
-        if not hit:
-            self.wrong += 1
-        self.skipped += max(0, view.frame - last.view.frame - 1)
-        if refresh.t - last.t > JUDDER_PERIODS * self.period:
-            self.judder += 1
 
 
 def display_config(settings: DisplaySettings, windowed: bool) -> DisplayConfig:
@@ -350,7 +204,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         self.lost_frames = LostFrames(config.params.grund_fps, self._period)
         # Passes of step(); the heartbeat only beats while they go on.
         self._steps = 0
-        self._timing = _Timing(self._loader, self.lost_frames, clock())
+        self._timing = Timing(self._loader, self.lost_frames, clock())
         self._stop = threading.Event()
         self._upkeep_thread = threading.Thread(
             target=self._upkeep, name="player-upkeep", daemon=True
@@ -585,7 +439,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
 
         A failure is logged and shown; playback goes on either way.
         """
-        what = _ACTION_NAMES[request]
+        what = ACTION_LABELS[request]
         if request is ServiceAction.NEW_LIVE_SCENE:
             try:
                 return f"Neue Live-Szene „{self._new_live_scene()}“ gestartet"
@@ -614,7 +468,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         It captures at the interval of the live scene it replaces, else at
         the default.
         """
-        confirmed = clock_confirmed(
+        confirmed = status_clock_confirmed(
             self._catalog.recorder_status, self._status_age_s()
         )
         title = live_title(
@@ -652,7 +506,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         """System status for the service screen (E6), in German; with
         the outcome of an action of this service session."""
         try:
-            free_text = _gigabytes(shutil.disk_usage(self._data_dir).free)
+            free_text = gigabytes(shutil.disk_usage(self._data_dir).free)
         except OSError:
             free_text = UNKNOWN
         status = self._catalog.recorder_status
@@ -661,7 +515,9 @@ class Player:  # pylint: disable=too-many-instance-attributes
             f"Version {self._version}",
             f"Frei: {free_text}",
             f"Verlorene Frames: {self.lost_frames.lost}",
-            clock_line(datetime.now(), clock_confirmed(status, status_age_s)),
+            clock_line(
+                datetime.now(), status_clock_confirmed(status, status_age_s)
+            ),
             network_line(network),
             *recorder_lines(status, status_age_s, self._catalog.live_age_s),
         )
@@ -675,99 +531,6 @@ class Player:  # pylint: disable=too-many-instance-attributes
             return time.time() - (self._data_dir / STATUS_FILE).stat().st_mtime
         except OSError:
             return None
-
-
-_ACTION_NAMES = {
-    ServiceAction.HOTSPOT_TOGGLE: "Hotspot an/aus",
-    ServiceAction.NEW_PASSWORD: "WLAN-Passwort neu",
-    ServiceAction.NEW_LIVE_SCENE: "Neue Live-Szene",
-}
-
-
-# A few missed rewrites, so a slow tick is not taken for a dead recorder.
-_STATUS_STALE_S = 3 * STATUS_REWRITE_S
-
-_RECORDER_STATES = {
-    "recording": "nimmt auf",
-    "paused": "pausiert",
-    "no_live_scene": "keine Live-Szene",
-    "disk_low": "pausiert, Speicher knapp",
-    "disk_error": "pausiert, freier Speicher unbekannt",
-    "camera_error": "Kamerafehler",
-    "write_error": "Schreibfehler",
-    "error": "Fehler",
-    "stopped": "beendet",
-}
-
-
-def recorder_lines(
-    status: dict[str, Any] | None,
-    status_age_s: float | None,
-    age_s: float | None,
-) -> tuple[str, ...]:
-    """The recorder's status for the service screen (E6), in German.
-
-    status is recorder-status.json, None if it is missing or unreadable,
-    status_age_s the age of that file; age_s is how long ago the live
-    scene's newest frame arrived.
-    """
-    if status is None:
-        return ("Recorder-Status fehlt",)
-    state, scene = status.get("state"), status.get("live_scene")
-    free, error = status.get("free_disk_mb"), status.get("last_error")
-    # A state of a newer recorder is shown as it is.
-    state_text = (
-        _RECORDER_STATES.get(state, state) if isinstance(state, str) else None
-    )
-    free_text = UNKNOWN
-    if isinstance(free, int) and not isinstance(free, bool):
-        free_text = _gigabytes(free * 2**20)
-    state_text = state_text or UNKNOWN
-    # A recorder that hangs or died leaves its last state in the file;
-    # only a clean exit says so itself.
-    if (
-        state != "stopped"
-        and status_age_s is not None
-        and status_age_s > _STATUS_STALE_S
-    ):
-        state_text = f"meldet sich nicht (zuletzt: {state_text})"
-    lines = [
-        f"Recorder: {state_text}",
-        f"Live-Szene: {scene if isinstance(scene, str) else UNKNOWN}",
-        f"Letzte Aufnahme: {UNKNOWN if age_s is None else ago_text(age_s)}",
-        f"Frei laut Recorder: {free_text}",
-    ]
-    if isinstance(error, str) and error:
-        lines.append(f"Letzter Fehler: {error}")
-    return tuple(lines)
-
-
-def clock_confirmed(
-    status: dict[str, Any] | None, status_age_s: float | None
-) -> bool:
-    """Whether the system clock is confirmed by network time now (L9).
-
-    The player has no check of its own: the recorder asks timedatectl,
-    with or without captures, and writes the answer as clock_confirmed.
-    Only a fresh status counts, so after a reboot without a running
-    recorder the old file does not vouch for a clock that may be wrong.
-    """
-    return (
-        status is not None
-        and status.get("clock_confirmed") is True
-        and status_age_s is not None
-        and status_age_s <= _STATUS_STALE_S
-    )
-
-
-def clock_line(now: datetime, confirmed: bool) -> str:
-    """The time entry of the status line (E6)."""
-    state = "bestätigt" if confirmed else "unbestätigt"
-    return f"Uhrzeit: {now:%d.%m.%Y %H:%M}, {state}"
-
-
-def _gigabytes(size: int) -> str:
-    return f"{size / 1e9:.1f} GB".replace(".", ",")
 
 
 def write_heartbeat(
@@ -793,35 +556,6 @@ def write_heartbeat(
     tmp.replace(path)
 
 
-def network_address() -> str | None:
-    """The first non-loopback IPv4 address, None without one.
-
-    Connecting a UDP socket only picks the route and source address;
-    nothing is sent.
-    """
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.connect(("192.0.2.1", 9))  # TEST-NET-1, never reached
-            address = probe.getsockname()[0]
-    except OSError:
-        return None
-    if address.startswith("127.") or address == "0.0.0.0":
-        return None
-    return address
-
-
-def percentiles(values: Sequence[float]) -> tuple[float, float]:
-    """p50 and p99 of values; zeros for none."""
-    if not values:
-        return 0.0, 0.0
-    ordered = sorted(values)
-
-    def at(q: float) -> float:
-        return ordered[min(len(ordered) - 1, int(q * len(ordered)))]
-
-    return at(0.5), at(0.99)
-
-
 def frame_oriented_size(display: DisplayConfig) -> tuple[int, int]:
     """The screen's size turned into a recorded frame's own orientation."""
     width, height = display.size
@@ -831,7 +565,7 @@ def frame_oriented_size(display: DisplayConfig) -> tuple[int, int]:
 
 
 # zm installs the package editable, so its checkout is the code running.
-PACKAGE_DIR = Path(__file__).parent
+PACKAGE_DIR = Path(__file__).parents[1]
 
 
 def running_commit() -> str:
@@ -853,53 +587,3 @@ def _version() -> str:
         return metadata.version("zeitmaschine")
     except metadata.PackageNotFoundError:
         return "unbekannt"
-
-
-class _Timing:  # pylint: disable=too-few-public-methods
-    """Frame intervals, lost frames and loader numbers, logged every
-    STATS_PERIOD_S."""
-
-    def __init__(
-        self, loader: FrameLoader, lost_frames: LostFrames, now: float
-    ) -> None:
-        self._loader = loader
-        self._lost_frames = lost_frames
-        self._since = now
-        self._last: float | None = None
-        self._intervals: list[float] = []
-        self._base = loader.stats()
-        # Lost frames and start-up refreshes at the last log.
-        self._base_counts = (0, 0)
-
-    def presented(self, now: float) -> None:
-        """A frame went to the screen at now."""
-        if self._last is not None:
-            self._intervals.append(now - self._last)
-        self._last = now
-        if now - self._since >= STATS_PERIOD_S:
-            self._log(now)
-
-    def _log(self, now: float) -> None:
-        stats, base = self._loader.stats(), self._base
-        lost, startup = self._lost_frames.lost, self._lost_frames.startup
-        base_lost, base_startup = self._base_counts
-        p50, p99 = percentiles(self._intervals)
-        logger.info(
-            "last %.0f s: frame interval p50 %.1f ms p99 %.1f ms; %d frames"
-            " shown, %d lost at 1x, %d start-up refreshes, lag p50 %.1f p99"
-            " %.1f refreshes; %d decodes, p50 %.1f ms p99 %.1f ms; %d errors",
-            now - self._since,
-            p50 * 1e3,
-            p99 * 1e3,
-            stats.shown - base.shown,
-            lost - base_lost,
-            startup - base_startup,
-            stats.lag_p50,
-            stats.lag_p99,
-            stats.decodes - base.decodes,
-            stats.decode_p50_s * 1e3,
-            stats.decode_p99_s * 1e3,
-            stats.errors - base.errors,
-        )
-        self._since, self._intervals, self._base = now, [], stats
-        self._base_counts = (lost, startup)

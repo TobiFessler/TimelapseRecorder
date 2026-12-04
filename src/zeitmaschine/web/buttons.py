@@ -20,7 +20,7 @@ from typing import Literal, cast
 
 from pydantic import BaseModel, Field
 
-from zeitmaschine.events import Button
+from zeitmaschine.core.events import Button
 
 logger = logging.getLogger(__name__)
 

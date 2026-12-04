@@ -28,8 +28,8 @@ from starlette.exceptions import HTTPException
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from zeitmaschine.config import Config
-from zeitmaschine.scenes import Catalog
+from zeitmaschine.core.config import Config
+from zeitmaschine.core.scenes.catalog import Catalog
 from zeitmaschine.web import camera, captive, events, recording, scenes, status
 from zeitmaschine.web import system as system_api
 from zeitmaschine.web.buttons import BOOT_CONFIG

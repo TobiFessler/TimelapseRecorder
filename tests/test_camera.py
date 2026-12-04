@@ -6,9 +6,13 @@ import cv2
 import numpy as np
 import pytest
 
-from zeitmaschine import camera
-from zeitmaschine.camera import CameraError, OpenCvCamera, choose_backend
-from zeitmaschine.config import CameraSettings
+from zeitmaschine.core.config import CameraSettings
+from zeitmaschine.recorder import camera
+from zeitmaschine.recorder.camera import (
+    CameraError,
+    OpenCvCamera,
+    choose_backend,
+)
 
 MJPG = cv2.VideoWriter.fourcc(*"MJPG")
 
@@ -121,6 +125,8 @@ def test_a_v4l2_format_other_than_mjpg_is_logged(monkeypatch, caplog):
     yuyv = cv2.VideoWriter.fourcc(*"YUYV")
     cam = opencv_camera(monkeypatch, FakeCapture(fourcc=yuyv))
 
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.camera"):
+    with caplog.at_level(
+        logging.WARNING, logger="zeitmaschine.recorder.camera"
+    ):
         cam.open()
     assert "'YUYV', not MJPG" in caplog.text

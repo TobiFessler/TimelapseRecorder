@@ -19,45 +19,45 @@ import numpy as np
 import pytest
 import simplejpeg
 
-from zeitmaschine import recorder, scenes
 from zeitmaschine.__main__ import main
-from zeitmaschine.camera import FakeCamera
-from zeitmaschine.config import Config
-from zeitmaschine.recorder import (
-    CLOCK_CHECK_S,
-    IDLE_RECHECK_S,
-    META_LOCK,
-    PREVIEW_WINDOW_S,
-    RECORDER_LOCK,
-    STATUS_FILE,
-    STATUS_REWRITE_S,
-    TIMEDATECTL_TIMEOUT_S,
-    Recorder,
-    clock_confirmed,
-    lock_file,
-    new_scene,
-    read_last_stamp,
-    record,
-    serve,
-)
-from zeitmaschine.recording_clock import MIN_RESTART_STEP_S
-from zeitmaschine.scenes import (
+from zeitmaschine.core.config import Config
+from zeitmaschine.core.scenes import edit
+from zeitmaschine.core.scenes.catalog import Catalog
+from zeitmaschine.core.scenes.edit import new_scene, pause_live
+from zeitmaschine.core.scenes.format import (
     FRAMES_FILE,
+    META_LOCK,
     PREVIEW_FILE,
     PREVIEW_REQUEST_FILE,
     SCENE_FILE,
     SCENES_DIR,
-    Catalog,
+    STATUS_FILE,
+    STATUS_REWRITE_S,
     SceneError,
     SceneMeta,
+    lock_file,
 )
-from zeitmaschine.scenes import next_index as next_free_index
-from zeitmaschine.scenes import (
-    pause_live,
+from zeitmaschine.core.scenes.format import next_index as next_free_index
+from zeitmaschine.core.scenes.format import (
     read_scene_meta,
     slugify,
     write_scene_meta,
 )
+from zeitmaschine.recorder import recorder
+from zeitmaschine.recorder.camera import FakeCamera
+from zeitmaschine.recorder.recorder import (
+    CLOCK_CHECK_S,
+    IDLE_RECHECK_S,
+    PREVIEW_WINDOW_S,
+    RECORDER_LOCK,
+    TIMEDATECTL_TIMEOUT_S,
+    Recorder,
+    clock_confirmed,
+    read_last_stamp,
+    record,
+    serve,
+)
+from zeitmaschine.recorder.recording_clock import MIN_RESTART_STEP_S
 
 MB = 1024 * 1024
 START = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=2)))
@@ -147,7 +147,7 @@ def test_l1_a_crash_during_scene_new_never_leaves_two_live_scenes(
     tmp_path, monkeypatch, crash_at
 ):
     new_scene(tmp_path, "Alt")
-    real_write = scenes.write_scene_meta
+    real_write = edit.write_scene_meta
     writes = []
 
     def crashing_write(scene_dir, scene_meta):
@@ -156,8 +156,10 @@ def test_l1_a_crash_during_scene_new_never_leaves_two_live_scenes(
             raise Crash
         real_write(scene_dir, scene_meta)
 
-    # The new scene, the old one ended by scenes.end_live(), the new live.
-    monkeypatch.setattr("zeitmaschine.scenes.write_scene_meta", crashing_write)
+    # The new scene, the old one ended by edit.end_live(), the new live.
+    monkeypatch.setattr(
+        "zeitmaschine.core.scenes.edit.write_scene_meta", crashing_write
+    )
     with pytest.raises(Crash):
         new_scene(tmp_path, "Neu")
 
@@ -339,7 +341,9 @@ def test_without_a_live_scene_the_recorder_idles_and_logs_once(
 ):
     rec = Recorder(tmp_path, FakeCamera(), machine=machine)
 
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.recorder"):
+    with caplog.at_level(
+        logging.WARNING, logger="zeitmaschine.recorder.recorder"
+    ):
         assert tick_and_wait(rec, machine, 3) == [IDLE_RECHECK_S] * 3
     assert status(tmp_path)["state"] == "no_live_scene"
     assert len([r for r in caplog.records if "no live scene" in r.message]) == 1
@@ -422,7 +426,7 @@ def test_p7_a_crash_at_any_write_stage_leaves_a_scene_that_loads_and_continues( 
         with pytest.raises(Crash):
             rec.tick()
 
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.scenes"):
+    with caplog.at_level(logging.WARNING, logger="zeitmaschine.core.scenes"):
         loaded = frames(tmp_path, scene)
     assert len(loaded) == lines_left
     assert not caplog.records
@@ -469,7 +473,9 @@ def test_a_second_recorder_on_the_same_data_dir_refuses_to_start(
     monkeypatch.setattr(recorder, "serve", lambda rec: started.append(rec) or 0)
 
     with lock_file(tmp_path / RECORDER_LOCK):
-        with caplog.at_level(logging.ERROR, logger="zeitmaschine.recorder"):
+        with caplog.at_level(
+            logging.ERROR, logger="zeitmaschine.recorder.recorder"
+        ):
             assert record(Config(tmp_path)) == 1
     assert not started
     assert RECORDER_LOCK in caplog.text
@@ -486,7 +492,9 @@ def test_recorder_lock_errors_end_record_with_one_line(
 
     monkeypatch.setattr(fcntl, "flock", no_locks)
 
-    with caplog.at_level(logging.ERROR, logger="zeitmaschine.recorder"):
+    with caplog.at_level(
+        logging.ERROR, logger="zeitmaschine.recorder.recorder"
+    ):
         assert record(Config(tmp_path)) == 1
     [line] = caplog.messages
     assert RECORDER_LOCK in line and "No locks available" in line
@@ -542,7 +550,9 @@ def test_capture_pauses_below_the_free_space_threshold_and_resumes_above(
     rec = Recorder(tmp_path, FakeCamera(), min_free_mb=500, machine=machine)
     machine.free = 400 * MB
 
-    with caplog.at_level(logging.ERROR, logger="zeitmaschine.recorder"):
+    with caplog.at_level(
+        logging.ERROR, logger="zeitmaschine.recorder.recorder"
+    ):
         tick_and_wait(rec, machine, 3)
     assert frames(tmp_path, scene) == []
     assert len(caplog.records) == 1
@@ -653,7 +663,9 @@ def test_the_recorder_survives_an_error_logs_it_once_and_recovers(
     machine.advance(10)
     fault(machine, camera)
 
-    with caplog.at_level(logging.ERROR, logger="zeitmaschine.recorder"):
+    with caplog.at_level(
+        logging.ERROR, logger="zeitmaschine.recorder.recorder"
+    ):
         tick_and_wait(rec, machine, 3)
     assert status(tmp_path)["state"] == state
     assert len(caplog.records) == 1
@@ -673,7 +685,9 @@ def test_an_interval_outside_one_second_to_one_day_is_clamped_with_a_warning(
     new_scene(tmp_path, "Szene", interval_s=interval)
     rec = Recorder(tmp_path, FakeCamera(), machine=machine)
 
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.recorder"):
+    with caplog.at_level(
+        logging.WARNING, logger="zeitmaschine.recorder.recorder"
+    ):
         assert tick_and_wait(rec, machine, 2) == [used, used]
     assert status(tmp_path)["interval_s"] == used
     assert len([r for r in caplog.records if "outside" in r.message]) == 1
@@ -1018,7 +1032,9 @@ def test_l8_unusable_last_stamp_counts_on_the_least_step(
         # Confirmed, but out of range in UTC: next_stamp cannot use it.
         file.write("0,000000.jpg,5.0,0001-01-01T00:00:00+01:00,1,0\n")
 
-    with caplog.at_level(logging.ERROR, logger="zeitmaschine.recorder"):
+    with caplog.at_level(
+        logging.ERROR, logger="zeitmaschine.recorder.recorder"
+    ):
         Recorder(tmp_path, FakeCamera(), machine=machine).tick()
 
     frame = frames(tmp_path, scene)[-1]
@@ -1042,7 +1058,9 @@ def test_l8_naive_start_wall_is_ignored_with_a_log_line(
     machine.confirmed = True
     machine.advance(1000)
 
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.recorder"):
+    with caplog.at_level(
+        logging.WARNING, logger="zeitmaschine.recorder.recorder"
+    ):
         Recorder(tmp_path, FakeCamera(), machine=machine).tick()
 
     # Without a usable start the restart counts on the least step (L8).
@@ -1613,7 +1631,9 @@ def test_l10_a_bad_paused_value_is_ignored_with_a_warning(
     toml.write_text(toml.read_text() + f"paused = {value}\n")
     rec = Recorder(tmp_path, FakeCamera(), machine=machine)
 
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.scenes"):
+    with caplog.at_level(
+        logging.WARNING, logger="zeitmaschine.core.scenes.format"
+    ):
         tick_and_wait(rec, machine, 2)
 
     assert any("paused ignored" in r.message for r in caplog.records)

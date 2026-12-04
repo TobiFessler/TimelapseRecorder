@@ -14,7 +14,8 @@ from pathlib import Path
 
 import simplejpeg
 
-from zeitmaschine.scenes import (
+from zeitmaschine.core.scenes.catalog import Scene, load_scene
+from zeitmaschine.core.scenes.format import (
     DEFAULT_INTERVAL_S,
     FRAMES_FILE,
     META_LOCK,
@@ -22,12 +23,10 @@ from zeitmaschine.scenes import (
     SCENES_DIR,
     VERSION_FILE,
     FrameEntry,
-    Scene,
     SceneMeta,
     append_frame,
     create_frames_file,
     fsync_dir,
-    load_scene,
     lock_file,
     next_index,
     read_scene_meta,

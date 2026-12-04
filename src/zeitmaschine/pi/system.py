@@ -10,9 +10,10 @@ can only go on as before.
 import functools
 import logging
 import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
 
-from zeitmaschine.app import Actions
-from zeitmaschine.network import Wlan
+from zeitmaschine.pi.network import NetworkState, Wlan, network_address
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +21,47 @@ DESKTOP_UNIT = "zeitmaschine-desktop.service"
 FESTIVAL_UNIT = "zeitmaschine-festival.service"
 # Starting a oneshot unit only queues the switch; it returns at once.
 _TIMEOUT_S = 30.0
+
+
+@dataclass(frozen=True)
+class Actions:
+    """What the player asks of the system (E6, E7, E8).
+
+    switch_to_desktop, shutdown and reboot run once the player has closed
+    its window. toggle_hotspot and new_wlan_password run in the action
+    thread and may block; they return whether they worked. network_state
+    is read in the player's background thread every CATALOG_REFRESH_S
+    while the service mode is open or opening, and never raises: what it
+    cannot read is None or NetworkMode.UNKNOWN. linux_actions() are the
+    Pi's; log_only_actions(), for the Mac and tests, only log.
+    """
+
+    switch_to_desktop: Callable[[], None]
+    shutdown: Callable[[], None]
+    reboot: Callable[[], None]
+    toggle_hotspot: Callable[[], bool]
+    new_wlan_password: Callable[[], bool]
+    network_state: Callable[[], NetworkState]
+
+
+def log_only_actions() -> Actions:
+    """Actions that only log, for the Mac; the network is unknown."""
+    return Actions(
+        switch_to_desktop=_log_only("desktop (E7)"),
+        shutdown=_log_only("shutdown (E6)"),
+        reboot=_log_only("reboot (E6)"),
+        toggle_hotspot=_log_only("hotspot on/off (E8)"),
+        new_wlan_password=_log_only("new WLAN password (E8)"),
+        network_state=lambda: NetworkState(address=network_address()),
+    )
+
+
+def _log_only(what: str) -> Callable[[], bool]:
+    def act() -> bool:
+        logger.info("%s requested, only logged here", what)
+        return True
+
+    return act
 
 
 def start_desktop() -> bool:

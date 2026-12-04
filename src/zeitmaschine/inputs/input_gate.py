@@ -8,8 +8,8 @@ director.
 import logging
 from collections.abc import Iterable
 
-from zeitmaschine.events import Button, ButtonEvent, RawEvent
-from zeitmaschine.params import Params
+from zeitmaschine.core.events import Button, ButtonEvent, RawEvent
+from zeitmaschine.core.params import Params
 
 logger = logging.getLogger(__name__)
 

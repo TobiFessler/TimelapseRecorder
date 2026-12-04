@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from zeitmaschine import system
+from zeitmaschine.pi import system
 
 
 @pytest.fixture(name="systemctl")
@@ -86,7 +86,7 @@ def test_e6_e7_a_failed_action_is_logged_not_raised(
 ):
     systemctl.result = result
 
-    with caplog.at_level(logging.ERROR, logger="zeitmaschine.system"):
+    with caplog.at_level(logging.ERROR, logger="zeitmaschine.pi.system"):
         assert system.start_desktop() is False
 
     assert logged in caplog.text

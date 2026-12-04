@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
-from zeitmaschine.scenes import Catalog
+from zeitmaschine.core.scenes.catalog import Catalog
 from zeitmaschine.web.scenes import SceneSummary, scene_summaries
 from zeitmaschine.web.status import StatusReader, SystemStatus
 from zeitmaschine.web.status import read_system as probe_system

@@ -16,23 +16,16 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from zeitmaschine.app import (
-    LostFrames,
-    Player,
-    Refresh,
-    SceneCatalog,
-    frame_oriented_size,
-    log_only_actions,
-    percentiles,
-)
-from zeitmaschine.config import Config
-from zeitmaschine.director import FrameTime, SceneInfo
-from zeitmaschine.events import Button, RawEvent
-from zeitmaschine.frames import jpeg_decoder
-from zeitmaschine.inputs import KeyboardSource
-from zeitmaschine.params import Params
-from zeitmaschine.renderer import DisplayConfig
-from zeitmaschine.scenes import Scene
+from zeitmaschine.core.config import Config
+from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.core.params import Params
+from zeitmaschine.core.scenes.catalog import FrameTime, Scene, SceneInfo
+from zeitmaschine.inputs.keyboard import KeyboardSource
+from zeitmaschine.pi.system import log_only_actions
+from zeitmaschine.player.app import Player, SceneCatalog, frame_oriented_size
+from zeitmaschine.player.frames import jpeg_decoder
+from zeitmaschine.player.renderer import DisplayConfig
+from zeitmaschine.player.timing import LostFrames, Refresh, percentiles
 
 _P2_GIVE_UP = 10
 

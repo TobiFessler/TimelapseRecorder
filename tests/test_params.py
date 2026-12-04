@@ -2,7 +2,7 @@
 
 import pytest
 
-from zeitmaschine.params import Params
+from zeitmaschine.core.params import Params
 
 SPEC_DEFAULTS = [
     ("grund_fps", 30),

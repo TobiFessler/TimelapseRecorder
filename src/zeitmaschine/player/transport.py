@@ -7,7 +7,7 @@ import enum
 import math
 from dataclasses import dataclass
 
-from zeitmaschine.params import Params
+from zeitmaschine.core.params import Params
 
 # While riding, the position moves in steps of at most this many seconds, so
 # a bound is flashed close to when it was hit, and a backward coast that

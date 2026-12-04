@@ -1,8 +1,8 @@
 # Zeitmaschine data format
 
 The on-disk contract between the player, the recorder and the migrations.
-`src/zeitmaschine/scenes.py` is the only code that reads or writes it; use
-its writers instead of writing files by hand. Format version: **1**.
+`src/zeitmaschine/core/scenes/` is the only code that reads or writes it;
+use its writers instead of writing files by hand. Format version: **1**.
 
 The data must survive power cuts and code updates, so the format is plain
 text, append-only where it grows, and tolerant of a half-written last line.
@@ -98,7 +98,7 @@ the `index` column.
 
 ## Write order
 
-All writes go through `scenes.py`:
+All writes go through `core/scenes/`:
 
 - `scene.toml` and `VERSION` are replaced atomically: write a uniquely
   named temp file in the same folder, flush, fsync, rename over the target,
@@ -128,8 +128,8 @@ All writes go through `scenes.py`:
 - Every read-modify-write of a `scene.toml` holds the lock file
   `<data_dir>/.meta.lock` (`flock`) and reads the file again inside it, so
   the recorder and the web service, separate processes, never write back
-  an old copy over each other's change. The writers in `scenes.py` and
-  `recorder.py`:
+  an old copy over each other's change. The writers in `core/scenes/edit.py`
+  and `recorder/recorder.py`:
 
   | Writer | Caller | Writes |
   | ------ | ------ | ------ |

@@ -3,8 +3,8 @@
 import pytest
 
 from zeitmaschine.__main__ import main
-from zeitmaschine.migrations import FIRST_VERSION, MIGRATIONS, migrate
-from zeitmaschine.scenes import FORMAT_VERSION, VERSION_FILE
+from zeitmaschine.core.migrations import FIRST_VERSION, MIGRATIONS, migrate
+from zeitmaschine.core.scenes.format import FORMAT_VERSION, VERSION_FILE
 
 
 def version(data_dir):

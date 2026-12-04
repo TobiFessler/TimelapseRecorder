@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import simplejpeg
 
-from zeitmaschine.scenes import (
+from zeitmaschine.core.scenes.format import (
     SCENES_DIR,
     VERSION_FILE,
     FrameEntry,

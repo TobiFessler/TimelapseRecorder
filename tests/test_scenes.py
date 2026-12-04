@@ -15,38 +15,44 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from zeitmaschine import recorder, scenes
-from zeitmaschine.camera import FakeCamera
-from zeitmaschine.director import FrameTime
-from zeitmaschine.recorder import Machine, Recorder
-from zeitmaschine.scenes import (
+from zeitmaschine.core.scenes import edit
+from zeitmaschine.core.scenes.catalog import (
+    Catalog,
+    FrameTime,
+    Scene,
+    load_scene,
+)
+from zeitmaschine.core.scenes.edit import (
+    catalog_order,
+    live_scenes,
+    new_scene,
+    pause_live,
+    retime_live,
+    set_scene_order,
+    stop_live,
+    update_scene_meta,
+)
+from zeitmaschine.core.scenes.format import (
     FRAMES_FILE,
     META_LOCK,
     SCENE_FILE,
     SCENES_DIR,
     VERSION_FILE,
-    Catalog,
     Crop,
     FrameEntry,
     SceneError,
     SceneMeta,
     append_frame,
-    catalog_order,
     create_frames_file,
-    live_scenes,
-    load_scene,
     lock_file,
-    new_scene,
     next_index,
-    pause_live,
     read_scene_meta,
-    retime_live,
-    set_scene_order,
-    stop_live,
-    update_scene_meta,
     write_data_version,
     write_scene_meta,
 )
+from zeitmaschine.recorder import recorder
+from zeitmaschine.recorder.camera import FakeCamera
+from zeitmaschine.recorder.recorder import Machine, Recorder
 
 CET = timezone(timedelta(hours=1))
 START = datetime(2026, 7, 1, 12, 0, tzinfo=CET)
@@ -762,9 +768,7 @@ def test_web_update_and_recorder_start_wall_lose_neither_change(
         update_scene_meta(scene_dir, title="Neu")
 
     # The first writer starts the other one just before it writes.
-    module, racer = (
-        (recorder, web) if first == "recorder" else (scenes, rec.tick)
-    )
+    module, racer = (recorder, web) if first == "recorder" else (edit, rec.tick)
     real_write = module.write_scene_meta
     racers = []
 
@@ -1068,7 +1072,7 @@ def test_l11_new_scene_and_stop_take_the_meta_lock_once(
 
         return lock
 
-    monkeypatch.setattr(scenes, "lock_file", counted(scenes.lock_file))
+    monkeypatch.setattr(edit, "lock_file", counted(edit.lock_file))
     end(data_dir)
 
     assert locks == [data_dir / META_LOCK]
@@ -1175,7 +1179,9 @@ def test_l11_a_scene_that_cannot_be_placed_does_not_stop_the_ending(
             pytest.skip("root writes into a read-only folder")
         b_dir.chmod(0o555)
     try:
-        with caplog.at_level(logging.WARNING, logger="zeitmaschine.scenes"):
+        with caplog.at_level(
+            logging.WARNING, logger="zeitmaschine.core.scenes.edit"
+        ):
             new = end(data_dir, listed)
     finally:
         if b_dir.exists():
@@ -1213,7 +1219,7 @@ def test_l11_a_crash_at_any_write_of_an_ending_leaves_one_live_and_an_order(
     data_dir, monkeypatch, end, crash_at, orders
 ):
     listed = ordered_scenes(data_dir, orders)
-    real_write = scenes.write_scene_meta
+    real_write = edit.write_scene_meta
     writes = []
 
     def crashing_write(scene_dir, scene_meta):
@@ -1222,7 +1228,7 @@ def test_l11_a_crash_at_any_write_of_an_ending_leaves_one_live_and_an_order(
             raise Crash
         real_write(scene_dir, scene_meta)
 
-    monkeypatch.setattr(scenes, "write_scene_meta", crashing_write)
+    monkeypatch.setattr(edit, "write_scene_meta", crashing_write)
     with pytest.raises(Crash):
         end(data_dir, listed)
 
@@ -1330,5 +1336,5 @@ def test_catalog_order_is_the_catalogs_without_reading_every_frame(
     def no_full_read(*_):
         raise AssertionError("a scene read in full")
 
-    monkeypatch.setattr(scenes.Scene, "_read_lines", no_full_read)
+    monkeypatch.setattr(Scene, "_read_lines", no_full_read)
     assert catalog_order(data_dir) == expected

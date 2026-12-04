@@ -24,15 +24,17 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
-from zeitmaschine.scenes import (
-    MAX_INTERVAL_S,
-    MIN_INTERVAL_S,
+from zeitmaschine.core.scenes.edit import (
     NotRecording,
-    SceneError,
     new_scene,
     pause_live,
     retime_live,
     stop_live,
+)
+from zeitmaschine.core.scenes.format import (
+    MAX_INTERVAL_S,
+    MIN_INTERVAL_S,
+    SceneError,
 )
 
 logger = logging.getLogger(__name__)

@@ -3,7 +3,7 @@
 import pygame
 import pytest
 
-from zeitmaschine.config import (
+from zeitmaschine.core.config import (
     CONFIG_FILE,
     CameraSettings,
     Config,
@@ -11,8 +11,8 @@ from zeitmaschine.config import (
     WebSettings,
     load_config,
 )
-from zeitmaschine.events import Button
-from zeitmaschine.params import Params
+from zeitmaschine.core.events import Button
+from zeitmaschine.core.params import Params
 
 
 def write_config(data_dir, text):

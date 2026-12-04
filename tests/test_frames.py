@@ -15,9 +15,9 @@ import simplejpeg
 from hypothesis import given
 from hypothesis import strategies as st
 
-from zeitmaschine import frames
-from zeitmaschine.frames import FrameLoader, jpeg_decoder
-from zeitmaschine.transport import Direction
+from zeitmaschine.player import frames
+from zeitmaschine.player.frames import FrameLoader, jpeg_decoder
+from zeitmaschine.player.transport import Direction
 
 FWD = Direction.FORWARD
 BWD = Direction.BACKWARD
@@ -325,7 +325,7 @@ def test_broken_frame_is_logged_once_counted_and_not_retried(
     damage(frames_dir / "a" / "5.jpg")
     decoder = FakeDecoder()
     loader = new_loader(decoder)
-    with caplog.at_level(logging.WARNING, logger="zeitmaschine.frames"):
+    with caplog.at_level(logging.WARNING, logger="zeitmaschine.player.frames"):
         loader.want("a", 5, FWD, 1, FRAMES)
         wait_until(lambda: loader.stats().errors == 1)
         wait_for_decodes(loader, 1)

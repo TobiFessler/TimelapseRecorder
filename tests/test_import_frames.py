@@ -8,19 +8,18 @@ import numpy as np
 import pytest
 import simplejpeg
 
-from zeitmaschine import import_frames as importer
 from zeitmaschine.__main__ import main
-from zeitmaschine.import_frames import import_frames
-from zeitmaschine.recorder import new_scene
-from zeitmaschine.scenes import (
+from zeitmaschine.core.scenes.catalog import Catalog, load_scene
+from zeitmaschine.core.scenes.edit import new_scene
+from zeitmaschine.core.scenes.format import (
     FRAMES_FILE,
     SCENE_FILE,
     SCENES_DIR,
     VERSION_FILE,
-    Catalog,
-    load_scene,
     read_scene_meta,
 )
+from zeitmaschine.importers import import_frames as importer
+from zeitmaschine.importers.import_frames import import_frames
 
 
 class Crash(BaseException):

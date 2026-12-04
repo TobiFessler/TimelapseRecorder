@@ -5,20 +5,30 @@ Covers preview, playback, visitor and attract mode, the live scene and the
 service mode (spec S1-S10, L1-L7, A1-A4, E1, E6-E8, O1-O7, Z14, Z15).
 """
 
-import enum
 import logging
 import math
 from collections import deque
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from datetime import datetime
 from typing import Protocol
 
-from zeitmaschine.events import Button, ButtonEvent
-from zeitmaschine.input_gate import InputGate
-from zeitmaschine.params import Params
-from zeitmaschine.transport import Direction, Transport
-from zeitmaschine.view import (
+from zeitmaschine.core.events import Button, ButtonEvent
+from zeitmaschine.core.params import Params
+from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
+from zeitmaschine.inputs.input_gate import InputGate
+from zeitmaschine.player.service_menu import (
+    CANCEL,
+    DIALOG_BUTTONS,
+    KEY_NAMES,
+    KEY_TEST_IDLE,
+    KEY_TEST_SHOWN,
+    MENU,
+    MENU_LABELS,
+    YES,
+    Entry,
+    ServiceAction,
+)
+from zeitmaschine.player.transport import Direction, Transport
+from zeitmaschine.player.view import (
     NOW_LABEL,
     Overlay,
     PreviewCard,
@@ -48,10 +58,6 @@ BUMP_FLASH = 0.3
 SERVICE_TIMEOUT = 30.0
 # The hold that opens the service mode shows its progress from here (E6).
 SERVICE_PROGRESS_DELAY = 1.0
-# The key test closes after this long without a press (E6).
-KEY_TEST_IDLE = 5.0
-# How many of the last key names the key test keeps.
-KEY_TEST_SHOWN = 5
 
 # The transport is stepped this far past the predicted end of a scene, so
 # rounding cannot leave it a hair short of the last frame.
@@ -63,113 +69,6 @@ _DIRECTIONS = {
 }
 _SCENE_STEPS = {Button.PREV: -1, Button.NEXT: 1}
 _MENU_STEPS = {Button.BACK: -1, Button.FORWARD: 1}
-
-
-class ServiceAction(enum.Enum):
-    """What the service mode asks of the app (E6, E7, E8)."""
-
-    AIM_START = enum.auto()
-    AIM_STOP = enum.auto()
-    HOTSPOT_TOGGLE = enum.auto()
-    NEW_PASSWORD = enum.auto()
-    NEW_LIVE_SCENE = enum.auto()
-    REBOOT = enum.auto()
-    SHUTDOWN = enum.auto()
-    DESKTOP = enum.auto()
-
-
-@dataclass(frozen=True)
-class _Entry:
-    """A menu entry: a page it opens, or an action it asks question for."""
-
-    label: str
-    page: ServicePage | None = None
-    action: ServiceAction | None = None
-    question: str = ""
-
-
-# The texts of the service mode (E6, E8), the menu in the spec's order.
-_MENU = (
-    _Entry("Kamera ausrichten", page=ServicePage.AIM),
-    _Entry("WLAN", page=ServicePage.WLAN),
-    _Entry(
-        "Hotspot an/aus",
-        action=ServiceAction.HOTSPOT_TOGGLE,
-        question="Wirklich Hotspot umschalten?",
-    ),
-    _Entry(
-        "WLAN-Passwort neu",
-        action=ServiceAction.NEW_PASSWORD,
-        question="Wirklich neues WLAN-Passwort?",
-    ),
-    _Entry("Tastentest", page=ServicePage.KEY_TEST),
-    _Entry(
-        "Neue Live-Szene",
-        action=ServiceAction.NEW_LIVE_SCENE,
-        question="Wirklich neue Live-Szene starten?",
-    ),
-    _Entry(
-        "Pi neu starten",
-        action=ServiceAction.REBOOT,
-        question="Wirklich neu starten?",
-    ),
-    _Entry(
-        "Herunterfahren",
-        action=ServiceAction.SHUTDOWN,
-        question="Wirklich herunterfahren?",
-    ),
-    _Entry(
-        "Desktop",
-        action=ServiceAction.DESKTOP,
-        question="Wirklich zum Desktop wechseln?",
-    ),
-)
-_MENU_LABELS = tuple(entry.label for entry in _MENU)
-# "Abbrechen" comes first and is preselected.
-_DIALOG_BUTTONS = ("Abbrechen", "Ja")
-_CANCEL, _YES = 0, 1
-# The names of spec section 3.
-_KEY_NAMES = {
-    Button.BACK: "◀◀ Zurück",
-    Button.PLAY: "▶/❚❚ Play/Pause",
-    Button.FORWARD: "▶▶ Vor",
-    Button.PREV: "|◀ Vorherige",
-    Button.NEXT: "▶| Nächste",
-}
-
-
-@dataclass(frozen=True)
-class SceneInfo:  # pylint: disable=too-many-instance-attributes
-    """A scene as the catalog knows it.
-
-    live_fresh: the newest frame is younger than LIVE_FRISCH (L6).
-    real_duration_s: recorded time from first to last frame, None without
-    timestamps.
-    hidden: hidden in the web interface; the player never gets such a
-    scene (S11), only a catalog that includes hidden ones lists it.
-    """
-
-    id: str
-    title: str
-    description: str | None
-    frame_count: int
-    is_live: bool
-    live_fresh: bool
-    real_duration_s: float | None
-    hidden: bool = False
-
-
-@dataclass(frozen=True)
-class FrameTime:
-    """When a frame was recorded (O6, L9).
-
-    elapsed_s counts from the recording start; wall is local time and only
-    shown when wall_confirmed.
-    """
-
-    elapsed_s: float
-    wall: datetime | None
-    wall_confirmed: bool
 
 
 class Catalog(Protocol):
@@ -242,7 +141,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
         # Set while the service mode is open.
         self._service_last_press: float | None = None
         self._menu_index = 0
-        # Index into _DIALOG_BUTTONS while a dialog is open.
+        # Index into DIALOG_BUTTONS while a dialog is open.
         self._dialog_choice: int | None = None
         self._page: ServicePage | None = None
         self._key_names: deque[str] = deque(maxlen=KEY_TEST_SHOWN)
@@ -559,7 +458,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
         """E6: in the service mode no button reaches playback."""
         self._service_last_press = t
         if self._page is ServicePage.KEY_TEST:
-            self._key_names.append(_KEY_NAMES[button])
+            self._key_names.append(KEY_NAMES[button])
         elif button in _SCENE_STEPS and self._other_scene_key_down(button):
             pass  # S5: both scene keys together do what the first one did
         elif self._page is not None:
@@ -569,28 +468,28 @@ class Director:  # pylint: disable=too-many-instance-attributes
         elif button in _SCENE_STEPS:
             self._close_service(t, closing=button)
         elif button is Button.PLAY:
-            self._open_entry(_MENU[self._menu_index])
+            self._open_entry(MENU[self._menu_index])
         else:
             # The ends stop the selection: pressing on is a safe way to the
             # first or last entry.
             index = self._menu_index + _MENU_STEPS[button]
-            self._menu_index = min(max(index, 0), len(_MENU) - 1)
+            self._menu_index = min(max(index, 0), len(MENU) - 1)
 
     def _dialog_press(self, button: Button) -> None:
         if button is Button.PLAY:
-            if self._dialog_choice == _YES:
-                self._actions.append(_MENU[self._menu_index].action)
+            if self._dialog_choice == YES:
+                self._actions.append(MENU[self._menu_index].action)
             self._dialog_choice = None
         elif button in _SCENE_STEPS:
             self._dialog_choice = None
         else:
             # Abbrechen is on the left, Ja on the right; like the menu, the
             # choice stops at the ends.
-            self._dialog_choice = _CANCEL if button is Button.BACK else _YES
+            self._dialog_choice = CANCEL if button is Button.BACK else YES
 
-    def _open_entry(self, entry: _Entry) -> None:
+    def _open_entry(self, entry: Entry) -> None:
         if entry.action is not None:
-            self._dialog_choice = _CANCEL
+            self._dialog_choice = CANCEL
             return
         self._page = entry.page
         if entry.page is ServicePage.AIM:
@@ -731,13 +630,13 @@ class Director:  # pylint: disable=too-many-instance-attributes
         dialog = None
         if self._dialog_choice is not None:
             dialog = ServiceDialog(
-                question=_MENU[self._menu_index].question,
-                buttons=_DIALOG_BUTTONS,
+                question=MENU[self._menu_index].question,
+                buttons=DIALOG_BUTTONS,
                 selected=self._dialog_choice,
             )
         return ServiceView(
             lines=(count, *self._status_lines),
-            entries=_MENU_LABELS,
+            entries=MENU_LABELS,
             selected=self._menu_index,
             dialog=dialog,
             page=self._page,

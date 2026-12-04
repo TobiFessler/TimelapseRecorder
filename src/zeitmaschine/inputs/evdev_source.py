@@ -1,4 +1,4 @@
-"""Input sources: key edges from a device, mapped to the five buttons.
+"""The buttons on the Pi: the kernel's gpio-keys devices through evdev.
 
 A source has poll(now) for the raw events since the last call, and two
 flags that stay set once raised: desktop_requested (Esc, E7) and
@@ -6,28 +6,21 @@ quit_requested (the window was closed). initially_down() names the
 buttons already held at start, which the gate ignores until released (E4).
 close() releases the device once the player has closed.
 
-On the Pi the buttons come from the kernel's gpio-keys devices through
-evdev (EvdevSource); a real keyboard still works for maintenance.
+No pygame here: the watcher reads the buttons without a window.
 """
 
 import dataclasses
-import glob
 import logging
-import os
 import queue
 import re
 import select
-import sys
 import threading
 import time
 from collections.abc import Iterable, Mapping
 from types import ModuleType
 from typing import Any
 
-import pygame
-
-from zeitmaschine.config import Config
-from zeitmaschine.events import Button, RawEvent
+from zeitmaschine.core.events import Button, RawEvent
 
 logger = logging.getLogger(__name__)
 
@@ -42,45 +35,6 @@ _GPIO_KEYS = re.compile(r"gpio[-_]keys", re.IGNORECASE)
 # An event older than this by the wall clock means the wall clock was
 # stepped between the kernel's stamp and the read.
 _MAX_AGE_S = 1.0
-
-
-class KeyboardSource:
-    """Keys from pygame's event queue; call after the window exists.
-
-    pygame's key repeat stays off, so every event is a real edge.
-    """
-
-    def __init__(self, keys: Mapping[int, Button]) -> None:
-        self._keys = dict(keys)
-        self.desktop_requested = False
-        self.quit_requested = False
-
-    def initially_down(self) -> set[Button]:
-        """The mapped buttons whose keys are down now."""
-        # The key state only follows processed events; pump keeps them
-        # queued for poll.
-        pygame.event.pump()
-        pressed = pygame.key.get_pressed()
-        return {button for code, button in self._keys.items() if pressed[code]}
-
-    def poll(self, now: float) -> list[RawEvent]:
-        """The key edges since the last call, all stamped with now."""
-        events = []
-        # Drains the whole queue, so window events do not pile up.
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                self.quit_requested = True
-            elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-                self.desktop_requested = True
-            elif event.type in (pygame.KEYDOWN, pygame.KEYUP):
-                button = self._keys.get(event.key)
-                if button is not None:
-                    pressed = event.type == pygame.KEYDOWN
-                    events.append(RawEvent(button, pressed, False, now))
-        return events
-
-    def close(self) -> None:
-        """Nothing to release: the queue goes with the window."""
 
 
 def evdev_codes(key_names: Mapping[Button, str]) -> dict[int, Button]:
@@ -278,84 +232,6 @@ class EvdevSource:  # pylint: disable=too-many-instance-attributes
         self._events.put(
             RawEvent(button, event.value != 0, event.value == 2, t)
         )
-
-
-class ButtonsAndKeyboard:
-    """The gpio-keys buttons, plus a keyboard for maintenance.
-
-    Only the keyboard requests the desktop (Esc, E7) or quits.
-    """
-
-    def __init__(self, buttons: EvdevSource, keyboard: KeyboardSource):
-        self._buttons = buttons
-        self._keyboard = keyboard
-
-    @property
-    def desktop_requested(self) -> bool:
-        """Esc on the keyboard."""
-        return self._keyboard.desktop_requested
-
-    @property
-    def quit_requested(self) -> bool:
-        """The window was closed."""
-        return self._keyboard.quit_requested
-
-    def initially_down(self) -> set[Button]:
-        """Held on either device."""
-        return self._buttons.initially_down() | self._keyboard.initially_down()
-
-    def poll(self, now: float) -> list[RawEvent]:
-        """Buttons first: they are no later than now, the keys all at now."""
-        return self._buttons.poll(now) + self._keyboard.poll(now)
-
-    def close(self) -> None:
-        """Stop reading the buttons."""
-        self._buttons.close()
-
-
-def play_source(config: Config) -> KeyboardSource | ButtonsAndKeyboard:
-    """The keyboard, plus the gpio-keys buttons on Linux if there are any.
-
-    Raises ValueError for a [keys] name that has no evdev key.
-    """
-    keyboard = KeyboardSource(config.keys)
-    if sys.platform != "linux":
-        return keyboard
-    try:
-        codes = evdev_codes(config.key_names)
-    except ImportError as error:
-        # Raising would restart the service into a black screen forever.
-        logger.error(
-            "no gpio-keys buttons, only the keyboard: %s; install the Debian"
-            " package python3-evdev and make the venv with"
-            " --system-site-packages (zm install does both)",
-            error,
-        )
-        return keyboard
-    grab_warned: set[str] = set()
-    devices = find_gpio_keys(grab_warned)
-    if not devices:
-        # list_devices() leaves out every node the user cannot read and
-        # write, so without group input it finds nothing and says nothing.
-        nodes = glob.glob("/dev/input/event*")
-        no_access = nodes and not any(
-            os.access(node, os.R_OK | os.W_OK) for node in nodes
-        )
-        logger.warning(
-            "no gpio-keys device could be grabbed%s, buttons only from the"
-            " keyboard",
-            (
-                " (no /dev/input/event* is readable and writable: add the"
-                " user to group input, zm install does)"
-                if no_access
-                else ""
-            ),
-        )
-        return keyboard
-    logger.info("buttons from %s", ", ".join(d.path for d in devices))
-    return ButtonsAndKeyboard(
-        EvdevSource(codes, devices, grab_warned), keyboard
-    )
 
 
 def _monotonic(stamp: float, wall: float, mono: float) -> float:
