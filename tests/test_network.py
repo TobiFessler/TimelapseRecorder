@@ -214,6 +214,36 @@ def test_e8_network_state_reads_nmcli_at_most_every_cache_s(pi, monkeypatch):
     assert pi.nmcli_runs == 2 * reads
 
 
+def test_e8_a_failed_read_keeps_the_last_known_state_for_a_while(
+    pi, monkeypatch
+):
+    """A busy Pi: nmcli times out once; the hotspot entry stays put."""
+    now = [100.0]
+    monkeypatch.setattr(network.time, "monotonic", lambda: now[0])
+    actions = system.linux_actions()
+    pi.nmcli = HOTSPOT
+    assert actions.network_state().mode is NetworkMode.HOTSPOT
+
+    pi.nmcli = {"device": subprocess.TimeoutExpired("nmcli", 2)}
+    now[0] += network.CACHE_S
+    assert actions.network_state().mode is NetworkMode.HOTSPOT
+    now[0] += network.CACHE_S
+    assert actions.network_state().mode is NetworkMode.HOTSPOT
+    now[0] += network.CACHE_S
+    assert actions.network_state().mode is NetworkMode.UNKNOWN
+
+
+def test_e8_a_failed_read_right_after_a_switch_says_unknown(pi, monkeypatch):
+    monkeypatch.setattr(network.time, "monotonic", lambda: 100.0)
+    actions = system.linux_actions()
+    assert actions.network_state().mode is NetworkMode.CLIENT
+
+    actions.set_hotspot(True)
+    pi.nmcli = {"device": subprocess.TimeoutExpired("nmcli", 2)}
+
+    assert actions.network_state().mode is NetworkMode.UNKNOWN
+
+
 def test_e8_a_switch_shows_its_outcome_at_the_next_read(pi, monkeypatch):
     monkeypatch.setattr(network.time, "monotonic", lambda: 100.0)
     actions = system.linux_actions()

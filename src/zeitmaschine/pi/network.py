@@ -37,6 +37,9 @@ CACHE_S = 10.0
 # After a switch NetworkManager still joins a network and gets an address
 # for some seconds: meanwhile the view follows at every ask.
 SETTLING_S = 30.0
+# A read that fails (nmcli timed out on a busy Pi) keeps the last known
+# state this long, so the hotspot entry does not turn round for a moment.
+KEEP_KNOWN_S = 3 * CACHE_S
 
 
 class NetworkMode(enum.Enum):
@@ -135,6 +138,7 @@ class Wlan:
         self._start_unit = start_unit
         self._state: NetworkState | None = None
         self._read_at = 0.0
+        self._known_at = 0.0
         self._settling_until = 0.0
 
     def state(self) -> NetworkState:
@@ -146,6 +150,16 @@ class Wlan:
         cache_s = 0.0 if now < self._settling_until else CACHE_S
         if state is None or now - self._read_at >= cache_s:
             fresh = read_state()
+            if fresh.mode is not NetworkMode.UNKNOWN:
+                self._known_at = now
+            elif (
+                state is not None
+                and state.mode is not NetworkMode.UNKNOWN
+                and now - self._known_at < KEEP_KNOWN_S
+            ):
+                # Asked again after CACHE_S, like a good read.
+                self._read_at = now
+                return state
             if fresh != state:
                 # Fields by name: the state's repr holds the password.
                 logger.info(
