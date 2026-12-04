@@ -6,7 +6,6 @@ import {
   type SystemInfo,
   useGetSystemQuery,
 } from "@/shared/api/generated";
-import { BoardIllustration } from "./BoardIllustration";
 import { PinDiagram } from "./PinDiagram";
 import {
   KIND_STYLE,
@@ -31,19 +30,6 @@ export function GuidePage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Raspberry Pi 4B</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <BoardIllustration pins={pins} />
-          <p>
-            Pi so hinlegen, dass die USB-Buchsen zu dir zeigen; die Stiftleiste
-            ist dann rechts, Pin 1 oben links.
-          </p>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
           <CardTitle>Stiftleiste und Tasten</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -58,6 +44,14 @@ export function GuidePage() {
           )}
           <PinDiagram pins={pins} />
           <Legend />
+          <p>
+            Pi so hinlegen, dass die Stiftleiste rechts ist und die LAN-Buchse
+            zu dir zeigt.
+          </p>
+          <p>
+            Der Bildschirm kommt an HDMI 0: von den beiden Micro-HDMI-Buchsen an
+            der linken Kante die obere, direkt neben dem USB-C-Anschluss.
+          </p>
           {data && <ButtonTable buttons={buttons} />}
           <Wiring />
         </CardContent>

@@ -1,7 +1,7 @@
 import type { ButtonPin } from "@/shared/api/generated";
 
 /*
- * The Raspberry Pi 4B as the guide page draws it. Positions come from the
+ * The Raspberry Pi 4B as the guide page draws it behind the pin diagram. Positions come from the
  * official mechanical drawing (RP-008343) in its own orientation: board
  * landscape, GPIO header along the top edge, USB and LAN on the right,
  * millimetres from the bottom-left corner with y pointing up. The page
@@ -43,7 +43,7 @@ export const MOUNTING_HOLES = [
 ].map(([x, y]) => turn(centred(x, y, 0, 0)));
 
 // 2 × 20 pins at 2.54 mm, centred at x = 32.5, 3.5 mm in from the top edge.
-const PITCH = 2.54;
+export const PITCH = 2.54;
 const HEADER_CENTRE = { x: 32.5, y: 52.5 };
 const FIRST_PIN_X = HEADER_CENTRE.x - (19 * PITCH) / 2;
 
@@ -51,7 +51,7 @@ export const HEADER = turn(
   centred(HEADER_CENTRE.x, HEADER_CENTRE.y, 20 * PITCH, 2 * PITCH),
 );
 
-/** A connector on the board's edge, with its German label if it has one. */
+/** A connector on the board's edge; the label names it, it is not drawn. */
 export type Part = { box: Box; label?: string; kind: "port" | "connector" };
 
 // Port depths and the overhang past the edge are approximate; centres and
@@ -70,9 +70,6 @@ export const PARTS: Part[] = [
   { box: turn(centred(46.5, 12, 3, 20)), kind: "connector" },
   { box: turn(centred(4.5, 28, 3, 20)), kind: "connector" },
 ];
-
-/** On the underside at the left short edge: drawn dashed. */
-export const MICRO_SD = turn(centred(3.5, 28, 15, 12));
 
 export const CHIPS = [
   turn(centred(29, 30, 15, 15)), // SoC

@@ -153,11 +153,13 @@ describe("guide page", () => {
     expect((await buttonRow("Zurück"))[0]).not.toContain("(Standard)");
   });
 
-  it("draws pin 1 top left and pin 2 top right in both drawings", async () => {
+  it("draws pin 1 top left and pin 2 top right", async () => {
     const container = renderPage(buttons());
     await screen.findByText("Nächste", { exact: false, selector: "td" });
 
-    for (const svg of container.querySelectorAll("svg[role=img]")) {
+    const drawings = container.querySelectorAll("svg[role=img]");
+    expect(drawings).toHaveLength(1);
+    for (const svg of drawings) {
       const at = (pin: number) => {
         const circle = svg.querySelector(`circle[data-pin="${pin}"]`)!;
         return [
@@ -172,6 +174,5 @@ describe("guide page", () => {
       expect(at(2)[1]).toBe(at(1)[1]);
       expect(at(1)[0]).toBeLessThan(at(2)[0]);
     }
-    expect(container.querySelectorAll("svg[role=img]")).toHaveLength(2);
   });
 });
