@@ -1,5 +1,5 @@
 """Connectivity probes: a phone joining the Pi's hotspot hears "online",
-so no sign-in sheet pops up and Android keeps the WLAN.
+so no sign-in sheet pops up; Android gets as far as it can (see below).
 
 When a phone joins a WLAN, its OS fetches a known probe URL and expects a
 known "online" answer. The hotspot's DNS sends every name to the Pi, so
@@ -13,7 +13,9 @@ instead (pi.network.local_name).
 
 Android only goes as far as "partial connectivity": its HTTPS probe
 finds no TLS server on the Pi, which no answer here can change
-(NetworkMonitor.sendParallelHttpProbes in AOSP's NetworkStack).
+(NetworkMonitor.sendParallelHttpProbes in AOSP's NetworkStack). Such a
+network is not validated: with mobile data on, Android may keep that as
+the default until the user accepts the limited connection.
 
 The bodies are the bytes the real probe servers send (fetched from
 captive.apple.com, connectivitycheck.gstatic.com, www.msftconnecttest.com,
