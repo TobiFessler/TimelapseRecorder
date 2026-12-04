@@ -17,6 +17,7 @@ text, append-only where it grows, and tolerant of a half-written last line.
   preview.jpg               the latest preview frame
   player.json               title card and overlay of the player
   update-status.json        zm update's state, for the service screen
+  update-shown              which update outcome the service mode opened for
   scenes/
     <slug>/                 one folder per scene; the slug is the scene id
       scene.toml            title and settings
@@ -363,19 +364,32 @@ file, fsync, rename); deleted to go back to the defaults.
 
 Written by `zm update` at each step (the service mode's „Update“ and
 `./zm update` by hand), read by the player's service screen, which shows
-it as „Letzte Aktion: Update: …“ for an hour after its mtime. Replaced
-whole through a rename. One flat JSON object of strings: `state` is
-`running` (with `step` `fetch`, `install`, `restart` or `check`),
-`current` (already on origin's `main`), `done` (`install` `yes` if
-`deploy/` or `zm` changed and `./zm install` is due), `refused` (nothing
-changed; `code` `dirty`, `fetch` or another word, `reason`) or `failed`
-(`reason`; `back` `yes` if the automatic rollback worked, else `no` and
-`failed`, what failed going back). `commit` is the short commit reached,
-or gone back to after a failure.
+it as „Letzte Aktion: Update: …“ for an hour. Replaced whole through a
+rename. One flat JSON object of strings: `state` is `running` (with
+`step` `fetch`, `install`, `restart` or `check`), `current` (already on
+origin's `main`), `done`, `refused` (nothing changed) or `failed`.
+`commit` is the short commit reached, or gone back to after a failure.
+`install` is `yes` if `./zm install` is due. `code` is one word for why
+it was refused or failed (the screen shows a German text for it), `reason`
+zm's English sentence. `back` after a failure: `yes` if the automatic
+rollback worked, `unchanged` if nothing had changed yet, `no` if going back
+failed too (then `failed` says what). `boot` is the boot id
+(`/proc/sys/kernel/random/boot_id`) and `uptime` the seconds since boot
+when it was written: the Pi's clock may jump when NTP sets it, so the age
+comes from the uptime within one boot. A state from an earlier boot shows
+only as „Update abgebrochen“, if it was still `running`. `by` is
+`service-mode` when the service mode started the update.
 
 ```json
-{"state": "done", "commit": "1fef9e4", "install": "no"}
+{"state": "done", "commit": "1fef9e4", "install": "no",
+ "boot": "4b1c…", "uptime": "812.43", "by": "service-mode"}
 ```
+
+## `update-shown`
+
+Written by the player: the key (boot id and mtime) of the update outcome
+the service mode opened by itself for, so a player restart does not open it
+again. Plain text, one line; deleted or missing does no harm.
 
 ## Compatibility
 

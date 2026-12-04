@@ -328,14 +328,19 @@ einem Neustart die Uhrzeit nicht.
   mit Namen; die Ansicht schließt erst nach 5 s ohne Tastendruck. Neue
   Live-Szene startet sofort mit dem Titel „Live“ und Datum, wenn die Uhrzeit
   bestätigt ist, sonst „Live“ mit fortlaufender Nummer. Update („Wirklich auf
-  den neuesten Stand updaten?“) holt den neuesten Stand von `main` und
-  installiert ihn wie `./zm update`; die Wiedergabe startet dabei neu. Kommt
-  der neue Player nicht hoch, geht es von selbst zurück auf den alten Stand.
-  Fortschritt und Ergebnis stehen eine Stunde lang als „Letzte Aktion:
-  Update: …“ in der Statuszeile, mit dem neuen Commit oder dem Grund für
-  einen Fehlschlag (z. B. kein Internet im Hotspot). Solange der
+  den neuesten Stand updaten? Die Aufnahme pausiert kurz.“) holt den
+  neuesten Stand von `main` und installiert ihn wie `./zm update`;
+  Aufnahme und Wiedergabe starten dabei neu. Kommt der neue Player nicht
+  hoch, geht es von selbst zurück auf den alten Stand. Fortschritt und
+  Ergebnis stehen eine Stunde lang als „Letzte Aktion: Update: …“ in der
+  Statuszeile, mit dem neuen Commit oder dem Grund für einen Fehlschlag
+  (z. B. kein Internet im Hotspot). Solange das Update läuft, schließt der
+  Servicemodus nicht von selbst, und Pi neu starten, Herunterfahren,
+  Desktop und ein zweites Update sagen nur „Update läuft“. Der neu
+  gestartete Player öffnet den Servicemodus einmal von selbst, um das
+  Ergebnis zu zeigen. Solange der
   Servicemodus offen ist, wirken die Tasten nicht auf die Wiedergabe. 30 s
-  ohne Eingabe schließt ihn; ein offener Dialog gilt dann als abgebrochen.
+  ohne Eingabe schließt ihn (nicht während eines Updates); ein offener Dialog gilt dann als abgebrochen.
 - **E7** Desktop für Wartung. Hin: Esc auf einer angeschlossenen Tastatur,
   oder der Eintrag „Desktop“ im Servicemodus (E6). Die Zeitmaschine beendet
   sich, der Desktop startet; der Recorder nimmt weiter auf. Das gilt nur bis
