@@ -301,9 +301,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
     def _note_service(self, view: View) -> None:
         """Track whether the service mode is open, for the background
         thread; each opening starts a new session."""
-        service_open = (
-            view.service is not None or view.service_opening is not None
-        )
+        service_open = view.service is not None or view.service_holding
         if service_open == self._service_open:
             return
         self._service_open = service_open

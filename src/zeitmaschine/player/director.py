@@ -228,10 +228,16 @@ class Director:  # pylint: disable=too-many-instance-attributes
         service = None
         if self._service_last_press is not None:
             service = self._service_view()
-        opening = self._opening_progress(now)
+        holding = self._opening_progress(now)
+        opening = holding if self._settings.service_ring else None
         scene, transport = self._scene, self._transport
         if now is None or scene is None:
-            return View(empty=True, service=service, service_opening=opening)
+            return View(
+                empty=True,
+                service=service,
+                service_opening=opening,
+                service_holding=holding is not None,
+            )
         card_alpha = self._card_alpha(now)
         visible = service is None
         preview = None
@@ -259,6 +265,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
             rewind=self._rewind(),
             service=service,
             service_opening=opening,
+            service_holding=holding is not None,
         )
 
     # Time
@@ -774,9 +781,8 @@ class Director:  # pylint: disable=too-many-instance-attributes
         return tuple(parts)
 
     def _opening_progress(self, now: float | None) -> float | None:
-        """E6: a hold shorter than SERVICE_PROGRESS_DELAY shows nothing,
-        nor any hold with the ring turned off."""
-        if self._service_hold_from is None or not self._settings.service_ring:
+        """E6: a hold shorter than SERVICE_PROGRESS_DELAY shows nothing."""
+        if self._service_hold_from is None:
             return None
         held = now - self._service_hold_from
         if held < SERVICE_PROGRESS_DELAY:

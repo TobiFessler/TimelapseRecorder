@@ -716,6 +716,25 @@ def test_e6_e8_status_and_network_are_read_as_the_service_mode_opens(
     assert "WLAN: Hotspot „Zeitmaschine“, 10.42.0.1" in lines
 
 
+def test_e6_without_the_ring_the_status_is_read_during_the_hold(
+    make_player, data_dir, monkeypatch
+):
+    # No periodic refresh comes in time to stand in for it.
+    monkeypatch.setattr(app, "CATALOG_REFRESH_S", 3600.0)
+    write_settings(data_dir, PlayerSettings(service_ring=False))
+    reads = []
+    player = make_player(
+        ScriptedSource(open_service_script()),
+        network_state=lambda: reads.append(1) or NetworkState(),
+    )
+    # Past SERVICE_PROGRESS_DELAY, well before the menu opens.
+    views = [player.step().view for _ in range(HALTEN_FRAMES // 2)]
+
+    wait_until(lambda: reads)  # without stepping on: still in the hold
+
+    assert all(v.service is None and v.service_opening is None for v in views)
+
+
 @pytest.mark.usefixtures("fast_upkeep")
 def test_e8_the_network_is_read_only_while_the_service_mode_is_open(
     make_player, data_dir
