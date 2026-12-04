@@ -15,7 +15,7 @@ const OVERLAY = {
   hours: "on_press",
   minutes: "on_press",
 };
-const DEFAULTS = { preview_s: 3, overlay: OVERLAY };
+const DEFAULTS = { preview_s: 3, overlay: OVERLAY, service_ring: true };
 
 /** save: how the server answers a PUT, given the body sent. */
 function renderCard(save: (body: unknown) => Response = (body) => json(body)) {
@@ -174,6 +174,28 @@ describe("player card", () => {
     await user.click(screen.getByRole("button", { name: "Kürzer" }));
     await waitFor(async () =>
       expect((await sent()).at(-1)).toEqual({ ...DEFAULTS, preview_s: 10 }),
+    );
+  });
+
+  it("turns the service ring off and on", async () => {
+    const { user, sent, open } = renderCard();
+    await open();
+    const ring = await screen.findByRole("switch", {
+      name: /^Ring beim Öffnen des Service-Modus zeigen/,
+    });
+    expect(ring.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText(/damit Besucher den Weg nicht/)).not.toBeNull();
+
+    await user.click(ring);
+
+    await waitFor(async () =>
+      expect((await sent()).at(-1)).toEqual({
+        ...DEFAULTS,
+        service_ring: false,
+      }),
+    );
+    await waitFor(() =>
+      expect(ring.getAttribute("aria-checked")).toBe("false"),
     );
   });
 

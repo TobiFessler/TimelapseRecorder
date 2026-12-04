@@ -1,4 +1,5 @@
-"""Player settings set from the phone: title card and overlay (S6, O10)."""
+"""Player settings set from the phone: title card, overlay and service
+ring (S6, O10, E6)."""
 
 import json
 
@@ -14,7 +15,7 @@ OVERLAY = {
     "hours": "on_press",
     "minutes": "on_press",
 }
-DEFAULTS = {"preview_s": 3.0, "overlay": OVERLAY}
+DEFAULTS = {"preview_s": 3.0, "overlay": OVERLAY, "service_ring": True}
 
 
 def test_without_stored_settings_the_defaults_are_answered(tmp_path):
@@ -29,6 +30,7 @@ def test_settings_are_stored_for_the_player(tmp_path):
     wanted = {
         "preview_s": 0.0,
         "overlay": OVERLAY | {"title": "always", "progress_bar": "never"},
+        "service_ring": False,
     }
 
     with web(tmp_path) as client:
@@ -88,6 +90,18 @@ def test_s6_a_title_card_held_until_a_press_is_stored_as_null(tmp_path):
     assert stored["preview_s"] is answered["preview_s"] is None
     file = json.loads((tmp_path / PLAYER_FILE).read_text(encoding="utf-8"))
     assert file["preview_s"] is None
+
+
+def test_e6_the_service_ring_turned_off_is_stored_and_reset(tmp_path):
+    with web(tmp_path) as client:
+        stored = client.put(
+            "/api/player", json=DEFAULTS | {"service_ring": False}
+        ).json()
+        answered = client.get("/api/player").json()
+        reset = client.delete("/api/player").json()
+
+    assert stored["service_ring"] is answered["service_ring"] is False
+    assert reset["service_ring"] is True
 
 
 def test_reset_goes_back_to_the_defaults(tmp_path):

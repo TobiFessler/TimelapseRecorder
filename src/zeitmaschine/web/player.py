@@ -1,4 +1,5 @@
-"""`/api/player`: title card and overlay of the player (S6, O10).
+"""`/api/player`: title card, overlay and service ring of the player
+(S6, O10, E6).
 
 Stored in player.json in the data dir (docs/data-format.md); the player
 rereads it within a few seconds, without a restart.
@@ -51,7 +52,7 @@ class Overlay(BaseModel):
 
 
 class Player(BaseModel):
-    """What the player shows: title card and overlay."""
+    """What the player shows: title card, overlay and service ring."""
 
     preview_s: PreviewSeconds = Field(
         description="Seconds the title card shows before a scene plays;"
@@ -59,6 +60,11 @@ class Player(BaseModel):
         " (in attract mode it shows for the default)"
     )
     overlay: Overlay
+    service_ring: bool = Field(
+        description="Whether holding both scene buttons shows a ring until"
+        " the service mode opens; off, nothing shows until it opens, so"
+        " visitors watching do not learn the way in"
+    )
 
     @classmethod
     def of(cls, settings: PlayerSettings) -> "Player":
@@ -66,6 +72,7 @@ class Player(BaseModel):
         return cls(
             preview_s=settings.preview_s,
             overlay=Overlay(**settings.overlay.to_mapping()),
+            service_ring=settings.service_ring,
         )
 
     def settings(self) -> PlayerSettings:
@@ -73,6 +80,7 @@ class Player(BaseModel):
         return PlayerSettings(
             preview_s=self.preview_s,
             overlay=OverlaySettings(**dict(self.overlay)),
+            service_ring=self.service_ring,
         )
 
 

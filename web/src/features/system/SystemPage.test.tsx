@@ -27,6 +27,7 @@ const PLAYER = {
     hours: "on_press",
     minutes: "on_press",
   },
+  service_ring: true,
 };
 
 /** power: how the server answers a power action; info: GET /api/system. */
