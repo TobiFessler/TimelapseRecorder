@@ -212,6 +212,10 @@ def _systemctl(state, args):
     if f"systemctl {command}" in state["broken"]:
         print(f"Job for {units[0]} failed.", file=sys.stderr)
         return 1
+    if command == "is-enabled" and units[0] in state.get("masked", []):
+        if not quiet:
+            print("masked")
+        return 1
     if command in ("is-enabled", "is-active"):
         known = state["enabled" if command == "is-enabled" else "active"]
         if not quiet:

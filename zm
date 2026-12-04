@@ -547,6 +547,12 @@ install_system_files() {
     fi
     for unit in $PLAYER $RECORDER $WATCHER $WEB $WLAN_BOOT $AVAHI; do
         if ! systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+            if [[ $(systemctl is-enabled "$unit" 2>/dev/null) == masked* ]]; then
+                # Masked by an admin: enable fails and would stop the
+                # install before the boot target below.
+                warn "$unit is masked; left as it is"
+                continue
+            fi
             run_root systemctl enable "$unit"
         fi
     done

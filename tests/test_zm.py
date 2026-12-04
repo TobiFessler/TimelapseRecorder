@@ -502,6 +502,19 @@ def test_install_leaves_an_enabled_avahi_alone(new_pi):
     assert enable not in run.calls
 
 
+def test_install_leaves_a_masked_avahi_and_still_sets_the_boot_target(new_pi):
+    """enable fails on a masked unit; the install goes on without it."""
+    new_pi.state["masked"] = ["avahi-daemon.service"]
+
+    run = new_pi.zm("install")
+
+    assert run.code == 0, run.err
+    assert "avahi-daemon.service is masked; left as it is" in run.err
+    enable = ["sudo", "systemctl", "enable", "avahi-daemon.service"]
+    assert enable not in run.calls
+    assert new_pi.state["default"] == "zeitmaschine.target"
+
+
 def unit_lines(pi, name):
     """The installed unit's lines without comments and blank lines."""
     text = (pi.root / "etc/systemd/system" / name).read_text()
