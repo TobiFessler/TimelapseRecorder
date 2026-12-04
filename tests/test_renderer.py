@@ -657,7 +657,7 @@ def fixture_drawn_codes(monkeypatch):
 def test_e8_wlan_view_draws_its_qr_codes(
     make_renderer, drawn_codes, state, codes
 ):
-    wlan = None if state is None else wlan_page(state)
+    wlan = None if state is None else wlan_page(state, "zeitmaschine.local")
 
     make_renderer().draw(
         service_view(page=ServicePage.WLAN), None, None, wlan=wlan

@@ -145,6 +145,7 @@ def wlan_page(state: NetworkState, name: str | None = None) -> WlanPage:
     right after joining even where mDNS does not. In client mode it opens
     the name, which survives a new address from the router; an older
     Android that cannot resolve it has the IP address in the note.
+    A client without an address is on no network yet: no code to scan.
     """
     address_url = web_url(state.address) if state.address else None
     name_url = web_url(name) if name else None
@@ -160,7 +161,8 @@ def wlan_page(state: NetworkState, name: str | None = None) -> WlanPage:
             payload = wifi_payload(state.ssid, state.password)
             codes.append(qr_code("WLAN verbinden", payload))
         web_target = address_url
-    elif state.mode is NetworkMode.CLIENT:
+    elif state.mode is NetworkMode.CLIENT and address_url:
+        # Without an address the Pi is on no network: no code to scan.
         web_target = name_url or address_url
     if web_target:
         codes.append(qr_code("Webinterface öffnen", web_target))

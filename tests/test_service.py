@@ -113,6 +113,17 @@ def test_e8_the_web_interface_url_is_the_address_on_port_80():
             id="client",
         ),
         pytest.param(
+            NetworkState(NetworkMode.CLIENT),
+            (
+                "Modus: Client",
+                "Netzname: —",
+                "Adresse: http://zeitmaschine.local/",
+            ),
+            "",
+            (),
+            id="client-joining",
+        ),
+        pytest.param(
             NetworkState(),
             (
                 "Modus: unbekannt",
