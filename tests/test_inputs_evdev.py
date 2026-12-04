@@ -35,8 +35,8 @@ from zeitmaschine.inputs.keyboard import (
 
 EV_SYN, EV_KEY = 0, 1
 KEY_ESC, KEY_A, KEY_X, KEY_RESTART = 1, 30, 45, 408
-# The README overlay: a, s, d, w, e, Esc and the reboot key.
-OVERLAY_KEYS = (30, 31, 32, 17, 18, KEY_ESC, KEY_RESTART)
+# The README overlay: a, s, d, q, e, Esc and the reboot key.
+OVERLAY_KEYS = (30, 31, 32, 16, 18, KEY_ESC, KEY_RESTART)
 ECODES = {
     "EV_SYN": EV_SYN,
     "EV_KEY": EV_KEY,
@@ -44,7 +44,7 @@ ECODES = {
     "KEY_A": KEY_A,
     "KEY_S": 31,
     "KEY_D": 32,
-    "KEY_W": 17,
+    "KEY_Q": 16,
     "KEY_E": 18,
     "KEY_X": KEY_X,
     "KEY_SPACE": 57,
@@ -56,7 +56,7 @@ DEFAULT_CODES = {
     30: Button.BACK,
     31: Button.PLAY,
     32: Button.FORWARD,
-    17: Button.PREV,
+    16: Button.PREV,
     18: Button.NEXT,
 }
 

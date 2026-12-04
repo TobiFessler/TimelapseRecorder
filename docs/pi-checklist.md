@@ -71,7 +71,7 @@ allem: [README](../README.md).
 
 - [ ] Jede Taste per Draht von GPIO an GND auslösen (Pi 3) bzw. echte
       Tasten (Pi 4). `sudo evtest` zeigt für das gpio-key-Gerät die Codes
-      30, 31, 32, 17, 18.
+      30, 31, 32, 16, 18.
 - [ ] **GPIO 18 oder 27 für ▶|?** Am Pi 4 nachsehen, an welchem Pin die
       Taste hängt. Ergebnis: _offen_. Ist es 18: `NEXT_GPIO=18` oben in
       `zm`, `./zm install`, `sudo reboot`.

@@ -37,7 +37,7 @@ const BUTTONS: ButtonPin[] = [
     symbol: "|◀",
     name: "Vorherige",
     gpio: 17,
-    keycode: 17,
+    keycode: 16,
     in_config: true,
   },
   {

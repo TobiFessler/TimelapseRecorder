@@ -19,14 +19,14 @@ from zeitmaschine.core.params import Params
 DEFAULT_DATA_DIR = Path("~/zeitmaschine-data")
 CONFIG_FILE = "config.toml"
 
-# The keys the Pi's gpio-key overlay sends (keycodes 30, 31, 32, 17, 18).
+# The keys the Pi's gpio-key overlay sends (keycodes 30, 31, 32, 16, 18).
 # Key names give both the pygame keys (Config.keys) and the evdev codes
 # (inputs.evdev_codes), so one [keys] table configures both.
 DEFAULT_KEYS = {
     Button.BACK: "a",
     Button.PLAY: "s",
     Button.FORWARD: "d",
-    Button.PREV: "w",
+    Button.PREV: "q",
     Button.NEXT: "e",
 }
 _ROTATIONS = (0, 90, 180, 270)

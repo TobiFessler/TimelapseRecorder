@@ -532,7 +532,7 @@ alte Stempel die Tage falsch.
 ./tool.sh run play --windowed                  # Fenster 2: Player
 ```
 
-Der Player läuft im Fenster mit 540×960; die Tasten sind a, s, d, w, e wie
+Der Player läuft im Fenster mit 540×960; die Tasten sind a, s, d, q, e wie
 am Pi. Einen Stromausfall simuliert man, indem man den Recorder mitten im
 Lauf hart beendet (`kill -9`) und neu startet: Die Szene lädt weiter, die
 Lücke wird markiert. Beim ersten Start fragt macOS einmal nach der

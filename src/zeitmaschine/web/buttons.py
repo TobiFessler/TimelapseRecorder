@@ -1,7 +1,7 @@
 """Which GPIO each arcade button is wired to, read from the Pi's config.txt.
 
 `zm install` writes one gpio-key overlay line per button (keys a, s, d,
-w, e; spec section 3), for example
+q, e; spec section 3), for example
 `dtoverlay=gpio-key,gpio=2,keycode=30,label=a`. The guide page shows the
 pins these lines name, so a Pi with ▶| on GPIO 18 shows 18. Where a
 button has no line (on the Mac, on a fresh Pi), its pin is the default of
@@ -42,13 +42,13 @@ class _Default:
 
 
 # In the order of the buttons on the machine. Keycodes are Linux input
-# codes (KEY_A = 30, KEY_S, KEY_D, KEY_W = 17, KEY_E); the pins are those
+# codes (KEY_A = 30, KEY_S, KEY_D, KEY_Q = 16, KEY_E); the pins are those
 # of deploy/config-txt.block with NEXT_GPIO=27.
 DEFAULTS: dict[Button, _Default] = {
     Button.BACK: _Default("◀◀", "Zurück", keycode=30, gpio=2),
     Button.PLAY: _Default("▶/❚❚", "Play/Pause", keycode=31, gpio=3),
     Button.FORWARD: _Default("▶▶", "Vor", keycode=32, gpio=4),
-    Button.PREV: _Default("|◀", "Vorherige", keycode=17, gpio=17),
+    Button.PREV: _Default("|◀", "Vorherige", keycode=16, gpio=17),
     Button.NEXT: _Default("▶|", "Nächste", keycode=18, gpio=27),
 }
 

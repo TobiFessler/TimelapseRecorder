@@ -55,7 +55,7 @@ FIVE_BUTTONS = [
     "dtoverlay=gpio-key,gpio=2,keycode=30,label=a",
     "dtoverlay=gpio-key,gpio=3,keycode=31,label=s",
     "dtoverlay=gpio-key,gpio=4,keycode=32,label=d",
-    "dtoverlay=gpio-key,gpio=17,keycode=17,label=w",
+    "dtoverlay=gpio-key,gpio=17,keycode=16,label=q",
     "dtoverlay=gpio-key,gpio=27,keycode=18,label=e",
 ]
 OLD_AUTOSTART = "[Desktop Entry]\nExec=python3 timelapse.py\n"

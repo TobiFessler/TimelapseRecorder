@@ -11,7 +11,7 @@ BLOCK = """\
 dtoverlay=gpio-key,gpio=2,keycode=30,label=a
 dtoverlay=gpio-key,gpio=3,keycode=31,label=s
 dtoverlay=gpio-key,gpio=4,keycode=32,label=d
-dtoverlay=gpio-key,gpio=17,keycode=17,label=w
+dtoverlay=gpio-key,gpio=17,keycode=16,label=q
 dtoverlay=gpio-key,gpio={next_gpio},keycode=18,label=e
 """
 
@@ -64,7 +64,7 @@ def _pins(config_txt):
             id="partial",
         ),
         pytest.param(
-            "dtoverlay=gpio-key,gpio=17,keycode=17\n"
+            "dtoverlay=gpio-key,gpio=17,keycode=16\n"
             "dtoverlay=gpio-key,keycode=18,gpio=18,label=e,gpio_pull=up\n"
             "dtoverlay = gpio-key , gpio = 5 , keycode = 30 # comment\n",
             [5, 3, 4, 17, 18],
@@ -122,7 +122,7 @@ def test_5_7c_buttons_carry_symbol_name_and_keycode():
         ("back", "◀◀", "Zurück", 30),
         ("play", "▶/❚❚", "Play/Pause", 31),
         ("forward", "▶▶", "Vor", 32),
-        ("prev", "|◀", "Vorherige", 17),
+        ("prev", "|◀", "Vorherige", 16),
         ("next", "▶|", "Nächste", 18),
     ]
 

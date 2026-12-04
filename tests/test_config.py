@@ -28,7 +28,7 @@ def test_missing_file_means_the_defaults(tmp_path):
         pygame.K_a: Button.BACK,
         pygame.K_s: Button.PLAY,
         pygame.K_d: Button.FORWARD,
-        pygame.K_w: Button.PREV,
+        pygame.K_q: Button.PREV,
         pygame.K_e: Button.NEXT,
     }
     assert (config.workers, config.cache_mb) == (3, 512)
