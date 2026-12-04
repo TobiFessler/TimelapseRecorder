@@ -13,6 +13,8 @@ const INFO = {
   local_name: "zeitmaschine.local",
   addresses: ["192.168.1.20", "fd00::20"],
   buttons: [],
+  config_txt: "read",
+  wlan: { mode: "client", ssid: "Atelier", automatic: null },
 };
 
 const PLAYER = {
@@ -27,15 +29,16 @@ const PLAYER = {
   },
 };
 
-/** power: how the server answers a power action. */
+/** power: how the server answers a power action; info: GET /api/system. */
 function renderPage(
   power: () => Response | Promise<Response> = () => json(null, 202),
+  info: object = INFO,
 ) {
   const requests = fakeServer((request) => {
     if (request.method !== "GET") return power();
     return new URL(request.url).pathname === "/api/player"
       ? json(PLAYER)
-      : json(INFO);
+      : json(info);
   });
   render(
     <Provider store={makeStore()}>
@@ -71,6 +74,29 @@ describe("system page", () => {
       expect.stringMatching(/^http:\/\/192\.168\.1\.20[:/]/),
       expect.stringMatching(/^http:\/\/\[fd00::20\][:/]/),
     ]);
+  });
+
+  it("shows the WLAN mode and network", async () => {
+    renderPage();
+
+    expect(await screen.findByText("Client „Atelier“")).not.toBeNull();
+    expect(screen.queryByText(/Neustart/)).toBeNull();
+  });
+
+  it("says when the hotspot came up by itself, and why", async () => {
+    renderPage(undefined, {
+      ...INFO,
+      wlan: { mode: "hotspot", ssid: "Zeitmaschine", automatic: "no_network" },
+    });
+
+    expect(
+      await screen.findByText(
+        "Hotspot (automatisch, kein bekanntes WLAN gefunden) „Zeitmaschine“",
+      ),
+    ).not.toBeNull();
+    expect(
+      screen.getByText("Nur bis zum nächsten Neustart, danach wieder Client."),
+    ).not.toBeNull();
   });
 
   it("leads to the guide from a row at the top", () => {

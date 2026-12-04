@@ -293,6 +293,14 @@ export type ButtonPin = {
   /** True: read from config.txt on this machine; false: no line found there, gpio is the default */
   in_config: boolean;
 };
+export type WlanInfo = {
+  /** unknown when NetworkManager cannot be asked */
+  mode: "hotspot" | "client" | "unknown";
+  /** The hotspot's name or the network joined; null for none */
+  ssid: string | null;
+  /** Set while a hotspot runs that came up by itself at boot, the stored mode being client: no known network in range (no_network), or one in range but not joined within 60 s (not_connected). For this boot only; null otherwise */
+  automatic: ("no_network" | "not_connected") | null;
+};
 export type SystemInfo = {
   /** Package version and git commit */
   version: string;
@@ -305,6 +313,7 @@ export type SystemInfo = {
   buttons: ButtonPin[];
   /** Whether /boot/firmware/config.txt was read, is missing, or exists but could not be read */
   config_txt: "read" | "missing" | "unreadable";
+  wlan: WlanInfo;
 };
 export type Visibility = "always" | "on_press" | "never";
 export type Overlay = {

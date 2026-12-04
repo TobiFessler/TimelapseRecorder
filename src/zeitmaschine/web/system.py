@@ -15,12 +15,18 @@ from dataclasses import dataclass, field
 from functools import cache
 from importlib import metadata
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from fastapi import APIRouter, BackgroundTasks, Request
 from pydantic import BaseModel, Field
 
-from zeitmaschine.pi.network import local_name
+from zeitmaschine.pi.network import (
+    Fallback,
+    NetworkMode,
+    NetworkState,
+    local_name,
+    read_state,
+)
 from zeitmaschine.web.buttons import ButtonPin, ConfigTxtState, read_buttons
 
 logger = logging.getLogger(__name__)
@@ -50,6 +56,9 @@ class System(Protocol):
 
     def addresses(self) -> list[str]:
         """IPv4 and IPv6 addresses, without loopback and link-local."""
+
+    def wlan(self) -> NetworkState:
+        """The WLAN mode and network (E8), without the hotspot password."""
 
     def shutdown(self) -> None:
         """Power the machine off."""
@@ -104,6 +113,10 @@ class LinuxSystem:
             if not ipaddress.ip_address(address).is_link_local
         ]
 
+    def wlan(self) -> NetworkState:
+        """From nmcli, as the player reads it; UNKNOWN where it fails."""
+        return read_state(password=False)
+
     def shutdown(self) -> None:
         """systemctl poweroff; the polkit rule of step 5.8 allows it."""
         _power("poweroff")
@@ -124,6 +137,7 @@ class FakeSystem:
     address_list: list[str] = field(
         default_factory=lambda: ["192.168.1.20", "fd00::20"]
     )
+    wlan_state: NetworkState = field(default_factory=NetworkState)
     actions: list[str] = field(default_factory=list)
 
     def cpu_temperature_c(self) -> float | None:
@@ -145,6 +159,10 @@ class FakeSystem:
     def addresses(self) -> list[str]:
         """address_list."""
         return self.address_list
+
+    def wlan(self) -> NetworkState:
+        """wlan_state."""
+        return self.wlan_state
 
     def shutdown(self) -> None:
         """Recorded in actions."""
@@ -219,6 +237,44 @@ def _power(action: str) -> None:
         logger.error("%s: %s", " ".join(command), error)
 
 
+_MODES: dict[NetworkMode, Literal["hotspot", "client", "unknown"]] = {
+    NetworkMode.HOTSPOT: "hotspot",
+    NetworkMode.CLIENT: "client",
+    NetworkMode.UNKNOWN: "unknown",
+}
+_FALLBACKS: dict[Fallback, Literal["no_network", "not_connected"]] = {
+    Fallback.NO_NETWORK: "no_network",
+    Fallback.NOT_CONNECTED: "not_connected",
+}
+
+
+class WlanInfo(BaseModel):
+    """The WLAN mode now (E8); the hotspot password only the service mode
+    shows."""
+
+    mode: Literal["hotspot", "client", "unknown"] = Field(
+        description="unknown when NetworkManager cannot be asked"
+    )
+    ssid: str | None = Field(
+        description="The hotspot's name or the network joined; null for" " none"
+    )
+    automatic: Literal["no_network", "not_connected"] | None = Field(
+        description="Set while a hotspot runs that came up by itself at"
+        " boot, the stored mode being client: no known network in range"
+        " (no_network), or one in range but not joined within 60 s"
+        " (not_connected). For this boot only; null otherwise"
+    )
+
+    @classmethod
+    def of(cls, state: NetworkState) -> "WlanInfo":
+        """The API's view of read_state()."""
+        return cls(
+            mode=_MODES[state.mode],
+            ssid=state.ssid,
+            automatic=_FALLBACKS[state.fallback] if state.fallback else None,
+        )
+
+
 class SystemInfo(BaseModel):
     """How to find the machine on the network, what runs on it, and how
     its buttons are wired."""
@@ -243,6 +299,7 @@ class SystemInfo(BaseModel):
         description="Whether /boot/firmware/config.txt was read, is"
         " missing, or exists but could not be read"
     )
+    wlan: WlanInfo
 
 
 router = APIRouter(prefix="/api/system")
@@ -250,7 +307,8 @@ router = APIRouter(prefix="/api/system")
 
 @router.get("")
 async def get_system(request: Request) -> SystemInfo:
-    """Version, host name, .local name, addresses and the buttons' pins."""
+    """Version, host name, .local name, addresses, the WLAN mode and the
+    buttons' pins."""
     system: System = request.app.state.system
     boot_config: Path = request.app.state.boot_config
 
@@ -264,6 +322,7 @@ async def get_system(request: Request) -> SystemInfo:
             addresses=system.addresses(),
             buttons=buttons,
             config_txt=config_txt,
+            wlan=WlanInfo.of(system.wlan()),
         )
 
     return await asyncio.to_thread(info)

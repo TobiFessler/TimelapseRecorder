@@ -10,7 +10,12 @@ from web_helpers import OWN_PAGE, web
 
 from zeitmaschine.core.config import Config
 from zeitmaschine.core.scenes.format import write_data_version
-from zeitmaschine.pi.network import local_name
+from zeitmaschine.pi.network import (
+    Fallback,
+    NetworkMode,
+    NetworkState,
+    local_name,
+)
 from zeitmaschine.web import system as system_module
 from zeitmaschine.web.app import create_app
 from zeitmaschine.web.system import FakeSystem, LinuxSystem
@@ -30,8 +35,76 @@ def test_system_names_version_host_and_addresses(tmp_path):
         "local_name": local_name(socket.gethostname()),
         "addresses": ["192.168.1.20", "fd00::20"],
         "config_txt": "missing",
+        "wlan": {"mode": "unknown", "ssid": None, "automatic": None},
     }
     assert len(buttons) == 5
+
+
+@pytest.mark.parametrize(
+    "state, wlan",
+    [
+        pytest.param(
+            NetworkState(NetworkMode.CLIENT, "Atelier", "192.168.1.20"),
+            {"mode": "client", "ssid": "Atelier", "automatic": None},
+            id="client",
+        ),
+        pytest.param(
+            NetworkState(
+                NetworkMode.HOTSPOT, "Zeitmaschine", "10.42.0.1", "geheim"
+            ),
+            {"mode": "hotspot", "ssid": "Zeitmaschine", "automatic": None},
+            id="hotspot",
+        ),
+        pytest.param(
+            NetworkState(
+                NetworkMode.HOTSPOT,
+                "Zeitmaschine",
+                "10.42.0.1",
+                fallback=Fallback.NO_NETWORK,
+            ),
+            {
+                "mode": "hotspot",
+                "ssid": "Zeitmaschine",
+                "automatic": "no_network",
+            },
+            id="automatic-no-network",
+        ),
+        pytest.param(
+            NetworkState(
+                NetworkMode.HOTSPOT,
+                "Zeitmaschine",
+                "10.42.0.1",
+                fallback=Fallback.NOT_CONNECTED,
+            ),
+            {
+                "mode": "hotspot",
+                "ssid": "Zeitmaschine",
+                "automatic": "not_connected",
+            },
+            id="automatic-not-connected",
+        ),
+    ],
+)
+def test_e8_system_names_the_wlan_mode_never_the_password(
+    tmp_path, state, wlan
+):
+    with web(tmp_path, system=FakeSystem(wlan_state=state)) as client:
+        response = client.get("/api/system")
+
+    assert response.json()["wlan"] == wlan
+    assert "geheim" not in response.text
+
+
+def test_e8_the_web_service_never_reads_the_hotspot_password(monkeypatch):
+    asked = []
+    monkeypatch.setattr(
+        system_module,
+        "read_state",
+        lambda **kwargs: asked.append(kwargs) or NetworkState(),
+    )
+
+    assert LinuxSystem().wlan() == NetworkState()
+    assert asked == [{"password": False}]
 
 
 def test_system_names_the_local_name_first_label_lower_case(

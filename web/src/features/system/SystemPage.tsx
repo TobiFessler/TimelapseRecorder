@@ -25,6 +25,7 @@ import {
 import { Appear } from "@/shared/motion/Appear";
 import { addressUrl } from "./address";
 import { PlayerCard } from "./PlayerCard";
+import { wlanMode } from "./wlan";
 
 export function SystemPage() {
   const { data, isError } = useGetSystemQuery();
@@ -88,6 +89,12 @@ function SystemCard({ info }: { info: SystemInfo }) {
             </dd>
           </div>
           <div className="grid grid-cols-[8rem_1fr] gap-2">
+            <dt className="text-muted-foreground">WLAN</dt>
+            <dd className="min-w-0">
+              <Wlan info={info} />
+            </dd>
+          </div>
+          <div className="grid grid-cols-[8rem_1fr] gap-2">
             <dt className="py-3 text-muted-foreground">Adressen</dt>
             <dd className="min-w-0">
               <Addresses info={info} />
@@ -96,6 +103,27 @@ function SystemCard({ info }: { info: SystemInfo }) {
         </dl>
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * Mode and network name; a hotspot that came up by itself at boot says
+ * why, and that a reboot ends it.
+ */
+function Wlan({ info }: { info: SystemInfo }) {
+  const { wlan } = info;
+  return (
+    <>
+      <span className="block wrap-anywhere">
+        {wlanMode(wlan)}
+        {wlan.ssid && ` „${wlan.ssid}“`}
+      </span>
+      {wlan.automatic && (
+        <span className="block text-sm text-muted-foreground">
+          Nur bis zum nächsten Neustart, danach wieder Client.
+        </span>
+      )}
+    </>
   );
 }
 
