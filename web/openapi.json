@@ -406,7 +406,7 @@
     "/api/system": {
       "get": {
         "summary": "Get System",
-        "description": "Version, host name, addresses and the buttons' pins.",
+        "description": "Version, host name, .local name, addresses and the buttons' pins.",
         "operationId": "get_system",
         "responses": {
           "200": {
@@ -1276,13 +1276,25 @@
             "type": "string",
             "title": "Host Name"
           },
+          "local_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Name",
+            "description": "The name to open the interface by, the same in hotspot and client mode: the host name's first label and .local; null without a usable host name"
+          },
           "addresses": {
             "items": {
               "type": "string"
             },
             "type": "array",
             "title": "Addresses",
-            "description": "IPv4 and IPv6 addresses for a phone's browser; without loopback and link-local"
+            "description": "IPv4 and IPv6 addresses for a phone's browser, for when the .local name does not resolve; without loopback and link-local"
           },
           "buttons": {
             "items": {
@@ -1307,6 +1319,7 @@
         "required": [
           "version",
           "host_name",
+          "local_name",
           "addresses",
           "buttons",
           "config_txt"

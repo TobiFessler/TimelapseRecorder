@@ -67,6 +67,7 @@ function renderPage(
     json({
       version: "0.1.0 (abc1234)",
       host_name: "zeitmaschine",
+      local_name: "zeitmaschine.local",
       addresses: [],
       buttons: buttonPins,
       config_txt: configTxt,

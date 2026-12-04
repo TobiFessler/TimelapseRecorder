@@ -90,26 +90,46 @@ function SystemCard({ info }: { info: SystemInfo }) {
           <div className="grid grid-cols-[8rem_1fr] gap-2">
             <dt className="py-3 text-muted-foreground">Adressen</dt>
             <dd className="min-w-0">
-              {info.addresses.length === 0 && (
-                <span className="block py-3">keine gefunden</span>
-              )}
-              {info.addresses.map((address) => {
-                const url = addressUrl(address, location.port);
-                return (
-                  <a
-                    key={address}
-                    href={url}
-                    className="flex min-h-11 items-center font-mono wrap-anywhere text-primary underline-offset-4 hover:underline"
-                  >
-                    {url}
-                  </a>
-                );
-              })}
+              <Addresses info={info} />
             </dd>
           </div>
         </dl>
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * The .local name first: the same link in hotspot and client mode. The
+ * IP addresses below it, smaller, for a phone that cannot resolve it.
+ */
+function Addresses({ info }: { info: SystemInfo }) {
+  if (!info.local_name && info.addresses.length === 0) {
+    return <span className="block py-3">keine gefunden</span>;
+  }
+  return (
+    <>
+      {info.local_name && (
+        <a
+          href={addressUrl(info.local_name, location.port)}
+          className="flex min-h-11 items-center font-mono wrap-anywhere text-primary underline-offset-4 hover:underline"
+        >
+          {addressUrl(info.local_name, location.port)}
+        </a>
+      )}
+      {info.addresses.map((address) => {
+        const url = addressUrl(address, location.port);
+        return (
+          <a
+            key={address}
+            href={url}
+            className="flex min-h-11 items-center font-mono text-sm wrap-anywhere text-muted-foreground underline-offset-4 hover:underline"
+          >
+            {url}
+          </a>
+        );
+      })}
+    </>
   );
 }
 

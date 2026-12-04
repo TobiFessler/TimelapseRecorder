@@ -10,6 +10,7 @@ import { SystemPage } from "./SystemPage";
 const INFO = {
   version: "0.1.0 (abc1234)",
   host_name: "zeitmaschine",
+  local_name: "zeitmaschine.local",
   addresses: ["192.168.1.20", "fd00::20"],
   buttons: [],
 };
@@ -56,7 +57,7 @@ const ACTIONS = [
 ];
 
 describe("system page", () => {
-  it("shows the version, host name and addresses to open", async () => {
+  it("shows the version, host name, the .local link first, then the addresses", async () => {
     renderPage();
 
     expect(await screen.findByText("0.1.0 (abc1234)")).not.toBeNull();
@@ -66,6 +67,7 @@ describe("system page", () => {
       .filter((a) => a.getAttribute("href")?.startsWith("http"))
       .map((a) => a.textContent);
     expect(links).toEqual([
+      expect.stringMatching(/^http:\/\/zeitmaschine\.local[:/]/),
       expect.stringMatching(/^http:\/\/192\.168\.1\.20[:/]/),
       expect.stringMatching(/^http:\/\/\[fd00::20\][:/]/),
     ]);

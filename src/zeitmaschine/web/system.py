@@ -20,6 +20,7 @@ from typing import Protocol
 from fastapi import APIRouter, BackgroundTasks, Request
 from pydantic import BaseModel, Field
 
+from zeitmaschine.pi.network import local_name
 from zeitmaschine.web.buttons import ButtonPin, ConfigTxtState, read_buttons
 
 logger = logging.getLogger(__name__)
@@ -224,9 +225,15 @@ class SystemInfo(BaseModel):
 
     version: str = Field(description="Package version and git commit")
     host_name: str
+    local_name: str | None = Field(
+        description="The name to open the interface by, the same in"
+        " hotspot and client mode: the host name's first label and"
+        " .local; null without a usable host name"
+    )
     addresses: list[str] = Field(
-        description="IPv4 and IPv6 addresses for a phone's browser;"
-        " without loopback and link-local"
+        description="IPv4 and IPv6 addresses for a phone's browser,"
+        " for when the .local name does not resolve; without loopback"
+        " and link-local"
     )
     buttons: list[ButtonPin] = Field(
         description="The five arcade buttons in machine order, with the"
@@ -243,15 +250,17 @@ router = APIRouter(prefix="/api/system")
 
 @router.get("")
 async def get_system(request: Request) -> SystemInfo:
-    """Version, host name, addresses and the buttons' pins."""
+    """Version, host name, .local name, addresses and the buttons' pins."""
     system: System = request.app.state.system
     boot_config: Path = request.app.state.boot_config
 
     def info() -> SystemInfo:
         buttons, config_txt = read_buttons(boot_config)
+        host_name = socket.gethostname()
         return SystemInfo(
             version=system.version(),
-            host_name=socket.gethostname(),
+            host_name=host_name,
+            local_name=local_name(host_name),
             addresses=system.addresses(),
             buttons=buttons,
             config_txt=config_txt,

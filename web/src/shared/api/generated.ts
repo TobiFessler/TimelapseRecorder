@@ -297,7 +297,9 @@ export type SystemInfo = {
   /** Package version and git commit */
   version: string;
   host_name: string;
-  /** IPv4 and IPv6 addresses for a phone's browser; without loopback and link-local */
+  /** The name to open the interface by, the same in hotspot and client mode: the host name's first label and .local; null without a usable host name */
+  local_name: string | null;
+  /** IPv4 and IPv6 addresses for a phone's browser, for when the .local name does not resolve; without loopback and link-local */
   addresses: string[];
   /** The five arcade buttons in machine order, with the GPIO config.txt names for each */
   buttons: ButtonPin[];

@@ -10,6 +10,7 @@ from web_helpers import OWN_PAGE, web
 
 from zeitmaschine.core.config import Config
 from zeitmaschine.core.scenes.format import write_data_version
+from zeitmaschine.pi.network import local_name
 from zeitmaschine.web import system as system_module
 from zeitmaschine.web.app import create_app
 from zeitmaschine.web.system import FakeSystem, LinuxSystem
@@ -26,10 +27,23 @@ def test_system_names_version_host_and_addresses(tmp_path):
     assert body == {
         "version": "0.1.0 (abc1234)",
         "host_name": socket.gethostname(),
+        "local_name": local_name(socket.gethostname()),
         "addresses": ["192.168.1.20", "fd00::20"],
         "config_txt": "missing",
     }
     assert len(buttons) == 5
+
+
+def test_system_names_the_local_name_first_label_lower_case(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(socket, "gethostname", lambda: "Zeitmaschine.fritz.box")
+
+    with web(tmp_path) as client:
+        body = client.get("/api/system").json()
+
+    assert body["host_name"] == "Zeitmaschine.fritz.box"
+    assert body["local_name"] == "zeitmaschine.local"
 
 
 def test_5_7c_system_names_the_button_pins_from_config_txt(tmp_path):
