@@ -10,6 +10,9 @@ After=NetworkManager.service wpa_supplicant.service
 # Not oneshot: the targets, and the player with them, would wait up to a
 # minute for its end. Started is enough.
 Type=exec
+# Active after its end: an isolate to the desktop and back would start it
+# again (multi-user.target wants it). It also stops at once if it ran.
+RemainAfterExit=yes
 ExecStart=/usr/local/sbin/zeitmaschine-wlan boot
 # Its longest path is some 60 s of waiting and 15 s for the hotspot.
 RuntimeMaxSec=180

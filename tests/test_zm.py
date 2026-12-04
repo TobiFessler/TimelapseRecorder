@@ -1723,6 +1723,7 @@ def test_e8_install_enables_the_boot_fallback_without_holding_up_the_player(
         "After=NetworkManager.service wpa_supplicant.service",
         "[Service]",
         "Type=exec",
+        "RemainAfterExit=yes",
         "ExecStart=/usr/local/sbin/zeitmaschine-wlan boot",
         "RuntimeMaxSec=180",
         "[Install]",
@@ -1853,6 +1854,37 @@ def test_e8_a_switch_by_hand_after_the_fallback_is_no_longer_automatic(
     assert f"wlan:    {mode} now (" in run.out
     assert "automatic" not in run.out
     assert run.out.endswith(f", {boot_mode} at boot\n")
+
+
+def test_e8_boot_runs_once_per_boot(pi):
+    """An isolate to the desktop and back starts the unit again: the home
+    network lost since then brings no hotspot (nothing switches later)."""
+    pi.state |= {"in_range": ["Atelier"]}
+    assert boot_run(pi)[0].code == 0
+    pi.state |= {"wlan": "none", "in_range": []}
+
+    run, took = boot_run(pi)
+
+    assert run.code == 0, run.err
+    assert "ran already this boot" in run.out
+    assert took == 0
+    assert nm_changes(run) == []
+    assert pi.state["wlan"] == "none"
+    assert not pi.fallback.exists()
+
+
+def test_e8_boot_leaves_a_switch_by_hand_alone(pi):
+    """zm wlan client over SSH while boot still waits: no hotspot."""
+    pi.state |= {"wlan": "none"}
+    assert pi.zm("wlan", "client").code == 0
+
+    run, _ = boot_run(pi)
+
+    assert run.code == 0, run.err
+    assert "switched by hand meanwhile" in run.out
+    assert nm_changes(run) == []
+    assert pi.state["wlan"] == "none"
+    assert not pi.fallback.exists()
 
 
 def test_e8_logs_include_the_boot_fallback(pi):

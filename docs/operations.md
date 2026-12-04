@@ -144,7 +144,15 @@ NetworkManager's start, a few seconds into the boot:
 This is for this boot only. The mode stored for the next boot stays
 client: back home, a reboot joins the home Wi-Fi again. Nothing switches
 later on: a Wi-Fi lost while running stays lost, and the hotspot stays
-until a reboot or a switch by hand. The service mode („WLAN“) and the
+until a reboot or a switch by hand. A switch to the desktop and back does
+not run the check again. A Wi-Fi that only comes up later is not joined
+this boot either: if the router and the Pi share a power strip, the
+router usually needs 1–2 minutes and the Pi is already in the hotspot.
+Then either reboot the Pi once the router is up, or pick „Hotspot
+ausschalten“ in the service mode. The same goes for a phone's personal
+hotspot as the known Wi-Fi: keep its settings page open while the Pi
+boots. A switch by hand while the check is still waiting wins; the check
+then leaves the WLAN alone. The service mode („WLAN“) and the
 web interface's System page show „Hotspot (automatisch, kein bekanntes
 WLAN gefunden)“ or „Hotspot (automatisch, WLAN nicht erreichbar)“, and
 `./zm wlan status` says for example:

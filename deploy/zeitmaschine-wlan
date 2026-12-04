@@ -60,6 +60,12 @@ WAIT_S=15
 # no-network or not-connected. /run is empty at every boot; a switch by
 # hand removes it. zm wlan status and pi/network.py read it.
 FALLBACK_FILE=$ROOT/run/zeitmaschine/wlan-auto
+# boot's marks, gone at every boot like the fallback: that it ran (an
+# isolate to the desktop and back starts its unit again, and nothing may
+# switch later on), and a switch by hand, after which boot leaves the WLAN
+# as it is.
+BOOT_RAN_FILE=$ROOT/run/zeitmaschine/wlan-boot-ran
+MANUAL_FILE=$ROOT/run/zeitmaschine/wlan-manual
 # boot's clock: seconds since the kernel started, which a clock set by NTP
 # does not move. The tests' sleep moves theirs.
 UPTIME=$ROOT/proc/uptime
@@ -103,6 +109,12 @@ stage() {
     (umask 077 && cat >"$new")
     chgrp "$3" "$new"
     chmod "$2" "$new"
+}
+
+# mark FILE: an empty FILE, for the marks in /run.
+mark() {
+    mkdir -p "$(dirname "$1")"
+    : >"$1"
 }
 
 # write_file FILE MODE GROUP: stdin as FILE, staged and renamed.
@@ -333,14 +345,24 @@ read_device() {
 # if it does not, the hotspot for this boot.
 cmd_boot() {
     local start elapsed scan=0 seen=false reason
+    if [[ -e $BOOT_RAN_FILE ]]; then
+        say "ran already this boot; the WLAN stays as it is"
+        return 0
+    fi
+    mark "$BOOT_RAN_FILE"
+    wait_for_network_manager "$(uptime_s)"
+    # The times count from NetworkManager's start, not from the wait.
     start=$(uptime_s)
-    wait_for_network_manager "$start"
     if [[ $(autoconnect) == true ]]; then
         say "hotspot mode at boot; NetworkManager starts it itself"
         return 0
     fi
     read_known
     while :; do
+        if [[ -e $MANUAL_FILE ]]; then
+            say "switched by hand meanwhile; the WLAN stays as it is"
+            return 0
+        fi
         read_device
         if [[ -n $CON && $CON == "$UUID" ]] && ((STATE >= 40)); then
             # Switched by hand meanwhile.
@@ -394,6 +416,11 @@ fall_back() {
         fi
         die "the hotspot did not come up; client mode stays"
     fi
+    if [[ -e $MANUAL_FILE ]]; then
+        # A switch by hand while it came up: that one says what holds.
+        say "switched by hand meanwhile; not marked automatic"
+        return 0
+    fi
     printf '%s\n' "$1" | write_file "$FALLBACK_FILE" 644 root
     say "hotspot on for this boot: $SSID, http://$ADDRESS/;" \
         "client mode again after a reboot"
@@ -424,7 +451,8 @@ cmd_setup() {
 cmd_hotspot() {
     local password
     password=$(<"$PASSWORD_FILE")
-    # By hand now, also if boot started it.
+    # By hand now, also if boot started it; boot leaves it from now on.
+    mark "$MANUAL_FILE"
     rm -f "$FALLBACK_FILE"
     if hotspot_active; then
         say "the hotspot is on already"
@@ -447,6 +475,7 @@ cmd_hotspot() {
 
 # With the hotspot down, NetworkManager joins the known networks itself.
 cmd_client() {
+    mark "$MANUAL_FILE"
     rm -f "$FALLBACK_FILE"
     write_profile false "$(<"$PASSWORD_FILE")"
     if hotspot_active; then
