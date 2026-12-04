@@ -71,7 +71,13 @@ export function Layout() {
         </div>
       </nav>
       {/* At the top: the tab bar covers the bottom. */}
-      <Toaster position="top-center" />
+      {/* Below the status bar in the home-screen app (black-translucent);
+          sonner's own offsets (24 px, 16 px on phones) ignore the inset. */}
+      <Toaster
+        position="top-center"
+        offset={{ top: "calc(env(safe-area-inset-top) + 24px)" }}
+        mobileOffset={{ top: "calc(env(safe-area-inset-top) + 16px)" }}
+      />
     </div>
   );
 }
