@@ -202,6 +202,45 @@ allem: [README](../README.md) und [operations.md](operations.md).
       Kommandozeile):
       `sudo journalctl -b | sudo grep -cFf /etc/zeitmaschine/wlan-password`
       gibt `0`.
+- [ ] Hotspot von selbst beim Start (nach `./zm install`):
+      `systemctl is-enabled zeitmaschine-wlan-boot` zeigt `enabled`;
+      `systemctl start zeitmaschine-wlan-boot.service` als `xstage` ohne
+      sudo wird abgelehnt (nicht für den Player).
+- [ ] Start zu Hause im Client-Modus → Heim-WLAN, kein Hotspot.
+      `./zm wlan status` zeigt `client now (<Heim-WLAN>, …), client at
+      boot`; `journalctl -b -u zeitmaschine-wlan-boot` endet mit
+      `client mode: joined a known network`. Der Player wartet nicht auf
+      die Unit: in `systemd-analyze critical-chain zeitmaschine.target`
+      hat sie höchstens Millisekunden.
+- [ ] Start mit ausgeschaltetem Heim-WLAN (Router aus oder Pi woanders):
+      Hotspot „Zeitmaschine“ nach rund 20 s ab NetworkManager. Zeit
+      messen: `journalctl -b -u NetworkManager -u zeitmaschine-wlan-boot
+      -o short-monotonic` (erste NetworkManager-Zeile bis `hotspot on for
+      this boot`). Ergebnis: _offen_. `cat /run/zeitmaschine/wlan-auto`
+      zeigt `no-network`; `./zm wlan status` `hotspot now (Zeitmaschine,
+      10.42.0.1; automatic: no known Wi-Fi found), client at boot`;
+      Servicemodus „WLAN“ und Systemseite im Webinterface zeigen „Hotspot
+      (automatisch, kein bekanntes WLAN gefunden)“.
+- [ ] Falsches Heim-WLAN-Passwort (am Router ändern, oder das gespeicherte
+      Profil: `sudo nmcli connection modify <Heim-WLAN> wifi-sec.psk
+      falsch123`, danach zurück): Neustart → Hotspot nach rund 60 s ab
+      NetworkManager, `cat /run/zeitmaschine/wlan-auto` zeigt
+      `not-connected`, die Anzeigen „Hotspot (automatisch, WLAN nicht
+      erreichbar)“ bzw. `automatic: known Wi-Fi not joined`. Ergebnis:
+      _offen_
+- [ ] Nach dem automatischen Hotspot wieder zu Hause (Router an, Passwort
+      richtig): Neustart → Heim-WLAN von selbst, kein Hotspot, keine Datei
+      `/run/zeitmaschine/wlan-auto`, `./zm wlan status` wie vorher
+      `client now (…), client at boot`.
+- [ ] Im automatischen Hotspot „Hotspot an/aus“ (oder `./zm wlan
+      client`): Heim-WLAN, falls in Reichweite; `/run/zeitmaschine/wlan-auto`
+      ist weg. `./zm wlan hotspot` stattdessen: `hotspot now (…), hotspot
+      at boot` ohne „automatic“.
+- [ ] Heim-WLAN fällt im laufenden Betrieb aus (Router aus, 2 min
+      warten): kein Hotspot, der Pi bleibt im Client-Modus.
+- [ ] Neustart im Hotspot-Modus mit ausgeschaltetem Heim-WLAN: Hotspot wie
+      immer, `journalctl -b -u zeitmaschine-wlan-boot` sagt `hotspot mode
+      at boot`, keine Datei `/run/zeitmaschine/wlan-auto`.
 - [ ] Was `nmcli -t -f GENERAL.CON-UUID,IP4.ADDRESS device show wlan0` im
       Hotspot, im Client-Modus und ohne Netz (Router aus) ausgibt, notieren;
       ohne Verbindung: leeres Feld oder `--`? Ergebnis: _offen_

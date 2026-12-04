@@ -79,7 +79,7 @@ address, recorder and camera. Below is the menu:
 | Entry | What it does |
 | --- | --- |
 | Kamera ausrichten | camera image full screen, refreshed about once a second |
-| WLAN | network name, address, QR code to the web interface; on the hotspot also password and a QR code to join |
+| WLAN | network name, address, QR code to the web interface; on the hotspot also password and a QR code to join, and whether it came on by itself at boot |
 | Hotspot an/aus | turns the Pi's own Wi-Fi „Zeitmaschine“ on or off |
 | WLAN-Passwort neu | new hotspot password |
 | Tastentest | shows every button pressed |
@@ -99,7 +99,10 @@ cannot resolve the name.
 
 Without another Wi-Fi: choose „Hotspot an/aus“ in the service mode and
 scan the QR code „WLAN verbinden“ with the phone, then the QR code
-„Webinterface öffnen“, or open `http://<host name>.local/`.
+„Webinterface öffnen“, or open `http://<host name>.local/`. A Pi that
+boots where it cannot join a known Wi-Fi opens the hotspot by itself
+after 18–60 s, for that boot only
+([operations.md](docs/operations.md#wi-fi-and-hotspot)).
 
 There you can start, pause and stop the recording, sort and name scenes,
 aim the camera, set the overlay, and reboot or shut down the Pi.

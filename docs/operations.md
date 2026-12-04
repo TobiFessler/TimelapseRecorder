@@ -117,8 +117,8 @@ The web interface has no protection of its own: in client mode, anyone on
 the same Wi-Fi can control the Zeitmaschine; on the hotspot, anyone with
 the hotspot password.
 
-Switching only happens by hand, in the service mode with „Hotspot an/aus“
-or over SSH:
+Switching happens by hand, in the service mode with „Hotspot an/aus“
+or over SSH, with one exception at boot (below):
 
 ```bash
 ./zm wlan hotspot   # hotspot on
@@ -130,6 +130,32 @@ The chosen mode stays after a reboot. Playback keeps running while
 switching. An SSH connection over Wi-Fi drops when switching, but the
 switch still finishes. On the hotspot, continue with
 `ssh xstage@10.42.0.1`, with the laptop on the Wi-Fi „Zeitmaschine“.
+
+**Hotspot by itself at boot:** a Pi that boots in client mode where it
+cannot join a known Wi-Fi opens the hotspot by itself, so nobody arrives
+at a festival with a Zeitmaschine they cannot reach. Times count from
+NetworkManager's start, a few seconds into the boot:
+
+- No known Wi-Fi in range (two scans, at 5 s and 12 s, find none of the
+  saved networks): hotspot at 18 s.
+- A known Wi-Fi in range, but not joined (wrong password, a router slow
+  to answer): hotspot at 60 s.
+
+This is for this boot only. The mode stored for the next boot stays
+client: back home, a reboot joins the home Wi-Fi again. Nothing switches
+later on: a Wi-Fi lost while running stays lost, and the hotspot stays
+until a reboot or a switch by hand. The service mode („WLAN“) and the
+web interface's System page show „Hotspot (automatisch, kein bekanntes
+WLAN gefunden)“ or „Hotspot (automatisch, WLAN nicht erreichbar)“, and
+`./zm wlan status` says for example:
+
+```text
+wlan:    hotspot now (Zeitmaschine, 10.42.0.1; automatic: no known Wi-Fi found), client at boot
+```
+
+A switch by hand („Hotspot an/aus“, `./zm wlan hotspot|client`) ends the
+„automatisch“; `./zm wlan hotspot` then also makes the hotspot the mode
+at boot. A Pi stored in hotspot mode is left alone.
 
 **Password:** `./zm install` creates it once at random: 12 characters from
 lowercase letters and digits without l, o, 0 and 1, in groups of four
@@ -180,8 +206,14 @@ the DNS rule is in
 `/etc/NetworkManager/dnsmasq-shared.d/zeitmaschine.conf`. Switching is
 done by the services `zeitmaschine-wlan@hotspot`, `@client` and
 `@new-password`, which run `/usr/local/sbin/zeitmaschine-wlan` as root;
-the player may start exactly these three (polkit rule). If a switch fails,
-the reason is in `./zm logs -n 30`.
+the player may start exactly these three (polkit rule). The profile's
+`autoconnect` is the mode at boot. The boot fallback is the service
+`zeitmaschine-wlan-boot`, enabled by `./zm install`: it runs
+`zeitmaschine-wlan boot` once per boot without holding up the player,
+starts the hotspot without touching `autoconnect`, and writes the reason
+to `/run/zeitmaschine/wlan-auto` (`no-network` or `not-connected`;
+`/run` is empty after every reboot). If a switch fails, the reason is in
+`./zm logs -n 30`, the boot fallback's included.
 
 ## Web interface
 
