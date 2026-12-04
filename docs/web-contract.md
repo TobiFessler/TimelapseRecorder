@@ -6,8 +6,17 @@ Stand: agreed by both sides
 
 The web service listens on port 80; its URL is `http://<pi-address>/`
 (`[web]` in `config.toml`: host `0.0.0.0`, port 80). It runs as the
-installation's service user with `CAP_NET_BIND_SERVICE`, never as root. The
-second QR code of the service-mode WLAN view (E8) encodes this URL.
+installation's service user with `CAP_NET_BIND_SERVICE`, never as root.
+
+The link shown to people is `http://<host name>.local/`, the same in
+hotspot and client mode: the host name's first label in lower case
+(`pi.network.local_name`, read at runtime), published by avahi-daemon over
+mDNS and, in hotspot mode, also answered by the DNS wildcard below. The
+service-mode WLAN view (E8) and the System page (`local_name` in
+`GET /api/system`) show it first and the IP address smaller as a fallback.
+What a phone follows by itself uses the IP address, which needs no name
+lookup: the second QR code of the WLAN view (`http://10.42.0.1/` in
+hotspot mode) and the captive-portal redirect.
 
 ## Access
 
@@ -36,7 +45,8 @@ at the Pi's address. The interface pops up on its own; phones then treat
 the hotspot as "no internet" (accepted by the user).
 
 zm/5-service (step 5.4) sets up, in hotspot mode only, a DNS wildcard that
-resolves every name to the Pi's hotspot address.
+resolves every name to the Pi's hotspot address, `<host name>.local`
+included, for phones that ask unicast DNS instead of mDNS.
 
 ## Camera preview
 

@@ -106,9 +106,8 @@ The Wi-Fi has two modes:
 - **Client:** the Pi connects to known networks as usual, e.g. the one
   entered when flashing. This is how it is after `./zm install`.
 - **Hotspot:** the Pi opens its own Wi-Fi „Zeitmaschine“ (WPA2). Its
-  address there is always `10.42.0.1`, so the web interface is at
-  `http://10.42.0.1/`. Phones get their address from the Pi. There is no
-  internet on the hotspot.
+  address there is always `10.42.0.1`. Phones get their address from the
+  Pi. There is no internet on the hotspot.
 
 The web interface has no protection of its own: in client mode, anyone on
 the same Wi-Fi can control the Zeitmaschine; on the hotspot, anyone with
@@ -151,7 +150,9 @@ after a reboot.
 
 **QR codes:** on the hotspot, service mode → „WLAN“ shows two QR codes:
 „WLAN verbinden“ (scan with the phone camera, the phone joins the hotspot)
-and „Webinterface öffnen“. In client mode only the address is shown.
+and „Webinterface öffnen“. That one opens `http://10.42.0.1/`: the
+address needs no name lookup and always works on the hotspot. In client
+mode there are no QR codes.
 
 **Captive portal:** on the hotspot the Pi resolves every name to its own
 address. After joining, a phone checks whether there is internet; the web
@@ -176,12 +177,18 @@ Keep an eye on the Zeitmaschine from the phone and control it: start,
 pause and stop the recording, sort and name scenes, aim the camera, reboot
 or shut down the Pi.
 
-**Opening:** in the phone's browser `http://<Pi address>/`, port 80; on
-the hotspot that is `http://10.42.0.1/`. The address is shown in the
-service mode under „WLAN“, on the hotspot there is also the QR code
-„Webinterface öffnen“. On the hotspot the phone usually opens the web
-interface by itself after joining (captive portal). Both are described
-under „Wi-Fi and hotspot“.
+**Opening:** in the phone's browser `http://<host name>.local/`, port 80,
+with the host name chosen when flashing, e.g.
+`http://zeitmaschine.local/`. The link is the same on the hotspot and in
+client mode; `avahi-daemon`, which `./zm install` sets up, publishes the
+name. If it does not work (some Android phones in client mode), use the
+IP address: on the hotspot always `http://10.42.0.1/`, otherwise the one
+the router hands out. The service mode shows both under „WLAN“ (the name
+large, the IP address small below it), and so does the web interface
+under System. On the hotspot the service mode also shows the QR code
+„Webinterface öffnen“, and the phone usually opens the web interface by
+itself after joining (captive portal). Both are described under „Wi-Fi
+and hotspot“.
 
 **No login:** anyone on the same Wi-Fi can control everything, including
 stopping the recording and shutting down. On the hotspot only the Wi-Fi

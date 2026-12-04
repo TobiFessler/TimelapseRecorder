@@ -91,8 +91,10 @@ Actions ask first; „Abbrechen“ (cancel) is preselected.
 
 ## Web interface
 
-Open `http://<Pi address>/` in the phone's browser. The address is shown
-in the service mode under „WLAN“.
+Open `http://<host name>.local/` in the phone's browser, e.g.
+`http://zeitmaschine.local/`: the same link on the hotspot and on any
+other Wi-Fi. The service mode shows it under „WLAN“, with the IP address
+below for a phone that cannot resolve the name.
 
 Without another Wi-Fi: choose „Hotspot an/aus“ in the service mode and
 scan the QR code „WLAN verbinden“ with the phone. The web interface then

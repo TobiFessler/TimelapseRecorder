@@ -148,7 +148,9 @@ allem: [README](../README.md) und [operations.md](operations.md).
       „WLAN verbinden“ → Handy im Hotspot (iPhone: _offen_, Android:
       _offen_).
 - [ ] DNS-Wildcard: Laptop im Hotspot, `nslookup example.com` und
-      `nslookup zeitmaschine.test` antworten mit `10.42.0.1`.
+      `nslookup zeitmaschine.test` antworten mit `10.42.0.1`, ebenso
+      `nslookup <Rechnername>.local 10.42.0.1` (für Android-Handys, die
+      `.local` per DNS statt mDNS fragen).
       `nslookup -type=AAAA example.com 10.42.0.1` antwortet ohne
       Wartezeit mit einer leeren Antwort (NoData, nicht REFUSED oder
       SERVFAIL). Ergebnis: _offen_
@@ -278,6 +280,16 @@ nichts auf; was Bilder braucht, steht in Teil B.
 - [ ] Hotspot: Handy per QR-Code „WLAN verbinden“ in den Hotspot, dann
       QR-Code „Webinterface öffnen“ oder `http://10.42.0.1/`: Statusseite.
       iPhone: _offen_, Android: _offen_
+- [ ] Ein Link für beide Modi: `http://<Rechnername>.local/` (Name aus
+      Servicemodus „WLAN“, Zeile „Adresse“, oder System-Seite) öffnet die
+      Statusseite, im Hotspot und im Client-Modus. Vorher auf dem Pi
+      `systemctl is-active avahi-daemon` (active); im Hotspot antwortet
+      `ping -c1 <Rechnername>.local` vom Mac mit 10.42.0.1 (mDNS).
+      Hotspot: iPhone _offen_, Android _offen_. Client-Modus: iPhone
+      _offen_, Android _offen_. Klappt der Name nicht, geht die kleine
+      IP-Adresse darunter (welches Handy, welcher Modus: _offen_). Heißen
+      zwei Rechner im selben WLAN gleich, nennt avahi den zweiten
+      `<Rechnername>-2.local`; Anzeige und Link stimmen dann nicht.
 - [ ] Captive Portal im Hotspot: Nach dem Beitreten öffnet das Handy das
       Webinterface von selbst (Anmeldefenster bzw. Benachrichtigung „Im
       Netzwerk anmelden“), und es lässt sich darin bedienen (Tab wechseln,
