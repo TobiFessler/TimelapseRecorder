@@ -3,7 +3,7 @@
 Was nur auf dem echten Pi geprüft werden kann. Jeder Punkt bekommt ein
 Ergebnis (`ok`, `Fehler: …` oder die Messwerte). Befehle laufen als
 `xstage` in `~/TimelapseRecorder`, wenn nicht anders gesagt. Anleitung zu
-allem: [README](../README.md).
+allem: [README](../README.md) und [operations.md](operations.md).
 
 ## 0. Kartenwechsel
 
@@ -17,8 +17,8 @@ allem: [README](../README.md).
         vorhanden? Ergebnis: _offen_
   - [ ] `grep -n gpio-key /boot/firmware/config.txt`: alte Tastenzeilen.
         Ergebnis: _offen_
-- [ ] Alte Projekte auf einen exFAT-Stick kopieren (README, „Alte Bilder
-      per USB-Stick übernehmen“).
+- [ ] Alte Projekte auf einen exFAT-Stick kopieren ([operations.md](operations.md), „Importing old
+      pictures from a USB stick“).
 - [ ] Neue Karte flashen: Raspberry Pi OS 64-bit Trixie (Desktop), Benutzer
       `xstage`, Hostname, SSH, WLAN, Zeitzone `Europe/Berlin`.
 - [ ] `git clone`, `./zm install --dry-run`, `./zm install`, `sudo reboot`.
@@ -268,7 +268,7 @@ allem: [README](../README.md).
 ### Webinterface am Handy
 
 Mit einem iPhone (Safari) und einem Android-Handy (Chrome). Was die Seiten
-tun: README, „Webinterface“. Ohne Kamera am Pi 3 nimmt der Recorder
+tun: [operations.md](operations.md), „Web interface“. Ohne Kamera am Pi 3 nimmt der Recorder
 nichts auf; was Bilder braucht, steht in Teil B.
 
 - [ ] Client-Modus: Handy im selben WLAN wie der Pi, `http://<Pi-Adresse>/`
@@ -386,8 +386,8 @@ nichts auf; was Bilder braucht, steht in Teil B.
       dadurch im Fenster von etwa 4 ms auf 60–75 ms. Ist sie auf dem Pi
       ähnlich hoch, liegt es daran und nicht am Dekodieren. Ergebnis:
       _offen_
-- [ ] Beide Ergebnisse in die Tabelle im README („Warum die Zeitmaschine
-      ohne Desktop läuft“) eintragen.
+- [ ] Beide Ergebnisse in die Tabelle in [operations.md](operations.md) („Why the Zeitmaschine
+      runs without a desktop“) eintragen.
 
 ### Latenz P3/P4 (von Hand)
 

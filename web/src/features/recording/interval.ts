@@ -5,7 +5,7 @@ export type IntervalInput = { amount: string; unit: Unit };
 
 const UNIT_S: Record<Unit, number> = { s: 1, min: 60 };
 
-// Typical intervals from the README's table, in seconds, for a tap; any
+// Typical intervals from the table in docs/operations.md, in seconds, for a tap; any
 // other is typed in.
 export const CHOICES = [10, 30, 60, 300];
 

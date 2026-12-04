@@ -1,0 +1,397 @@
+# Operations and maintenance
+
+Everything that goes through SSH or the desktop. For day-to-day use, the
+service mode and the web interface are enough, see [README](../README.md).
+
+## New live scene over SSH
+
+At the Zeitmaschine, over SSH:
+
+```bash
+cd ~/TimelapseRecorder
+./zm scene new "Festival 2027" --interval 30
+./zm scene list
+```
+
+`--interval` is the time between two pictures in seconds (at least 1,
+default 30). The new scene is the only live scene from now on; an old live
+scene is kept but is no longer live. The recorder starts within about 5 s,
+and the player shows the scene first. Whether it is recording:
+`./zm status` (line `recorder`).
+
+Guide values for the interval:
+
+- fast movement (people, clouds in the wind): 8–15 s
+- normal movement (a room, plants during the day): 15–60 s
+- slow (plant growth, a building site): 60–300 s
+- very slow, over days and weeks: 300–1800 s
+
+Settings for player and recorder, if needed, are in
+`~/zeitmaschine-data/config.toml` (sections `display`, `params`,
+`loader`, `keys`, `camera`, `recorder`; a typo stops the start with a
+message). Without the file, the defaults apply. What the overlay shows
+(title, icon, progress bar, day, hours, minutes) and how long the title
+card stands before each scene is set in the web interface under
+System → Player; that takes effect without a restart.
+
+After changing `config.toml`:
+
+```bash
+sudo systemctl restart zeitmaschine-player zeitmaschine-recorder
+```
+
+## Desktop and back
+
+Normally the Pi runs in **festival mode**: only player and recorder, no
+desktop. The desktop is there for maintenance.
+
+To the desktop, until the next reboot:
+
+- Esc on a connected USB keyboard, or
+- choose „Desktop“ in the service mode and confirm.
+
+The player quits and the desktop starts. The recorder keeps recording. The
+arcade buttons type nothing on the desktop.
+
+Back to the Zeitmaschine:
+
+- hold |◀ and ▶| together for 5 s, or
+- the icon „Zeitmaschine starten“ on the desktop (the first time, the file
+  manager may ask whether to trust the file), or
+- reboot.
+
+Switch permanently (takes effect now and after every reboot):
+
+```bash
+./zm mode desktop     # boots into the desktop from now on
+./zm mode festival    # back to the Zeitmaschine
+```
+
+`./zm install` sets the start back to festival mode.
+
+### Why the Zeitmaschine runs without a desktop
+
+Against running with the desktop:
+
+- At boot, messages and the taskbar show up before the Zeitmaschine is
+  full screen.
+- The desktop's compositor sits between player and display and can disturb
+  the even frame rate.
+- A connected keyboard controls the desktop right away.
+- The mouse pointer can become visible.
+
+Expected gains without a desktop, **not measured yet**: no pass through
+the compositor, a few hundred MB more RAM for the image cache, less
+background load on the CPU.
+
+`./zm bench` on the Pi 4, in both modes (measurement pending):
+
+| Mode | RAM / cache_mb / frames in cache | P1 (1×, dropped frames) | P2 (frames/s at SPUL_MAX) | P2 rewind (frames/s rewinding) |
+| --- | --- | --- | --- | --- |
+| Festival | _open_ | _open_ | _open_ | _open_ |
+| Desktop | _open_ | _open_ | _open_ | _open_ |
+
+In festival mode, start `./zm bench` over SSH: it stops the player,
+measures directly on the display and starts the player again afterwards.
+In desktop mode no player runs; there, start `./zm bench` in a terminal on
+the desktop, not over SSH. Default: 10 min P1, 30 s P2 (`--p1-seconds`,
+`--p2-seconds`, `--scene`). Then the bench moves to the end of the scene
+and measures rewinding (Z16, line `P2 rewind`); a fresh live scene has no
+end to rewind from.
+
+## Wi-Fi and hotspot
+
+The Wi-Fi has two modes:
+
+- **Client:** the Pi connects to known networks as usual, e.g. the one
+  entered when flashing. This is how it is after `./zm install`.
+- **Hotspot:** the Pi opens its own Wi-Fi „Zeitmaschine“ (WPA2). Its
+  address there is always `10.42.0.1`, so the web interface is at
+  `http://10.42.0.1/`. Phones get their address from the Pi. There is no
+  internet on the hotspot.
+
+The web interface has no protection of its own: in client mode, anyone on
+the same Wi-Fi can control the Zeitmaschine; on the hotspot, anyone with
+the hotspot password.
+
+Switching only happens by hand, in the service mode with „Hotspot an/aus“
+or over SSH:
+
+```bash
+./zm wlan hotspot   # hotspot on
+./zm wlan client    # hotspot off, back to the known networks
+./zm wlan status    # mode now and at next boot, network name, address
+```
+
+The chosen mode stays after a reboot. Playback keeps running while
+switching. An SSH connection over Wi-Fi drops when switching, but the
+switch still finishes. On the hotspot, continue with
+`ssh xstage@10.42.0.1`, with the laptop on the Wi-Fi „Zeitmaschine“.
+
+**Password:** `./zm install` creates it once at random: 12 characters from
+lowercase letters and digits without l, o, 0 and 1, in groups of four
+(like `k7mx-p3qa-9vte`). It stays the same, also on every later
+`./zm install`. It is shown only in the service mode under „WLAN“, as text
+and as a QR code; `zm` and the logs never show it. A new password comes
+only from „WLAN-Passwort neu“ in the service mode or from:
+
+```bash
+./zm wlan new-password
+```
+
+On the hotspot this kicks out all connected phones; they get back in only
+with the new password.
+
+**Wi-Fi off:** Raspberry Pi OS keeps Wi-Fi off until a Wi-Fi country is
+set. `./zm install` then stops and says what to do:
+`sudo raspi-config` → Localisation Options → WLAN Country, then
+`nmcli radio wifi on`. If the hotspot still does not come up, the action
+reports „fehlgeschlagen“ (failed) and the Pi stays in client mode, also
+after a reboot.
+
+**QR codes:** on the hotspot, service mode → „WLAN“ shows two QR codes:
+„WLAN verbinden“ (scan with the phone camera, the phone joins the hotspot)
+and „Webinterface öffnen“. In client mode only the address is shown.
+
+**Captive portal:** on the hotspot the Pi resolves every name to its own
+address. After joining, a phone checks whether there is internet; the web
+interface answers that check with a redirect to itself, and the phone
+opens it by itself. Afterwards the phone reports „no internet“; that is
+intended. This needs the installed web interface
+([web-contract.md](web-contract.md)); without it nothing opens.
+
+Technical details: the hotspot is the NetworkManager profile
+„Zeitmaschine“
+(`/etc/NetworkManager/system-connections/zeitmaschine-hotspot.nmconnection`),
+the DNS rule is in
+`/etc/NetworkManager/dnsmasq-shared.d/zeitmaschine.conf`. Switching is
+done by the services `zeitmaschine-wlan@hotspot`, `@client` and
+`@new-password`, which run `/usr/local/sbin/zeitmaschine-wlan` as root;
+the player may start exactly these three (polkit rule). If a switch fails,
+the reason is in `./zm logs -n 30`.
+
+## Web interface
+
+Keep an eye on the Zeitmaschine from the phone and control it: start,
+pause and stop the recording, sort and name scenes, aim the camera, reboot
+or shut down the Pi.
+
+**Opening:** in the phone's browser `http://<Pi address>/`, port 80; on
+the hotspot that is `http://10.42.0.1/`. The address is shown in the
+service mode under „WLAN“, on the hotspot there is also the QR code
+„Webinterface öffnen“. On the hotspot the phone usually opens the web
+interface by itself after joining (captive portal). Both are described
+under „Wi-Fi and hotspot“.
+
+**No login:** anyone on the same Wi-Fi can control everything, including
+stopping the recording and shutting down. On the hotspot only the Wi-Fi
+password protects it.
+
+The pages keep themselves up to date: what another phone changes shows up
+here after a few seconds. Top right says „Verbunden“ (connected); if
+„Verbinde …“ pulses there, the Pi cannot be reached right now and the page
+reconnects by itself.
+
+The four pages (bar at the bottom):
+
+- **Status:** recorder (recording, paused, error) with the last picture,
+  free space and how long it will last, temperature, undervoltage warning,
+  player, version. Tapping the recorder leads to „Recorder“.
+- **Szenen** (scenes): at the top, the running recording at a glance:
+  title, live since or „Pausiert“, pictures and interval; if the recorder
+  is not recording right now, a red label says so. Tapping it leads to
+  „Recorder“. If no recording is running, „Neue Aufnahme“ leads there.
+  Below are the other scenes in the order of the display. Drag them by the
+  handle on the right; the live scene always stays first and cannot be
+  moved. Hidden scenes are marked „ausgeblendet“.
+- **Edit scene** (tap a scene): title, description and „In der Wiedergabe
+  zeigen“ (show in playback). The display skips a hidden scene when
+  paging and in the automatic run; its pictures are kept. The live scene
+  is edited under „Recorder“.
+- **Recorder:** at the top, large, the camera image, refreshed about once
+  a second, for aiming; like „Kamera ausrichten“ in the service mode. It
+  also comes without a live scene and during a pause; none of it is saved.
+  Below, the running recording: live since or „Pausiert“, pictures,
+  interval, last picture, the last error, „Pausieren“ or „Fortsetzen“ and
+  „Beenden“. Then the settings of the live scene: title, description,
+  interval and „In der Wiedergabe zeigen“, saved with one button; a new
+  interval applies after the next picture. A hidden live scene keeps
+  recording. If no recording is running, the form „Neue Aufnahme“ with
+  title, description and interval is shown there.
+- **System:** version, host name and addresses of the Pi, „Neu starten“
+  and „Herunterfahren“ (both ask first). A Pi that was shut down starts
+  again only after it was briefly cut from power. At the very top is the
+  **Anleitung** (guide): board, pin assignment of the buttons (as this Pi
+  has them in `config.txt`), what the buttons do and how the service mode
+  works.
+
+**Pausing:** the scene stays the live scene and stays first, but the
+camera takes no pictures. Visitors see no pause on the display: after
+three times the interval, `JETZT` disappears, as with a failed camera.
+„Fortsetzen“ continues recording in the same scene; if the pause was
+longer than two intervals, it is a marked gap.
+
+**Stopping** („Beenden“): asks first and is the last chance to set title,
+description and „In der Wiedergabe zeigen“. Afterwards no scene is live.
+The stopped scene stands first on the display and in the list and can be
+dragged elsewhere afterwards. A recording ends the same way when a new
+live scene starts in the service mode or with `./zm scene new`; the
+stopped one then stands right behind the new one.
+
+**Service:** the web interface is the service `zeitmaschine-web.service`,
+set up by `./zm install`. It runs in festival and desktop mode, as
+`xstage` (not as root) and with lower priority than player and recorder.
+`./zm status` shows it, `./zm logs` contains its messages. After the
+player, `./zm update` also checks whether the web interface answers, and
+rolls back otherwise (see „Update and rollback“). A Pi that was installed
+before the web interface existed gets the service with the next
+`./zm install`; until then `./zm update` reminds you.
+
+## Update and rollback
+
+```bash
+cd ~/TimelapseRecorder
+./zm update --dry-run   # only shows what would happen
+./zm update
+```
+
+`./zm update` needs: a branch with an upstream (no „detached HEAD“), no
+local changes in the checkout, festival mode (the player must be running)
+and internet. It pulls from `origin` with `git pull --ff-only`, builds a
+new Python environment if dependencies changed, stops recorder, player and
+web interface, switches the environment, brings the data to the current
+format and starts everything again.
+
+Then it checks for 30 s: the player must run the new commit, must have
+started after the update and must keep beating (three heartbeats about
+5 s apart in `~/zeitmaschine-data/player-heartbeat.json`; the first comes
+after the first frame). Then the web interface must answer on
+`http://127.0.0.1/api/health` within 30 s. Otherwise `zm` rolls back to
+the previous commit by itself and says what was missing.
+
+Which GitHub repository the Pi follows is shown by `./zm status` (line
+`origin`). `./zm update` pulls from there. If the Pi follows a fork
+(e.g. `xstageproject/TimelapseRecorder`), the fork has to be synced with
+`andreaheilrath/TimelapseRecorder` on GitHub first.
+
+Back by hand to the state before the last update:
+
+```bash
+./zm rollback
+```
+
+This resets the code to the commit before the last update and switches
+the Python environment back. It needs no internet and leaves `config.txt`
+alone. It refuses if the checkout has moved on since the update, or after
+an automatic rollback (then the old state is already there). Data format
+migrations stay; the older version reads them.
+
+If an update changes something in `deploy/` (services, button block) or in
+`zm` itself, `zm` says so at the end: then run `./zm install` again, and
+`sudo reboot` afterwards if the button block changed. `zm update` and
+`zm rollback` write neither services nor `config.txt`.
+
+The Python environments are in `~/.local/share/zeitmaschine/venvs/`, the
+services use `venvs/current`. Two are kept. An old `.venv` in the checkout
+is no longer used and can be deleted.
+
+### Restoring config.txt by hand
+
+`./zm install` backs up `config.txt` before every change as
+`/boot/firmware/config.txt.zm-backup-YYYYmmdd-HHMMSS`. Old `gpio-key`
+lines stay, commented out with `# disabled by zm: `. The block written by
+`zm` sits between
+`# BEGIN zeitmaschine (written by zm, do not edit)` and
+`# END zeitmaschine`. Back to the backup:
+
+```bash
+ls /boot/firmware/config.txt.zm-backup-*
+sudo cp -p /boot/firmware/config.txt.zm-backup-<stamp> /boot/firmware/config.txt && sync && sudo reboot
+```
+
+After that, the block and the `# disabled by zm: ` lines are gone until
+`./zm install` runs again. There is no `zm uninstall`. If `./zm install`
+found an old autostart, it lies next to it as
+`/etc/xdg/autostart/timelapse.desktop.disabled-by-zm`; restore it with:
+
+```bash
+sudo mv /etc/xdg/autostart/timelapse.desktop.disabled-by-zm /etc/xdg/autostart/timelapse.desktop
+```
+
+All the way back to the old installation: put the old SD card back in.
+
+## Importing old pictures from a USB stick
+
+The stick must be formatted **exFAT**, not FAT32: FAT32 holds only about
+65,000 files per folder, which at a 30 s interval is about 22 days of
+recording.
+
+1. Old card in the Pi: press Esc, the old program quits and the desktop
+   appears. In the file manager, copy the folder
+   `TimelapseRecorder/projects` to the stick. Reboot.
+2. New card in the Pi: open the desktop (Esc), plug in the stick, open a
+   terminal:
+   ```bash
+   cd ~/TimelapseRecorder
+   ./zm import-legacy --dry-run /media/xstage/<STICK>/projects
+   ./zm import-legacy /media/xstage/<STICK>/projects
+   ./zm scene list
+   ```
+   Each old project becomes a scene that is not live, with the folder name
+   as title. The pictures are copied, the stick is only read. For each
+   project the output says how many pictures were imported and how many
+   were skipped, including how many had no readable timestamp. Pictures
+   from before 27 Feb 2024 have a different stamp and are skipped.
+3. If new pictures were added on the old card in the meantime: copy again,
+   import again. Only the new ones are added.
+4. Back to the Zeitmaschine (icon, |◀+▶| for 5 s, or reboot).
+
+Without a path, `./zm import-legacy` looks in `~/TimelapseRecorder/projects`.
+Keep the old card and the stick as a backup.
+
+The old pictures only know the time since the recording started; the
+clock time from the file date counts as unconfirmed. So old scenes show
+`Tag 03 · 14 h` instead of a clock time. From day 128 of a recording on,
+the old stamp reads the days wrong.
+
+## Troubleshooting
+
+```bash
+./zm status          # version, origin, mode, services, last picture, free space
+./zm logs -f         # logs of player, recorder, watcher, web interface and Wi-Fi, live
+./zm logs -b         # everything since the last boot
+```
+
+- **`./zm install` stops with „zm needs a fresh Raspberry Pi OS 64-bit
+  Trixie“:** wrong system (Bookworm, 32-bit). Flash a new card, see
+  [README](../README.md). Nothing was changed.
+- **Black screen, player keeps restarting:** `./zm logs -f`. An error in
+  `config.toml` is shown there with section and key.
+- **Buttons do not respond:** rebooted after `./zm install`? After every
+  player start the log says `buttons from …`. Only ▶| does not respond:
+  GPIO 18 instead of 27, see „Wiring the buttons“ in the
+  [README](../README.md).
+- **Desktop: buttons type into windows, |◀+▶| does not lead back:** the
+  watcher is not running. If the log says `cannot read the buttons`,
+  `python3-evdev` is missing; systemd then does not restart it.
+  `./zm install` installs it, then reboot.
+- **Update always rolls back, the player reports commit `unknown`:** the
+  player cannot read `git` in the checkout, usually because the checkout
+  belongs to another user. `ls -ld ~/TimelapseRecorder` must show
+  `xstage`.
+- **Recorder does not record:** `./zm status`. If it says
+  `no_live_scene`: run `./zm scene new` first. Camera in the USB 2.0 port?
+  Below 500 MB free space it stops (`[recorder] min_free_mb`). If it says
+  `paused`: the recording is paused in the web interface, press
+  „Fortsetzen“ there.
+- **Web interface does not open:** `./zm status` must show
+  `zeitmaschine-web.service active`, and on the Pi
+  `curl -s http://127.0.0.1/api/health` must return `{"ok":true}`. Is the
+  phone on the same Wi-Fi as the Pi? If the service is missing entirely:
+  `./zm install`.
+- **Web interface does not come back after a change to `config.toml`:**
+  `./zm logs` shows „config.toml: …“. Fix the error; the service retries
+  every 30 seconds and then comes back by itself.
+- **Clock time missing in the overlay:** without a network the Pi does not
+  know the time after a reboot; the time since the recording started still
+  runs correctly.
