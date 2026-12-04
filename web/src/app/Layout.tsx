@@ -17,10 +17,12 @@ export function Layout() {
   return (
     <div className="mx-auto min-h-dvh max-w-xl pb-[calc(4rem+env(safe-area-inset-bottom))]">
       {/* Stays at the top; the pages scroll and slide beneath it. A hairline
-          once something lies under it, as on iOS. */}
+          once something lies under it, as on iOS. As a home-screen web app
+          the page starts under the status bar (black-translucent in
+          index.html): the inset keeps the title below the clock. */}
       <header
         className={cn(
-          "sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-background/80 px-4 backdrop-blur-md transition-colors duration-300",
+          "sticky top-0 z-30 box-content flex h-14 items-center justify-between border-b bg-background/80 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-md transition-colors duration-300",
           above ? "border-border" : "border-transparent",
         )}
       >
