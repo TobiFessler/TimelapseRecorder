@@ -1,7 +1,8 @@
 """The service mode's menu and texts (E6, E8): data only, no logic.
 
 The director walks this menu; the app names an action's outcome by its
-entry's label.
+entry's label. The hotspot entry says what Ja does: on or off, as the WLAN
+is now.
 """
 
 import enum
@@ -21,7 +22,8 @@ class ServiceAction(enum.Enum):
 
     AIM_START = enum.auto()
     AIM_STOP = enum.auto()
-    HOTSPOT_TOGGLE = enum.auto()
+    HOTSPOT_ON = enum.auto()
+    HOTSPOT_OFF = enum.auto()
     NEW_PASSWORD = enum.auto()
     NEW_LIVE_SCENE = enum.auto()
     REBOOT = enum.auto()
@@ -39,15 +41,22 @@ class Entry:
     question: str = ""
 
 
-# The texts of the service mode (E6, E8), the menu in the spec's order.
+HOTSPOT_ON = Entry(
+    "Hotspot einschalten",
+    action=ServiceAction.HOTSPOT_ON,
+    question="Wirklich Hotspot einschalten?",
+)
+HOTSPOT_OFF = Entry(
+    "Hotspot ausschalten",
+    action=ServiceAction.HOTSPOT_OFF,
+    question="Wirklich Hotspot ausschalten?",
+)
+# The texts of the service mode (E6, E8), the menu in the spec's order;
+# HOTSPOT_ON stands for the hotspot entry, see menu().
 MENU = (
     Entry("Kamera ausrichten", page=ServicePage.AIM),
     Entry("WLAN", page=ServicePage.WLAN),
-    Entry(
-        "Hotspot an/aus",
-        action=ServiceAction.HOTSPOT_TOGGLE,
-        question="Wirklich Hotspot umschalten?",
-    ),
+    HOTSPOT_ON,
     Entry(
         "WLAN-Passwort neu",
         action=ServiceAction.NEW_PASSWORD,
@@ -75,9 +84,20 @@ MENU = (
         question="Wirklich zum Desktop wechseln?",
     ),
 )
-MENU_LABELS = tuple(entry.label for entry in MENU)
 # The label of each action's entry, for its outcome line (E6).
-ACTION_LABELS = {entry.action: entry.label for entry in MENU if entry.action}
+ACTION_LABELS = {
+    entry.action: entry.label for entry in (*MENU, HOTSPOT_OFF) if entry.action
+}
+
+
+def menu(hotspot_on: bool) -> tuple[Entry, ...]:
+    """The menu whose hotspot entry turns a running hotspot off, and
+    otherwise on: also when the WLAN mode is unknown, as on the Mac."""
+    if not hotspot_on:
+        return MENU
+    return tuple(HOTSPOT_OFF if e is HOTSPOT_ON else e for e in MENU)
+
+
 # "Abbrechen" comes first and is preselected.
 DIALOG_BUTTONS = ("Abbrechen", "Ja")
 CANCEL, YES = 0, 1

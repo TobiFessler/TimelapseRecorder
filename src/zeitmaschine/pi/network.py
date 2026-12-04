@@ -162,13 +162,13 @@ class Wlan:
             self._state, self._read_at, state = fresh, now, fresh
         return state
 
-    def toggle_hotspot(self) -> bool:
-        """Hotspot off in hotspot mode, else on; whether it worked."""
-        mode = read_state().mode
-        if mode is NetworkMode.UNKNOWN:
-            logger.error("WLAN mode unknown: hotspot on/off not tried")
-            return False
-        unit = CLIENT_UNIT if mode is NetworkMode.HOTSPOT else HOTSPOT_UNIT
+    def set_hotspot(self, on: bool) -> bool:
+        """Hotspot on, or off into client mode; whether it worked.
+
+        Either way whatever the WLAN does now: zeitmaschine-wlan leaves a
+        mode that is on already as it is.
+        """
+        unit = HOTSPOT_UNIT if on else CLIENT_UNIT
         return self._switched(self._start_unit(unit))
 
     def new_password(self) -> bool:

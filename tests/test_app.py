@@ -250,7 +250,9 @@ def fixture_make_player(data_dir, calls, threads):
             switch_to_desktop=recorded("desktop"),
             shutdown=recorded("shutdown"),
             reboot=recorded("reboot"),
-            toggle_hotspot=recorded("hotspot"),
+            set_hotspot=lambda on: recorded(
+                f"hotspot {'on' if on else 'off'}"
+            )(),
             new_wlan_password=recorded("password"),
             network_state=NetworkState,
         )
@@ -521,7 +523,7 @@ def play_on(player, steps=HALTEN_FRAMES + 60):
 @pytest.mark.parametrize(
     ("entry", "name"),
     [
-        pytest.param(HOTSPOT, "hotspot", id="e8-hotspot"),
+        pytest.param(HOTSPOT, "hotspot on", id="e8-hotspot"),
         pytest.param(PASSWORD, "password", id="e8-new-password"),
     ],
 )
@@ -544,12 +546,12 @@ def test_e6_e8_a_blocking_network_action_leaves_the_heartbeat_beating(
 ):  # pylint: disable=unused-argument
     started, release = threading.Event(), threading.Event()
 
-    def blocks():
+    def blocks(_on):
         started.set()
         return release.wait(TIMEOUT)
 
     player = make_player(
-        ScriptedSource(confirm_script(HOTSPOT)), toggle_hotspot=blocks
+        ScriptedSource(confirm_script(HOTSPOT)), set_hotspot=blocks
     )
     try:
         play_on(player)
@@ -566,7 +568,7 @@ def test_e6_e8_a_blocking_network_action_leaves_the_heartbeat_beating(
     ("entry", "keyword", "name", "event"),
     [
         pytest.param(
-            HOTSPOT, "toggle_hotspot", "Hotspot an/aus", "HOTSPOT_TOGGLE"
+            HOTSPOT, "set_hotspot", "Hotspot einschalten", "HOTSPOT_ON"
         ),
         pytest.param(
             PASSWORD, "new_wlan_password", "WLAN-Passwort neu", "NEW_PASSWORD"
@@ -577,7 +579,7 @@ def test_e6_e8_a_blocking_network_action_leaves_the_heartbeat_beating(
 def test_e8_a_failing_network_action_never_shows_or_logs_its_error_text(
     make_player, caplog, entry, keyword, name, event
 ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    def fails():
+    def fails(*_):
         raise subprocess.CalledProcessError(
             4, ["nmcli", "wifi-sec.psk", "geheim-123"], "", "psk geheim-123"
         )
@@ -604,7 +606,8 @@ def test_e6_the_last_action_is_gone_when_the_service_mode_opens_again(
     source = ScriptedSource(confirm_script(HOTSPOT))
     player = make_player(source)
     service_lines(
-        player, lambda lines: "Letzte Aktion: Hotspot an/aus erledigt" in lines
+        player,
+        lambda lines: "Letzte Aktion: Hotspot einschalten erledigt" in lines,
     )
 
     source.script |= hold(Button.PREV, source.polls, 1)  # closes (E6)
@@ -619,12 +622,12 @@ def test_e6_an_outcome_that_comes_after_the_service_mode_closed_never_shows(
 ):  # pylint: disable=unused-argument
     started, release = threading.Event(), threading.Event()
 
-    def blocks():
+    def blocks(_on):
         started.set()
         return release.wait(TIMEOUT)
 
     source = ScriptedSource(confirm_script(HOTSPOT))
-    player = make_player(source, toggle_hotspot=blocks)
+    player = make_player(source, set_hotspot=blocks)
     play_on(player)
     wait_until(started.is_set)
     source.script |= hold(Button.PREV, source.polls, 1)  # closes (E6)
@@ -642,7 +645,7 @@ def test_e8_an_action_confirmed_again_while_it_runs_is_not_queued_again(
 ):  # pylint: disable=unused-argument
     release = threading.Event()
 
-    def blocks():
+    def blocks(_on):
         calls.append("hotspot")
         return release.wait(TIMEOUT)
 
@@ -652,7 +655,7 @@ def test_e8_an_action_confirmed_again_while_it_runs_is_not_queued_again(
         Button.PLAY,
     ] * 3
     player = make_player(
-        ScriptedSource(press_script(confirm_thrice)), toggle_hotspot=blocks
+        ScriptedSource(press_script(confirm_thrice)), set_hotspot=blocks
     )
     play_on(player)
     release.set()
@@ -661,6 +664,38 @@ def test_e8_an_action_confirmed_again_while_it_runs_is_not_queued_again(
     play_on(player, 30)
 
     assert calls == ["hotspot"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "label", "call"),
+    [
+        pytest.param(NetworkMode.CLIENT, "Hotspot einschalten", "hotspot on"),
+        pytest.param(NetworkMode.HOTSPOT, "Hotspot ausschalten", "hotspot off"),
+        pytest.param(NetworkMode.UNKNOWN, "Hotspot einschalten", "hotspot on"),
+    ],
+)
+@pytest.mark.usefixtures("fast_upkeep")
+def test_e8_the_hotspot_entry_says_and_does_what_ja_does_now(
+    make_player, calls, mode, label, call
+):
+    source = ScriptedSource(open_service_script())
+    player = make_player(source, network_state=lambda: NetworkState(mode))
+    service_lines(player)  # the WLAN is read
+
+    entries = player.step().view.service.entries
+    poll = source.polls + 1
+    for button in [Button.FORWARD] * HOTSPOT + [
+        Button.PLAY,
+        Button.FORWARD,
+        Button.PLAY,
+    ]:
+        source.script |= hold(button, poll, 1)
+        poll += 2
+    play_on(player)
+    wait_until(lambda: calls)
+
+    assert entries[HOTSPOT] == label
+    assert calls == [call]
 
 
 def test_e6_e8_status_and_network_are_read_as_the_service_mode_opens(

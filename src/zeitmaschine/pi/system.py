@@ -28,7 +28,7 @@ class Actions:
     """What the player asks of the system (E6, E7, E8).
 
     switch_to_desktop, shutdown and reboot run once the player has closed
-    its window. toggle_hotspot and new_wlan_password run in the action
+    its window. set_hotspot and new_wlan_password run in the action
     thread and may block; they return whether they worked. network_state
     is read in the player's background thread every CATALOG_REFRESH_S
     while the service mode is open or opening, and never raises: what it
@@ -39,7 +39,7 @@ class Actions:
     switch_to_desktop: Callable[[], None]
     shutdown: Callable[[], None]
     reboot: Callable[[], None]
-    toggle_hotspot: Callable[[], bool]
+    set_hotspot: Callable[[bool], bool]
     new_wlan_password: Callable[[], bool]
     network_state: Callable[[], NetworkState]
 
@@ -50,7 +50,9 @@ def log_only_actions() -> Actions:
         switch_to_desktop=_log_only("desktop (E7)"),
         shutdown=_log_only("shutdown (E6)"),
         reboot=_log_only("reboot (E6)"),
-        toggle_hotspot=_log_only("hotspot on/off (E8)"),
+        set_hotspot=lambda on: _log_only(
+            f"hotspot {'on' if on else 'off'} (E8)"
+        )(),
         new_wlan_password=_log_only("new WLAN password (E8)"),
         network_state=lambda: NetworkState(address=network_address()),
     )
@@ -91,7 +93,7 @@ def linux_actions() -> Actions:
         switch_to_desktop=start_desktop,
         shutdown=power_off,
         reboot=reboot,
-        toggle_hotspot=wlan.toggle_hotspot,
+        set_hotspot=wlan.set_hotspot,
         new_wlan_password=wlan.new_password,
         network_state=wlan.state,
     )

@@ -39,7 +39,7 @@ from zeitmaschine.core.scenes.format import (
     capture_interval,
 )
 from zeitmaschine.inputs.input_gate import InputGate
-from zeitmaschine.pi.network import NetworkState, local_name
+from zeitmaschine.pi.network import NetworkMode, NetworkState, local_name
 from zeitmaschine.pi.system import Actions
 from zeitmaschine.player.director import Director
 from zeitmaschine.player.frames import Frame, FrameLoader, jpeg_decoder
@@ -257,6 +257,10 @@ class Player:  # pylint: disable=too-many-instance-attributes
         self._director.set_status_lines(
             lines if session == self._session else ()
         )
+        network = self._network
+        self._director.set_hotspot_on(
+            network is not None and network.mode is NetworkMode.HOTSPOT
+        )
         view = self._director.view(t)
         self._note_service(view)
         requests = self._director.take_actions()
@@ -467,8 +471,10 @@ class Player:  # pylint: disable=too-many-instance-attributes
                 logger.exception("service action %s failed", request.name)
                 return f"{what} fehlgeschlagen"
         try:
-            if request is ServiceAction.HOTSPOT_TOGGLE:
-                worked = self._actions.toggle_hotspot()
+            if request in (ServiceAction.HOTSPOT_ON, ServiceAction.HOTSPOT_OFF):
+                worked = self._actions.set_hotspot(
+                    request is ServiceAction.HOTSPOT_ON
+                )
             else:
                 worked = self._actions.new_wlan_password()
         except Exception as error:  # pylint: disable=broad-exception-caught

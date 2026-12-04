@@ -74,7 +74,7 @@ SHORT = 2 * FPS
 MENU = (
     "Kamera ausrichten",
     "WLAN",
-    "Hotspot an/aus",
+    "Hotspot einschalten",
     "WLAN-Passwort neu",
     "Tastentest",
     "Neue Live-Szene",
@@ -84,9 +84,9 @@ MENU = (
 )
 # The entries that ask first: their question and what Ja requests.
 ACTION_ENTRIES = {
-    "Hotspot an/aus": (
-        "Wirklich Hotspot umschalten?",
-        ServiceAction.HOTSPOT_TOGGLE,
+    "Hotspot einschalten": (
+        "Wirklich Hotspot einschalten?",
+        ServiceAction.HOTSPOT_ON,
     ),
     "WLAN-Passwort neu": (
         "Wirklich neues WLAN-Passwort?",
@@ -1161,6 +1161,35 @@ def test_e6_e7_e8_ja_requests_the_action_of_the_entry(entry):
 
     assert director.take_actions() == [action]
     assert (service.dialog, service.selected) == (None, MENU.index(entry))
+
+
+def test_e8_with_the_hotspot_on_the_entry_turns_it_off():
+    director, _ = make(scene("a"))
+    director.set_hotspot_on(True)
+    start = open_service(director, 10.0)
+    t = taps(director, start, *select("Hotspot einschalten"), PLAY)
+
+    service = director.view(t).service
+    t = taps(director, t, FORWARD, PLAY)
+
+    assert service.entries[MENU.index("Hotspot einschalten")] == (
+        "Hotspot ausschalten"
+    )
+    assert service.dialog.question == "Wirklich Hotspot ausschalten?"
+    assert director.take_actions() == [ServiceAction.HOTSPOT_OFF]
+
+
+def test_e8_ja_does_what_the_dialog_asked_though_the_wlan_changed_since():
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0)
+    t = taps(director, start, *select("Hotspot einschalten"), PLAY)
+    director.set_hotspot_on(True)  # e.g. switched by zm wlan meanwhile
+
+    question = director.view(t).service.dialog.question
+    taps(director, t, FORWARD, PLAY)
+
+    assert question == "Wirklich Hotspot einschalten?"
+    assert director.take_actions() == [ServiceAction.HOTSPOT_ON]
 
 
 @pytest.mark.parametrize(

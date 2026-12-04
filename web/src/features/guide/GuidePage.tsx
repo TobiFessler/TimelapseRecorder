@@ -204,7 +204,7 @@ const SERVICE: [string, string][] = [
   ],
   [
     "Einträge",
-    "Kamera ausrichten · WLAN · Hotspot an/aus · WLAN-Passwort neu · Tastentest · Neue Live-Szene · Pi neu starten · Herunterfahren · Desktop",
+    "Kamera ausrichten · WLAN · Hotspot einschalten (läuft er, „Hotspot ausschalten“) · WLAN-Passwort neu · Tastentest · Neue Live-Szene · Pi neu starten · Herunterfahren · Desktop",
   ],
   [
     "Dialoge",

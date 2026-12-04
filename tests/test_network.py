@@ -219,7 +219,7 @@ def test_e8_a_switch_shows_its_outcome_at_the_next_read(pi, monkeypatch):
     actions = system.linux_actions()
     assert actions.network_state().mode is NetworkMode.CLIENT
 
-    actions.toggle_hotspot()
+    actions.set_hotspot(True)
     pi.nmcli = HOTSPOT
 
     assert actions.network_state().mode is NetworkMode.HOTSPOT
@@ -232,7 +232,7 @@ def test_e8_after_a_switch_every_read_asks_nmcli_until_it_settled(
     now = [100.0]
     monkeypatch.setattr(network.time, "monotonic", lambda: now[0])
     actions = system.linux_actions()
-    actions.toggle_hotspot()
+    actions.set_hotspot(True)
     actions.network_state()
     reads = pi.nmcli_runs
 
@@ -252,25 +252,31 @@ def test_e8_after_a_switch_every_read_asks_nmcli_until_it_settled(
     [
         pytest.param(
             HOTSPOT,
-            "toggle_hotspot",
+            ("set_hotspot", False),
             "zeitmaschine-wlan@client.service",
             id="hotspot-off",
         ),
         pytest.param(
             CLIENT,
-            "toggle_hotspot",
+            ("set_hotspot", True),
             "zeitmaschine-wlan@hotspot.service",
             id="hotspot-on",
         ),
         pytest.param(
             DISCONNECTED,
-            "toggle_hotspot",
+            ("set_hotspot", True),
             "zeitmaschine-wlan@hotspot.service",
             id="hotspot-on-unconnected",
         ),
         pytest.param(
+            {"device": done(code=8)},
+            ("set_hotspot", True),
+            "zeitmaschine-wlan@hotspot.service",
+            id="hotspot-on-mode-unknown",
+        ),
+        pytest.param(
             HOTSPOT,
-            "new_wlan_password",
+            ("new_wlan_password",),
             "zeitmaschine-wlan@new-password.service",
             id="new-password",
         ),
@@ -280,8 +286,9 @@ def test_e8_a_wlan_action_starts_its_unit_without_a_password_prompt(
     pi, answers, action, unit
 ):
     pi.nmcli = answers
+    name, *args = action
 
-    assert getattr(system.linux_actions(), action)() is True
+    assert getattr(system.linux_actions(), name)(*args) is True
 
     assert pi.started == [["systemctl", "--no-ask-password", "start", unit]]
 
@@ -290,23 +297,16 @@ def test_e8_a_wlan_action_starts_its_unit_without_a_password_prompt(
     "answers, systemctl, action, started",
     [
         pytest.param(
-            {"device": done(code=8)},
-            done(),
-            "toggle_hotspot",
-            0,
-            id="mode-unknown",
-        ),
-        pytest.param(
             CLIENT,
             done(code=1, stderr="Job failed"),
-            "toggle_hotspot",
+            ("set_hotspot", True),
             1,
-            id="toggle-refused",
+            id="hotspot-on-refused",
         ),
         pytest.param(
             CLIENT,
             subprocess.TimeoutExpired("systemctl", 30),
-            "new_wlan_password",
+            ("new_wlan_password",),
             1,
             id="new-password-hangs",
         ),
@@ -317,8 +317,9 @@ def test_e8_a_failed_wlan_action_returns_false(
 ):
     pi.nmcli = answers
     pi.systemctl = systemctl
+    name, *args = action
 
-    assert getattr(system.linux_actions(), action)() is False
+    assert getattr(system.linux_actions(), name)(*args) is False
 
     assert len(pi.started) == started
 
@@ -329,7 +330,7 @@ def test_e8_the_hotspot_password_is_never_logged(pi, caplog):
 
     with caplog.at_level(logging.DEBUG):
         assert actions.network_state().password == PASSWORD
-        actions.toggle_hotspot()
+        actions.set_hotspot(False)
         actions.new_wlan_password()
         actions.network_state()
 

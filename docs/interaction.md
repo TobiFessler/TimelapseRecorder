@@ -312,16 +312,18 @@ einem Neustart die Uhrzeit nicht.
   Statuszeile: Version, Szenenanzahl, freier Speicher, verlorene Frames,
   Uhrzeit (bestätigt/unbestätigt), WLAN-Modus und Adresse, Kamera (Zeit seit
   der letzten Aufnahme, letzter Fehler). Darunter ein Menü: Kamera ausrichten
-  · WLAN · Hotspot an/aus · WLAN-Passwort neu · Tastentest · Neue Live-Szene
-  · Pi neu starten · Herunterfahren · Desktop. ◀◀/▶▶ wählen, Play öffnet, |◀
-  oder ▶| schließt den Servicemodus. Aktionen (Hotspot an/aus,
-  WLAN-Passwort neu, Neue Live-Szene, Pi neu starten, Herunterfahren,
-  Desktop) öffnen einen Bestätigungsdialog, z. B. „Wirklich herunterfahren?“,
-  mit „Abbrechen“ und „Ja“; „Abbrechen“ ist vorausgewählt, ◀◀/▶▶ wechseln,
-  Play bestätigt, |◀ oder ▶| bricht ab. Ansichten schließt jede Taste (zurück
-  ins Menü), außer im Tastentest: Kamera ausrichten zeigt das Kamerabild im
-  Vollbild, etwa einmal pro Sekunde neu; diese Bilder werden nicht
-  gespeichert, die normale Aufnahme läuft weiter. WLAN zeigt Modus,
+  · WLAN · Hotspot einschalten · WLAN-Passwort neu · Tastentest · Neue
+  Live-Szene · Pi neu starten · Herunterfahren · Desktop. Läuft der Hotspot,
+  heißt der Eintrag „Hotspot ausschalten“, sonst (auch wenn der WLAN-Modus
+  unbekannt ist) „Hotspot einschalten“: Er sagt, was „Ja“ tut. ◀◀/▶▶ wählen,
+  Play öffnet, |◀ oder ▶| schließt den Servicemodus. Aktionen (Hotspot
+  einschalten/ausschalten, WLAN-Passwort neu, Neue Live-Szene, Pi neu starten,
+  Herunterfahren, Desktop) öffnen einen Bestätigungsdialog, z. B. „Wirklich
+  herunterfahren?“, mit „Abbrechen“ und „Ja“; „Abbrechen“ ist vorausgewählt,
+  ◀◀/▶▶ wechseln, Play bestätigt, |◀ oder ▶| bricht ab. Ansichten schließt
+  jede Taste (zurück ins Menü), außer im Tastentest: Kamera ausrichten zeigt
+  das Kamerabild im Vollbild, etwa einmal pro Sekunde neu; diese Bilder werden
+  nicht gespeichert, die normale Aufnahme läuft weiter. WLAN zeigt Modus,
   Netzname, Adresse und QR-Codes (E8). Tastentest zeigt jede gedrückte Taste
   mit Namen; die Ansicht schließt erst nach 5 s ohne Tastendruck. Neue
   Live-Szene startet sofort mit dem Titel „Live“ und Datum, wenn die Uhrzeit
@@ -338,7 +340,8 @@ einem Neustart die Uhrzeit nicht.
   nichts in Fenster. Es gibt keinen automatischen Rücksprung.
 - **E8** WLAN. Zwei Modi: Hotspot (eigenes WLAN „Zeitmaschine“) oder Client
   (sucht wie gewohnt bekannte Netze). Gewechselt wird nur von Hand über
-  „Hotspot an/aus“; nach einem Neustart gilt der zuletzt gewählte Modus. Das
+  „Hotspot einschalten“/„Hotspot ausschalten“; nach einem Neustart gilt der
+  zuletzt gewählte Modus. Das
   Hotspot-Passwort wird bei der Installation zufällig erzeugt und bleibt
   gleich; nur „WLAN-Passwort neu“ ändert es. Sichtbar ist es nur im
   Servicemodus, als Text und als QR-Code. Die Ansicht WLAN zeigt im Hotspot

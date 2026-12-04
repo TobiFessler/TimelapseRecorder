@@ -23,10 +23,10 @@ from zeitmaschine.player.service_menu import (
     KEY_TEST_IDLE,
     KEY_TEST_SHOWN,
     MENU,
-    MENU_LABELS,
     YES,
     Entry,
     ServiceAction,
+    menu,
 )
 from zeitmaschine.player.transport import Direction, Rewind, Transport
 from zeitmaschine.player.view import (
@@ -166,6 +166,10 @@ class Director:  # pylint: disable=too-many-instance-attributes
         self._menu_index = 0
         # Index into DIALOG_BUTTONS while a dialog is open.
         self._dialog_choice: int | None = None
+        # The entry whose dialog is open: Ja does what it asked, even if
+        # the WLAN changed meanwhile.
+        self._dialog_entry: Entry | None = None
+        self._hotspot_on = False
         self._page: ServicePage | None = None
         self._key_names: deque[str] = deque(maxlen=KEY_TEST_SHOWN)
         # Requested and not yet taken; the app takes them every step.
@@ -185,6 +189,11 @@ class Director:  # pylint: disable=too-many-instance-attributes
     def set_status_lines(self, lines: Sequence[str]) -> None:
         """System status for the service screen, as the app reads it."""
         self._status_lines = tuple(lines)
+
+    def set_hotspot_on(self, on: bool) -> None:
+        """Whether the hotspot runs, as the app last read it (E8): the
+        menu then offers to turn it off, else on."""
+        self._hotspot_on = on
 
     def set_settings(self, settings: PlayerSettings) -> None:
         """Title card and overlay (S6, O10), as the app last read them.
@@ -527,7 +536,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
         elif button in _SCENE_STEPS:
             self._close_service(t, closing=button)
         elif button is Button.PLAY:
-            self._open_entry(MENU[self._menu_index])
+            self._open_entry(menu(self._hotspot_on)[self._menu_index])
         else:
             # The ends stop the selection: pressing on is a safe way to the
             # first or last entry.
@@ -537,7 +546,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
     def _dialog_press(self, button: Button) -> None:
         if button is Button.PLAY:
             if self._dialog_choice == YES:
-                self._actions.append(MENU[self._menu_index].action)
+                self._actions.append(self._dialog_entry.action)
             self._dialog_choice = None
         elif button in _SCENE_STEPS:
             self._dialog_choice = None
@@ -549,6 +558,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
     def _open_entry(self, entry: Entry) -> None:
         if entry.action is not None:
             self._dialog_choice = CANCEL
+            self._dialog_entry = entry
             return
         self._page = entry.page
         if entry.page is ServicePage.AIM:
@@ -777,13 +787,13 @@ class Director:  # pylint: disable=too-many-instance-attributes
         dialog = None
         if self._dialog_choice is not None:
             dialog = ServiceDialog(
-                question=MENU[self._menu_index].question,
+                question=self._dialog_entry.question,
                 buttons=DIALOG_BUTTONS,
                 selected=self._dialog_choice,
             )
         return ServiceView(
             lines=(count, *self._status_lines),
-            entries=MENU_LABELS,
+            entries=tuple(e.label for e in menu(self._hotspot_on)),
             selected=self._menu_index,
             dialog=dialog,
             page=self._page,
