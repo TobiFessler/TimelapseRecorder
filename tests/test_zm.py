@@ -2211,3 +2211,121 @@ def test_web_power_actions_are_allowed_as_the_web_units_user(pi):
     assert f"User={USER}" in unit_lines(pi, WEB)
     assert f'subject.user !== "{USER}"' in rule
     assert WEB not in rule
+
+
+# --- check_lost and switch_to_main with the real git -------------------
+
+
+def zm_function(name):
+    """The bash function NAME as zm defines it."""
+    text = (PROJECT / "zm").read_text(encoding="utf-8")
+    match = re.search(rf"^{name}\(\) {{\n.*?^}}\n", text, re.M | re.S)
+    return match.group(0)
+
+
+def git(repo, *args):
+    """git in repo, its output without the last newline."""
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+@pytest.fixture(name="clone")
+def fixture_clone(tmp_path, monkeypatch):
+    """A GitHub stand-in with main at a, b, c and a checkout of it from
+    when main was at b, on a branch without upstream, as one pushed to
+    from a Mac."""
+    for key, value in {
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }.items():
+        monkeypatch.setenv(key, value)
+    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(origin)], check=True)
+    for message in ("a", "b"):
+        git(origin, "commit", "-q", "--allow-empty", "-m", message)
+    subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
+    git(clone, "switch", "-q", "-c", "zm/5-service")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "service")
+    git(origin, "commit", "-q", "--allow-empty", "-m", "c")
+    git(
+        clone,
+        "fetch",
+        "-q",
+        "origin",
+        "+refs/heads/main:refs/remotes/origin/main",
+    )
+    return origin, clone
+
+
+def run_switch_to_main(clone):
+    """zm's check_lost, then switch_to_main, in clone: exit code, output."""
+    script = "\n".join(
+        [
+            "set -euo pipefail",
+            f"REPO={clone}",
+            "MAIN=main ORIGIN_MAIN=refs/remotes/origin/main DRY_RUN=0",
+            'git_query() { git -C "$REPO" "$@"; }',
+            'as_user() { "$@"; }',
+            'refuse_update() { shift; echo "refused: $*"; exit 3; }',
+            zm_function("short"),
+            zm_function("check_lost"),
+            zm_function("switch_to_main"),
+            'check_lost; switch_to_main || { echo "$REASON"; exit 4; }',
+        ]
+    )
+    run = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, check=False
+    )
+    return run.returncode, run.stdout + run.stderr
+
+
+def test_switch_to_main_from_a_branch_without_upstream(clone):
+    origin, clone = clone
+
+    code, out = run_switch_to_main(clone)
+
+    assert (code, out) == (0, "")
+    assert git(clone, "symbolic-ref", "--short", "HEAD") == "main"
+    assert git(clone, "rev-parse", "HEAD") == git(origin, "rev-parse", "main")
+    # The branch it came from keeps its commit.
+    assert git(clone, "log", "-1", "--format=%s", "zm/5-service") == "service"
+
+
+def test_switch_to_main_from_a_detached_head_on_a_branch(clone):
+    _, clone = clone
+    git(clone, "switch", "-q", "--detach", "zm/5-service")
+
+    assert run_switch_to_main(clone)[0] == 0
+
+
+@pytest.mark.parametrize(
+    "where", ["main", "detached"], ids=["on-main", "detached-head"]
+)
+def test_switch_to_main_refuses_to_drop_a_commit_only_the_pi_has(clone, where):
+    _, clone = clone
+    git(clone, "switch", "-q", "main" if where == "main" else "--detach")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "only here")
+    head = git(clone, "rev-parse", "HEAD")
+
+    code, out = run_switch_to_main(clone)
+
+    assert code == 3
+    assert f"refused: commit {head[:7]} is on no other branch" in out
+    assert git(clone, "rev-parse", "HEAD") == head
+
+
+def test_switch_to_main_takes_a_local_main_behind_origin_along(clone):
+    """Local main at b, all of it on origin: moved to c, nothing lost."""
+    origin, clone = clone
+    git(clone, "switch", "-q", "main")
+
+    assert run_switch_to_main(clone)[0] == 0
+    assert git(clone, "rev-parse", "main") == git(origin, "rev-parse", "main")
