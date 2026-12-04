@@ -20,10 +20,7 @@ export function AppRouter() {
           <Route path="kamera" element={<Navigate to="/recorder" replace />} />
           <Route path="system" element={<SystemPage />} />
           {/* Under System, so its tab stays marked; the bar keeps four. */}
-          <Route
-            path="system/anleitung"
-            element={<GuidePage backTo="/system" />}
-          />
+          <Route path="system/anleitung" element={<GuidePage />} />
         </Route>
       </Routes>
     </BrowserRouter>

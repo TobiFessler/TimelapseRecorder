@@ -1,11 +1,12 @@
-import { ChevronLeft } from "lucide-react";
-import { Link, Navigate, useParams } from "react-router";
-import { Button } from "@/components/ui/button";
+import { Navigate, useParams } from "react-router";
 import { useListScenesQuery } from "@/shared/api/generated";
 import { sceneFacts } from "./format";
 import { SceneForm } from "./SceneForm";
 
-/** A scene's page; the live scene's is the Recorder tab. */
+/**
+ * A scene's page; the live scene's is the Recorder tab. The way back to
+ * Szenen is in the header.
+ */
 export function SceneDetailPage() {
   const { id } = useParams();
   const { scene, isLoading } = useListScenesQuery(undefined, {
@@ -17,12 +18,6 @@ export function SceneDetailPage() {
   if (scene?.live) return <Navigate to="/recorder" replace />;
   return (
     <section className="space-y-4">
-      <Button variant="ghost" asChild className="-ml-3">
-        <Link to="/szenen">
-          <ChevronLeft />
-          Szenen
-        </Link>
-      </Button>
       {scene ? (
         <>
           <header className="space-y-1">

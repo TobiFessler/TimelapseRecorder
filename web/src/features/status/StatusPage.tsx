@@ -7,6 +7,8 @@ import {
   type Status,
   useGetStatusQuery,
 } from "@/shared/api/generated";
+import { Appear } from "@/shared/motion/Appear";
+import { RollingText } from "@/shared/motion/RollingText";
 import {
   PAUSED,
   forecastText,
@@ -37,48 +39,62 @@ export function StatusView({ status }: { status: Status }) {
   const note = throttleNote(system.throttled);
   return (
     <div className="space-y-4">
-      <RecorderRow recorder={status.recorder} />
+      <Appear index={0}>
+        <RecorderRow recorder={status.recorder} />
+      </Appear>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Speicher</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <dl className="space-y-2">
-            <Row term="Frei" mono>
-              {disk.free_mb === null ? "unbekannt" : formatFree(disk.free_mb)}
-            </Row>
-            <Row term="Prognose">{forecastText(status)}</Row>
-          </dl>
-        </CardContent>
-      </Card>
+      <Appear index={1}>
+        <Card>
+          <CardHeader>
+            <CardTitle>Speicher</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <dl className="space-y-2">
+              <Row term="Frei" mono>
+                {disk.free_mb === null ? (
+                  "unbekannt"
+                ) : (
+                  <RollingText text={formatFree(disk.free_mb)} />
+                )}
+              </Row>
+              <Row term="Prognose">{forecastText(status)}</Row>
+            </dl>
+          </CardContent>
+        </Card>
+      </Appear>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>System</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {warning !== null && (
-            <p role="alert" className={cn("rounded-md p-2", TONES.warn)}>
-              Achtung: {warning}
-            </p>
-          )}
-          {note !== null && <p className="text-muted-foreground">{note}</p>}
-          <dl className="space-y-2">
-            <Row term="Temperatur" mono>
-              {system.cpu_temperature_c === null
-                ? "unbekannt"
-                : formatTemperature(system.cpu_temperature_c)}
-            </Row>
-            <Row term="Player">
-              <StateBadge label={playerLabel(player.heartbeat_age_s)} />
-            </Row>
-            <Row term="Version" mono>
-              {system.version}
-            </Row>
-          </dl>
-        </CardContent>
-      </Card>
+      <Appear index={2}>
+        <Card>
+          <CardHeader>
+            <CardTitle>System</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {warning !== null && (
+              <p role="alert" className={cn("rounded-md p-2", TONES.warn)}>
+                Achtung: {warning}
+              </p>
+            )}
+            {note !== null && <p className="text-muted-foreground">{note}</p>}
+            <dl className="space-y-2">
+              <Row term="Temperatur" mono>
+                {system.cpu_temperature_c === null ? (
+                  "unbekannt"
+                ) : (
+                  <RollingText
+                    text={formatTemperature(system.cpu_temperature_c)}
+                  />
+                )}
+              </Row>
+              <Row term="Player">
+                <StateBadge label={playerLabel(player.heartbeat_age_s)} />
+              </Row>
+              <Row term="Version" mono>
+                {system.version}
+              </Row>
+            </dl>
+          </CardContent>
+        </Card>
+      </Appear>
     </div>
   );
 }
@@ -123,7 +139,7 @@ function CaptureText({
     <>
       {paused}letzte Aufnahme{" "}
       <span className="font-mono">
-        {formatAge(recorder.last_capture_age_s)}
+        <RollingText text={formatAge(recorder.last_capture_age_s)} />
       </span>
     </>
   );

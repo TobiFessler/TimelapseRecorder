@@ -13,6 +13,7 @@ import {
   useGetStatusQuery,
   useListScenesQuery,
 } from "@/shared/api/generated";
+import { RollingText } from "@/shared/motion/RollingText";
 import {
   NewRecordingForm,
   PauseButton,
@@ -204,7 +205,9 @@ function LiveRecording({
             )}
             {scene?.hidden && <Badge variant="secondary">ausgeblendet</Badge>}
           </p>
-          <p className="font-mono text-xs text-muted-foreground">{facts}</p>
+          <p className="font-mono text-xs text-muted-foreground">
+            <RollingText text={facts} />
+          </p>
         </header>
         {/* Only what keeps it from recording; the Status tab has the rest. */}
         {label.tone === "bad" && <StateBadge label={label} />}

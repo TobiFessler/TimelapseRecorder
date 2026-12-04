@@ -50,6 +50,16 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* The connection dot while it waits: a slow breath, not a blink. */
+@theme {
+  --animate-breathe: breathe 2.4s ease-in-out infinite;
+  @keyframes breathe {
+    50% {
+      opacity: 0.35;
+    }
+  }
+}
+
 /* Only a dark theme, in the display's colours: OFF_WHITE and AMBER. */
 :root {
   color-scheme: dark;

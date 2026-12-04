@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { RecordingCard } from "@/features/recording/RecordingCard";
 import { type SceneSummary, useListScenesQuery } from "@/shared/api/generated";
+import { Appear } from "@/shared/motion/Appear";
 import { PLUGINS, SENSORS } from "./dragging";
 import { Thumb } from "./Thumb";
 import { dropMove, listSignature, sceneFacts } from "./format";
@@ -21,7 +22,9 @@ import { useMoveScene } from "./useMoveScene";
 export function ScenesPage() {
   return (
     <div className="space-y-2">
-      <RecordingCard />
+      <Appear index={0}>
+        <RecordingCard />
+      </Appear>
       <SceneList />
     </div>
   );
@@ -117,25 +120,28 @@ function SortableScene({
   });
   return (
     <li ref={ref} className={cn(isDragging && "relative z-10 shadow-lg")}>
-      <SceneCard
-        scene={scene}
-        handle={
-          <Button
-            ref={handleRef}
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={`„${scene.title}“ verschieben`}
-            aria-roledescription="Ziehgriff"
-            aria-disabled={disabled}
-            // Only the handle keeps the browser from scrolling, so a drag
-            // starts at once; the rest of the card scrolls the list.
-            className="cursor-grab touch-none aria-disabled:opacity-50"
-          >
-            <GripVertical />
-          </Button>
-        }
-      />
+      {/* Inside the item: dnd-kit moves the item itself while dragging. */}
+      <Appear index={index + 1}>
+        <SceneCard
+          scene={scene}
+          handle={
+            <Button
+              ref={handleRef}
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`„${scene.title}“ verschieben`}
+              aria-roledescription="Ziehgriff"
+              aria-disabled={disabled}
+              // Only the handle keeps the browser from scrolling, so a drag
+              // starts at once; the rest of the card scrolls the list.
+              className="cursor-grab touch-none aria-disabled:opacity-50"
+            >
+              <GripVertical />
+            </Button>
+          }
+        />
+      </Appear>
     </li>
   );
 }

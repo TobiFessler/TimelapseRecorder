@@ -12,6 +12,7 @@ import {
   useGetStatusQuery,
   useListScenesQuery,
 } from "@/shared/api/generated";
+import { RollingText } from "@/shared/motion/RollingText";
 import { formatInterval } from "./interval";
 import { liveText } from "./live";
 
@@ -105,7 +106,7 @@ function LiveCard({
         </span>
         {facts && (
           <span className="block font-mono text-xs text-muted-foreground">
-            {facts}
+            <RollingText text={facts} />
           </span>
         )}
         {/* Only that it does not record; the why is on the Recorder tab. */}

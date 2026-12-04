@@ -1,7 +1,4 @@
 import { cn } from "cn";
-import { ChevronLeft } from "lucide-react";
-import { Link } from "react-router";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TONES } from "@/features/status/tones";
 import {
@@ -21,23 +18,15 @@ import {
 
 /**
  * How the Pi is wired and how the buttons work. Reads only the button pins
- * from "/api/system", so it can move to a tab of its own; backTo is the
- * page a back link leads to, none without it.
+ * from "/api/system", so it can move to a tab of its own. The way back,
+ * below a tab, is in the header.
  */
-export function GuidePage({ backTo }: { backTo?: string }) {
+export function GuidePage() {
   const { data, isError } = useGetSystemQuery();
   const buttons = data?.buttons ?? [];
   const pins = headerPins(buttons);
   return (
     <section className="space-y-4">
-      {backTo !== undefined && (
-        <Button variant="ghost" asChild className="-ml-3">
-          <Link to={backTo}>
-            <ChevronLeft />
-            System
-          </Link>
-        </Button>
-      )}
       <h2 className="font-heading text-lg">Anleitung</h2>
 
       <Card>

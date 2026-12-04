@@ -22,6 +22,7 @@ import {
   useRebootMutation,
   useShutdownMutation,
 } from "@/shared/api/generated";
+import { Appear } from "@/shared/motion/Appear";
 import { addressUrl } from "./address";
 import { PlayerCard } from "./PlayerCard";
 
@@ -29,16 +30,24 @@ export function SystemPage() {
   const { data, isError } = useGetSystemQuery();
   return (
     <div className="space-y-4">
-      <GuideRow />
-      {data ? (
-        <SystemCard info={data} />
-      ) : (
-        <p className="py-4 text-muted-foreground">
-          {isError ? "System nicht erreichbar." : "Lade System …"}
-        </p>
-      )}
-      <PlayerCard />
-      <PowerCard />
+      <Appear index={0}>
+        <GuideRow />
+      </Appear>
+      <Appear index={1}>
+        {data ? (
+          <SystemCard info={data} />
+        ) : (
+          <p className="py-4 text-muted-foreground">
+            {isError ? "System nicht erreichbar." : "Lade System …"}
+          </p>
+        )}
+      </Appear>
+      <Appear index={2}>
+        <PlayerCard />
+      </Appear>
+      <Appear index={3}>
+        <PowerCard />
+      </Appear>
     </div>
   );
 }

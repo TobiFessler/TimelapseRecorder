@@ -1,4 +1,5 @@
 import { RecordingPanel } from "@/features/recording/RecordingPanel";
+import { Appear } from "@/shared/motion/Appear";
 import { LivePicture } from "./LivePicture";
 
 /**
@@ -8,8 +9,12 @@ import { LivePicture } from "./LivePicture";
 export function RecorderPage() {
   return (
     <div className="space-y-4">
-      <LivePicture />
-      <RecordingPanel />
+      <Appear index={0}>
+        <LivePicture />
+      </Appear>
+      <Appear index={1}>
+        <RecordingPanel />
+      </Appear>
     </div>
   );
 }

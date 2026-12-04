@@ -1,3 +1,4 @@
+import { LazyMotion, MotionConfig, domAnimation } from "motion/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Provider } from "react-redux";
@@ -11,7 +12,13 @@ startEvents(store.dispatch);
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Provider store={store}>
-      <AppRouter />
+      {/* domAnimation: no layout animations are used. "user": a phone set
+          to reduce motion gets fades only, no movement. */}
+      <LazyMotion features={domAnimation} strict>
+        <MotionConfig reducedMotion="user">
+          <AppRouter />
+        </MotionConfig>
+      </LazyMotion>
     </Provider>
   </StrictMode>,
 );

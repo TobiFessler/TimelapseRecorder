@@ -61,7 +61,6 @@ function buttons(nextGpio = 27, inConfig: boolean | boolean[] = true) {
 
 function renderPage(
   buttonPins: ButtonPin[],
-  backTo?: string,
   configTxt: SystemInfo["config_txt"] = "read",
 ) {
   fakeServer(() =>
@@ -76,7 +75,7 @@ function renderPage(
   const { container } = render(
     <Provider store={makeStore()}>
       <MemoryRouter>
-        <GuidePage backTo={backTo} />
+        <GuidePage />
       </MemoryRouter>
     </Provider>,
   );
@@ -128,7 +127,7 @@ describe("guide page", () => {
   });
 
   it("says when config.txt exists but cannot be read", async () => {
-    renderPage(buttons(27, false), undefined, "unreadable");
+    renderPage(buttons(27, false), "unreadable");
 
     expect((await screen.findByRole("status")).textContent).toBe(
       "Standardbelegung, /boot/firmware/config.txt auf diesem Gerät nicht lesbar.",
@@ -173,13 +172,5 @@ describe("guide page", () => {
       expect(at(1)[0]).toBeLessThan(at(2)[0]);
     }
     expect(container.querySelectorAll("svg[role=img]")).toHaveLength(2);
-  });
-
-  it("leads back to the system page", async () => {
-    renderPage(buttons(), "/system");
-
-    const back = screen.getByRole("link", { name: "System" });
-    expect(back.getAttribute("href")).toBe("/system");
-    await screen.findByText("Nächste", { exact: false, selector: "td" });
   });
 });
