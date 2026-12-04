@@ -1115,6 +1115,50 @@ def test_an_update_stopped_after_the_checkout_goes_back_before_it_exits(pi):
     )
 
 
+def test_an_update_stopped_while_it_goes_back_still_goes_back(pi):
+    """The health check failed and zm goes back; systemd stops the unit
+    meanwhile: going back is done again, to the end, and said so."""
+    pi.state |= {
+        "upstream": NEW_HEAD,
+        "player": "early",
+        "kill_at": "systemctl stop",
+        "kill_nth": 2,  # the first is the update's own
+    }
+    before = pi.current_venv()
+
+    run = pi.zm("update")
+
+    assert run.code != 0
+    assert run.err.splitlines()[-1].endswith(f"Rolled back to {OLD_HEAD}.")
+    assert pi.state["head"] == OLD_HEAD
+    assert pi.current_venv() == before
+    assert "zeitmaschine-player.service" in pi.state["active"]
+    report = pi.state["reports"][-1]
+    assert (report["state"], report["code"], report["back"]) == (
+        "failed",
+        "interrupted",
+        "yes",
+    )
+
+
+def test_an_update_stopped_once_it_is_done_stays_done(pi):
+    """zm stopped after the done state: the new version runs and stays."""
+    status = pi.data_dir / UPDATE_STATUS
+    pi.state |= {
+        "upstream": NEW_HEAD,
+        # fetch, install, restart, check, done
+        "kill_at": f"mv {status}.zm-new {status}",
+        "kill_nth": 5,
+    }
+
+    run = pi.zm("update")
+
+    assert pi.state["kill_seen"] == 5
+    assert "Rolled back" not in run.err
+    assert pi.state["head"] == NEW_HEAD
+    assert pi.state["reports"][-1]["state"] == "done"
+
+
 def test_an_update_that_stops_on_an_error_still_tells_the_screen(pi):
     """A command failing under set -e ends zm wherever it is."""
     pi.state["upstream"] = NEW_HEAD

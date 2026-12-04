@@ -34,7 +34,9 @@ checkout -B main leaves the one it came from. A commit without an entry
 in state["locks"] has no requirements.lock. mv keeps each update status
 zm writes for the screen in state["reports"]. flock fails while
 state["locked"]. python -m zeitmaschine COMMAND sends its caller SIGTERM
-if COMMAND is state["kills"], as systemd stopping the update unit would.
+if COMMAND is state["kills"], as systemd stopping the update unit would;
+any fake does so, after it acted, on the state["kill_nth"]th call whose
+name and arguments start with state["kill_at"] (e.g. "systemctl stop").
 
 NetworkManager knows the profile last loaded, state["nm_profile"], and
 the client profile Atelier, and wlan0 runs the hotspot ("hotspot") or
@@ -80,8 +82,20 @@ def main(name, args):
     state_path = Path(os.environ["ZM_FAKE_STATE"])
     state = json.loads(state_path.read_text(encoding="utf-8"))
     code = _FAKES_BY_NAME.get(name, _nothing)(state, args)
+    kill = _counts_to_kill(state, [name, *args])
     state_path.write_text(json.dumps(state), encoding="utf-8")
+    if kill:
+        os.kill(os.getppid(), signal.SIGTERM)
     return code
+
+
+def _counts_to_kill(state, call):
+    """Whether this call is the state["kill_nth"]th of state["kill_at"]."""
+    at = state.get("kill_at")
+    if not at or " ".join(call)[: len(at)] != at:
+        return False
+    state["kill_seen"] = state.get("kill_seen", 0) + 1
+    return state["kill_seen"] == state.get("kill_nth", 1)
 
 
 def _nothing(_state, _args):

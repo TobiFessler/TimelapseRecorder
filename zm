@@ -800,8 +800,13 @@ install_due() {
 # deploy_note: after update and rollback, which leave the installed units
 # and config.txt as they are, whether zm install is due (install_due).
 deploy_note() {
-    local reboot=""
     install_due
+    install_note
+}
+
+# install_note: what install_due found, told.
+install_note() {
+    local reboot=""
     if [[ $INSTALL_NEEDED == no ]]; then
         return 0
     fi
@@ -878,16 +883,18 @@ fail_update() {
         die "update failed: $reason. Nothing was changed."
     fi
     read -r old back <<<"$UPDATE_BACK"
-    UPDATE_BACK=""
     # Data migrations stay: the version before reads them
     # (docs/data-format.md).
     echo "zm: update failed: $reason; going back to $old" >&2
+    # UPDATE_BACK stays until go_back is through: zm stopped during it
+    # (update_exit) runs it once more, which it bears.
     # shellcheck disable=SC2086 # VENV BRANCH
     if ! go_back "$old" $back; then
         report_update failed "code=$code" "reason=$reason" \
             "commit=$(short "$old")" back=no "failed=$FAILED"
         die "update failed: $reason. Going back to $old failed too: $FAILED"
     fi
+    UPDATE_BACK=""
     report_update failed "code=$code" "reason=$reason" \
         "commit=$(short "$old")" back=yes
     die "update failed: $reason. Rolled back to $old."
@@ -1066,6 +1073,9 @@ cmd_update() {
             web_healthy || fail_update web "$REASON"
         fi
     fi
+    # Until done is reported, zm stopping still goes back (update_exit).
+    install_due
+    report_update done "commit=$(short "$new")" "install=$INSTALL_NEEDED"
     UPDATE_BACK=""
     if ((!DRY_RUN)); then
         if web_installed; then
@@ -1075,8 +1085,7 @@ cmd_update() {
             warn "no $WEB yet; ./zm install sets up the web interface"
         fi
     fi
-    deploy_note
-    report_update done "commit=$(short "$new")" "install=$INSTALL_NEEDED"
+    install_note
 }
 
 # The code and its venv only: config.txt stays, as buttons that stop
