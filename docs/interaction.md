@@ -330,6 +330,12 @@ einem Neustart die Uhrzeit nicht.
   bestätigt ist, sonst „Live“ mit fortlaufender Nummer. Solange der
   Servicemodus offen ist, wirken die Tasten nicht auf die Wiedergabe. 30 s
   ohne Eingabe schließt ihn; ein offener Dialog gilt dann als abgebrochen.
+  Das Menü geht den Statuszeilen vor: Passt es nicht ganz darunter, fallen
+  Statuszeilen in derselben Reihenfolge weg wie in der WLAN-Ansicht, bis es
+  passt, nur die Kamerazeilen und die letzte Aktion nicht. Reicht das nicht
+  (kleiner Bildschirm), rollt das Menü mit der Auswahl, mit mindestens drei
+  sichtbaren Zeilen, und ein Pfeil am Rand zeigt, dass darüber oder
+  darunter Einträge verborgen sind.
 - **E7** Desktop für Wartung. Hin: Esc auf einer angeschlossenen Tastatur,
   oder der Eintrag „Desktop“ im Servicemodus (E6). Die Zeitmaschine beendet
   sich, der Desktop startet; der Recorder nimmt weiter auf. Das gilt nur bis

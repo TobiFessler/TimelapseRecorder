@@ -46,12 +46,21 @@ PREVIEW_STALE_S = 5.0
 # Scanners want four light modules around a QR code.
 QR_QUIET_ZONE = 4
 
-# The status lines the WLAN view drops first where its QR codes need the
-# room (E8), by how they start: the WLAN line its own lines repeat, the
-# recorder's second free space figure, then what matters least while
-# setting up the network. The camera lines (E6 always shows them) and the
-# last action, often the hotspot just switched, go last.
-WLAN_VIEW_DROPS = (
+# The status lines the screen keeps longest, by how they start: the camera
+# lines (E6 always shows them) and the last action, often the hotspot just
+# switched. The menu screen scrolls rather than drop them (E6).
+CAMERA_STATUS = (
+    "Recorder:",
+    "Letzter Fehler:",
+    "Letzte Aufnahme:",
+    "Letzte Aktion:",
+)
+# The status lines dropped first where the screen is short of room, by how
+# they start: where the WLAN view's QR codes need it (E8), or the menu its
+# rows (E6). First the WLAN line the WLAN view repeats, the recorder's
+# second free space figure, then what matters least while setting up the
+# network; CAMERA_STATUS last.
+STATUS_DROPS = (
     "WLAN:",
     "Frei laut Recorder:",
     "Live-Szene:",
@@ -60,10 +69,7 @@ WLAN_VIEW_DROPS = (
     "Szenen:",
     "Frei:",
     "Uhrzeit:",
-    "Recorder:",
-    "Letzter Fehler:",
-    "Letzte Aufnahme:",
-    "Letzte Aktion:",
+    *CAMERA_STATUS,
 )
 
 # [0-9], not \d: other scripts' digits are no running number.

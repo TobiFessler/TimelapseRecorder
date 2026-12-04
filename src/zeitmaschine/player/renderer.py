@@ -1,3 +1,6 @@
+# All drawing shares one GPU renderer and its texture caches, so it stays
+# in one module; the service screens are what to move out if it grows.
+# pylint: disable=too-many-lines
 """Renderer: draws a View and a frame on the GPU, with vsync.
 
 Everything visible, every alpha and every text comes from the View; this
@@ -20,11 +23,12 @@ from pygame._sdl2 import video
 from zeitmaschine.core.scenes.format import Crop
 from zeitmaschine.player.frames import Frame
 from zeitmaschine.player.service import (
+    CAMERA_STATUS,
     KEY_TEST_EMPTY,
     KEY_TEST_HINT,
     KEY_TEST_TITLE,
     OPENING_TEXT,
-    WLAN_VIEW_DROPS,
+    STATUS_DROPS,
     AimPicture,
     QrCode,
     WlanPage,
@@ -87,6 +91,12 @@ _SERVICE_MAX_LINES = 3
 # menu fit one portrait screen.
 _SERVICE_LINE_STEP = 1.15
 _ROW_HEIGHT = 1.4  # menu rows and dialog buttons
+# Where status and menu do not fit (a landscape or small screen), the
+# status keeps the menu this many rows and the menu scrolls.
+_MENU_MIN_ROWS = 3
+# The arrow that says entries are hidden above or below, of the row height.
+_SCROLL_HINT_SIZE = 0.3
+_SCROLL_HINT_ALPHA = 0.5
 _HIGHLIGHT_ALPHA = 0.2
 _MARKER_WIDTH = 0.012  # amber mark of the selection, of the logical width
 _UNSELECTED_ALPHA = 0.7
@@ -151,6 +161,29 @@ def _ellipsized(
     return f"{line}…"
 
 
+class _WholeWrapper(textwrap.TextWrapper):
+    """Wraps a name, address or password: between words, and a word too
+    long for a line where it reaches the margin, but not right after a
+    hyphen, which could then be taken for part of the word or not; the
+    hyphen starts the next line instead."""
+
+    def __init__(self, width: int) -> None:
+        super().__init__(width, break_on_hyphens=False)
+
+    def _handle_long_word(self, reversed_chunks, cur_line, cur_len, width):
+        chunk = reversed_chunks[-1]
+        end = max(width - cur_len, 1)
+        cut = end
+        while cut > 0 and chunk[cut - 1] == "-":
+            cut -= 1
+        if cut == 0:
+            if cur_line:
+                return  # the word starts the next line
+            cut = end  # a word of hyphens only
+        cur_line.append(chunk[:cut])
+        reversed_chunks[-1] = chunk[cut:]
+
+
 @dataclass(frozen=True)
 class DisplayConfig:
     """The physical display and how pictures are turned onto it.
@@ -211,6 +244,14 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         # The status lines last wrapped and the parts of each: they change
         # at most every few seconds, but are drawn every refresh.
         self._wrapped: tuple[tuple[str, ...], list[list[str]]] = ((), [])
+        # The first menu entry on screen, where the menu scrolls.
+        self._menu_first = 0
+        # The WLAN view last wrapped, its lines and its note wrapped.
+        self._wlan_wrapped: tuple[WlanPage | None, list[str], list[str]] = (
+            None,
+            [],
+            [],
+        )
         logger.info(
             "display %dx%d, rotation %d, frame rotation %d, fullscreen %s",
             width,
@@ -561,9 +602,13 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             self._draw_aim(parts, aim)
             return
         if service.page is ServicePage.WLAN and wlan and wlan.codes:
-            parts = self._wlan_status(service.lines, wrapped, wlan)
+            parts = self._fitted_status(
+                service.lines, wrapped, self._status_room(wlan)
+            )
+        elif service.page is None:
+            parts = self._menu_status(service, wrapped)
         top = self._draw_status(parts)
-        top += self._logical[0] * _MARGIN
+        top += self._margin_y()
         if service.page is ServicePage.KEY_TEST:
             self._draw_key_test(service.keys, top)
         elif service.page is ServicePage.WLAN:
@@ -586,6 +631,15 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
     def _status_step(self) -> float:
         return self._fonts["small"].get_height() * _SERVICE_LINE_STEP
 
+    def _row_height(self) -> float:
+        return self._fonts["time"].get_height() * _ROW_HEIGHT
+
+    def _margin_y(self) -> float:
+        """Above and below the service screen's status: of the shorter
+        side, as the margins are of the width on the portrait screen it was
+        laid out for; a landscape screen would lose a fifth of its height."""
+        return min(self._logical) * _MARGIN
+
     def _draw_status(self, parts: list[str], dim: bool = False) -> float:
         """The wrapped status lines from the top; returns where they end.
 
@@ -593,49 +647,117 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         """
         width, _ = self._logical
         margin = width * _MARGIN
+        margin_y = self._margin_y()
         step = self._status_step()
         if dim:
             self._fill(
-                (0, 0, width, 2 * margin + len(parts) * step),
+                (0, 0, width, 2 * margin_y + len(parts) * step),
                 BLACK,
                 _SCREEN_DIM,
             )
-        top = margin
+        top = margin_y
         for part in parts:
             self._text("small", part, 1.0, topleft=(margin, top))
             top += step
         return top
 
+    def _columns(self, style: str) -> int:
+        """How many characters fit within the margins; for the monospaced
+        styles, where a character count is a width."""
+        width = self._logical[0] * (1 - 2 * _MARGIN)
+        return max(1, int(width / self._fonts[style].size("0")[0]))
+
     def _wrap(self, style: str, text: str) -> list[str]:
         """text cut into lines within the margins, at most
         _SERVICE_MAX_LINES; for the monospaced styles."""
-        width = self._logical[0] * (1 - 2 * _MARGIN)
-        # A character count is a width in a monospaced font.
-        columns = int(width / self._fonts[style].size("0")[0])
         return textwrap.wrap(
             text,
-            max(columns, 1),
+            self._columns(style),
             max_lines=_SERVICE_MAX_LINES,
             placeholder=" …",
         )
 
+    def _menu_status(
+        self, service: ServiceView, wrapped: list[list[str]]
+    ) -> list[str]:
+        """The status parts above the menu. The menu comes first: lines are
+        dropped in the order of STATUS_DROPS until all entries fit, but not
+        CAMERA_STATUS; where that is not enough the menu scrolls instead,
+        and the status leaves it at least _MENU_MIN_ROWS rows."""
+        count = len(service.entries)
+        room = self._menu_status_room(count)
+        drops = tuple(d for d in STATUS_DROPS if d not in CAMERA_STATUS)
+        kept = self._kept_status(service.lines, wrapped, room, drops)
+        if len(kept) <= room:
+            return kept
+        room = self._menu_status_room(min(count, _MENU_MIN_ROWS))
+        return self._fitted_status(service.lines, wrapped, room)
+
+    def _menu_status_room(self, rows: int) -> int:
+        """How many status parts leave the menu rows rows."""
+        # The margins above and below the status and below the menu.
+        free = self._logical[1] - 3 * self._margin_y()
+        free -= rows * self._row_height()
+        return max(0, int(free // self._status_step()))
+
     def _draw_menu(
         self, entries: tuple[str, ...], selected: int, top: float
     ) -> None:
-        width, _ = self._logical
+        """The entries from top down; those that do not fit the height are
+        scrolled out of sight, an arrow on the outermost row shown says
+        where."""
+        width, height = self._logical
         margin = width * _MARGIN
-        row_h = self._fonts["time"].get_height() * _ROW_HEIGHT
-        for index, entry in enumerate(entries):
+        row_h = self._row_height()
+        room = max(1, int((height - self._margin_y() - top) // row_h))
+        first = self._menu_window(len(entries), selected, room)
+        shown = entries[first : first + room]
+        rows = []
+        for index, entry in enumerate(shown, start=first):
             row = (margin, top, width - 2 * margin, row_h)
             self._choice(row, entry, index == selected, left=margin / 2)
+            rows.append(row)
             top += row_h
+        if first > 0:
+            self._scroll_hint(rows[0], up=True)
+        if first + len(shown) < len(entries):
+            self._scroll_hint(rows[-1], up=False)
+
+    def _menu_window(self, count: int, selected: int, room: int) -> int:
+        """The first of count entries shown in room rows. The window moves
+        only when the selection would leave it, and then keeps the next
+        entry beyond the selection in sight while there is one."""
+        if count <= room:
+            first = 0
+        else:
+            context = 1 if room >= 3 else 0
+            first = min(self._menu_first, selected - context)
+            first = max(first, selected + context - room + 1)
+            first = min(max(first, 0), count - room)
+        self._menu_first = first
+        return first
+
+    def _scroll_hint(
+        self, row: tuple[float, float, float, float], up: bool
+    ) -> None:
+        """A small dimmed arrow at the right end of row; drawn, as the
+        font has no ▲ ▼."""
+        x, y, w, h = row
+        size = h * _SCROLL_HINT_SIZE
+        centre_x = x + w - h / 2
+        top, bottom = y + (h - size) / 2, y + (h + size) / 2
+        tip, base = (top, bottom) if up else (bottom, top)
+        self._set_colour(OFF_WHITE, _SCROLL_HINT_ALPHA)
+        self._renderer.fill_triangle(
+            (centre_x, tip), (centre_x - size, base), (centre_x + size, base)
+        )
 
     def _draw_dialog(self, dialog: ServiceDialog) -> None:
         """The question in a box in the middle, its buttons below it."""
         width, height = self._logical
         pad = width * _MARGIN / 2
         question = self._text_texture("description", dialog.question)
-        button_h = self._fonts["time"].get_height() * _ROW_HEIGHT
+        button_h = self._row_height()
         box_h = question.height + button_h + 3 * pad
         box_y = (height - box_h) / 2
         box = (pad, box_y, width - 2 * pad, box_h)
@@ -671,7 +793,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             "small", KEY_TEST_HINT, 1.0, midtop=(width / 2, rect.bottom)
         )
         top = rect.bottom + margin
-        row_h = self._fonts["time"].get_height() * _ROW_HEIGHT
+        row_h = self._row_height()
         if not keys:
             self._text("time", KEY_TEST_EMPTY, 1.0, midtop=(width / 2, top))
         for index, name in enumerate(keys):
@@ -710,41 +832,60 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             self._blit(texture, 1.0, midtop=(width / 2, top))
             top += texture.height
 
-    def _wlan_status(
-        self,
+    @staticmethod
+    def _kept_status(
         lines: tuple[str, ...],
         wrapped: list[list[str]],
-        wlan: WlanPage,
+        room: int,
+        drops: tuple[str, ...] = STATUS_DROPS,
     ) -> list[str]:
-        """The status parts the WLAN view has room for: whole lines are
-        dropped in the order of WLAN_VIEW_DROPS, so the camera lines stay
-        longest; a line it does not name only if all those are gone."""
-        room = self._status_room(wlan)
+        """The status parts left once whole lines are dropped, in the order
+        of drops, until they fit room or drops runs out."""
         kept = list(zip(lines, wrapped))
-        for start in WLAN_VIEW_DROPS:
+        for start in drops:
             if sum(len(parts) for _, parts in kept) <= room:
                 break
             kept = [line for line in kept if not line[0].startswith(start)]
-        return [part for _, parts in kept for part in parts][:room]
+        return [part for _, parts in kept for part in parts]
+
+    def _fitted_status(
+        self, lines: tuple[str, ...], wrapped: list[list[str]], room: int
+    ) -> list[str]:
+        """At most room status parts: whole lines are dropped in the order
+        of STATUS_DROPS, so the camera lines stay longest; a line it does
+        not name only if all those are gone."""
+        return self._kept_status(lines, wrapped, room)[:room]
 
     def _status_room(self, wlan: WlanPage) -> int:
         """How many status parts leave the QR codes _QR_MIN_MODULE_PX per
         module in the height (E8): the codes must stay readable, and the
         status above repeats what the menu screen shows anyway."""
         modules = max(code.modules.shape[0] for code in wlan.codes)
-        margin = self._logical[0] * _MARGIN
         # The status's margins above and below, as _draw_service has them.
-        free = self._qr_bottom() - self._wlan_text_height(wlan) - 2 * margin
+        free = self._qr_bottom() - self._wlan_text_height(wlan)
+        free -= 2 * self._margin_y()
         free -= modules * _QR_MIN_MODULE_PX
         return max(0, int(free // self._status_step()))
 
+    def _wlan_parts(self, wlan: WlanPage) -> tuple[list[str], list[str]]:
+        """The WLAN view's lines and its note, wrapped within the margins
+        and never cut short: a password or address must show whole."""
+        if self._wlan_wrapped[0] is not wlan:
+            wrapper = _WholeWrapper(self._columns("time"))
+            lines = [part for line in wlan.lines for part in wrapper.wrap(line)]
+            note = _WholeWrapper(self._columns("small")).wrap(wlan.note)
+            self._wlan_wrapped = (wlan, lines, note)
+        return self._wlan_wrapped[1], self._wlan_wrapped[2]
+
     def _wlan_text_height(self, wlan: WlanPage) -> float:
         """From the top of the WLAN lines to the top of the codes."""
+        lines, note = self._wlan_parts(wlan)
         line_step = self._fonts["time"].get_height() * _WLAN_LINE_STEP
-        note = self._fonts["small"].get_height() * _WLAN_LINE_STEP
+        note_step = self._fonts["small"].get_height() * _WLAN_LINE_STEP
         margin = self._logical[0] * _MARGIN
-        note_room = note + margin / 3 if wlan.note else 0.0  # in the margin
-        return len(wlan.lines) * line_step + max(margin, note_room)
+        # The note takes the margin above the codes, as far as it goes.
+        note_room = len(note) * note_step + margin / 3 if note else 0.0
+        return len(lines) * line_step + max(margin, note_room)
 
     def _qr_bottom(self) -> float:
         """Where the codes must end, so their captions fit below them."""
@@ -774,12 +915,13 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
 
     def _draw_wlan_lines(self, wlan: WlanPage, top: float) -> None:
         margin = self._logical[0] * _MARGIN
-        step = self._fonts["time"].get_height() * _WLAN_LINE_STEP
-        for index, line in enumerate(wlan.lines):
-            self._text("time", line, 1.0, topleft=(margin, top + index * step))
-        if wlan.note:  # the IP address under the .local name
-            top += len(wlan.lines) * step
-            self._text("small", wlan.note, 1.0, topleft=(margin, top))
+        lines, note = self._wlan_parts(wlan)
+        for style, parts in (("time", lines), ("small", note)):
+            # The note is the IP address under the .local name.
+            step = self._fonts[style].get_height() * _WLAN_LINE_STEP
+            for part in parts:
+                self._text(style, part, 1.0, topleft=(margin, top))
+                top += step
 
     def _draw_qr(
         self,

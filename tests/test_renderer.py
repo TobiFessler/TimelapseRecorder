@@ -557,6 +557,181 @@ def test_e6_the_highlight_follows_the_menu_selection(make_renderer):
     assert rows == sorted(rows) and len(set(rows)) == len(MENU)
 
 
+LANDSCAPE = (640, 360)
+LONG_MENU = tuple(f"Eintrag {n}" for n in range(12))
+HINT_LIT = 90  # above the highlight of a selected row, below the arrow
+
+
+@pytest.fixture(name="choices")
+def fixture_choices(monkeypatch):
+    """The menu rows, buttons and keys drawn: (label, selected, rect)."""
+    drawn = []
+    choice = Renderer._choice  # pylint: disable=protected-access
+
+    def record(self, rect, label, selected, left=None):
+        drawn.append((label, selected, rect))
+        choice(self, rect, label, selected, left)
+
+    monkeypatch.setattr(Renderer, "_choice", record)
+    return drawn
+
+
+def draw_menu(renderer, choices, lines, selected, entries=LONG_MENU):
+    """The menu drawn once; the screen and the rows drawn."""
+    choices.clear()
+    view = View(
+        service=ServiceView(lines=lines, entries=entries, selected=selected)
+    )
+    return shot(renderer, view), list(choices)
+
+
+def walk_menu(renderer, choices, lines, to, entries=LONG_MENU):
+    """The menu drawn with the selection moved down from the first entry
+    to entry to, as the buttons move it; the screen and the rows of the
+    last draw."""
+    for selected in range(to + 1):
+        screen, rows = draw_menu(renderer, choices, lines, selected, entries)
+    return screen, rows
+
+
+def selected_label(rows):
+    """The labels of the selected rows."""
+    return [label for label, selected, _ in rows if selected]
+
+
+def assert_on_screen(rows, height):
+    """Every row ends above the screen's bottom edge."""
+    for _, _, (_, top, _, row_height) in rows:
+        assert top + row_height <= height
+
+
+def hint_at(screen, rect):
+    """Whether the scroll arrow is lit at the right end of the row rect."""
+    x, y, w, h = rect
+    end = screen[
+        round(y) + 1 : round(y + h) - 1, round(x + w - h) : round(x + w)
+    ]
+    return (end.mean(axis=-1) > HINT_LIT).sum() > 3
+
+
+def test_e6_on_a_landscape_screen_the_last_entry_can_be_selected(
+    make_renderer, choices
+):
+    renderer = make_renderer(size=LANDSCAPE)
+
+    _, rows = walk_menu(renderer, choices, MAX_STATUS, len(LONG_MENU) - 1)
+
+    assert len(rows) < len(LONG_MENU)
+    assert selected_label(rows) == [LONG_MENU[-1]]
+    assert rows[-1][0] == LONG_MENU[-1]
+    assert_on_screen(rows, LANDSCAPE[1])
+
+
+def test_e6_the_status_leaves_the_menu_three_rows(
+    make_renderer, choices, rendered
+):
+    renderer = make_renderer(size=LANDSCAPE)
+
+    _, rows = walk_menu(renderer, choices, MAX_STATUS * 2, 0)
+
+    assert len(rows) >= 3
+    assert_on_screen(rows, LANDSCAPE[1])
+    # The camera lines are the last the status gives up.
+    shown = {text.split(":")[0] for text in rendered}
+    assert {"Letzte Aufnahme", "Letzter Fehler"} <= shown
+
+
+@pytest.mark.parametrize(
+    ("to", "above", "below"),
+    [(0, False, True), (6, True, True), (len(LONG_MENU) - 1, True, False)],
+    ids=["first", "middle", "last"],
+)
+def test_e6_an_arrow_shows_where_menu_entries_are_hidden(
+    make_renderer, choices, to, above, below
+):
+    renderer = make_renderer(size=LANDSCAPE)
+
+    screen, rows = walk_menu(renderer, choices, MAX_STATUS, to)
+
+    assert (rows[0][0] != LONG_MENU[0]) == above
+    assert (rows[-1][0] != LONG_MENU[-1]) == below
+    assert hint_at(screen, rows[0][2]) == above
+    assert hint_at(screen, rows[-1][2]) == below
+    for _, _, rect in rows[1:-1]:
+        assert not hint_at(screen, rect)
+
+
+def test_e6_scrolling_up_keeps_the_entry_above_the_selection_in_sight(
+    make_renderer, choices
+):
+    renderer = make_renderer(size=LANDSCAPE)
+    walk_menu(renderer, choices, MAX_STATUS, len(LONG_MENU) - 1)
+
+    for selected in reversed(range(len(LONG_MENU) - 1)):
+        _, rows = draw_menu(renderer, choices, MAX_STATUS, selected)
+
+        labels = [label for label, _, _ in rows]
+        assert len(labels) < len(LONG_MENU)
+        assert labels.index(LONG_MENU[selected]) >= min(selected, 1)
+    assert labels[0] == LONG_MENU[0]
+
+
+def test_e6_a_status_line_coming_and_going_keeps_the_selection_in_sight(
+    make_renderer, choices
+):
+    renderer = make_renderer(size=LANDSCAPE)
+    entries = tuple(f"Eintrag {n}" for n in range(20))
+    calm = ("Recorder: nimmt auf", "Letzte Aufnahme: vor 12 s")
+    deep = 15
+    walk_menu(renderer, choices, calm, deep, entries)
+
+    shown = []
+    for lines in (calm + (LONG_ERROR,), calm, calm + (LONG_ERROR,)):
+        _, rows = draw_menu(renderer, choices, lines, deep, entries)
+
+        assert selected_label(rows) == [entries[deep]]
+        assert_on_screen(rows, LANDSCAPE[1])
+        shown.append(len(rows))
+    # The error takes rows from the menu, which scrolls to keep up.
+    assert shown[0] < shown[1] > shown[2]
+
+
+def test_e6_on_the_portrait_screen_the_menu_shows_whole_under_any_status(
+    make_renderer, choices, rendered
+):
+    size = (1080, 1920)
+
+    screen = shot(
+        make_renderer(size=size),
+        View(
+            service=ServiceView(
+                lines=MAX_STATUS, entries=MENU, selected=len(MENU) - 1
+            )
+        ),
+    )
+
+    assert [label for label, _, _ in choices] == list(MENU)
+    assert_on_screen(choices, size[1])
+    for _, _, rect in choices:
+        assert not hint_at(screen, rect)
+    # Lines made room for it, but not the camera lines or the last action.
+    shown = {text.split(":")[0] for text in rendered}
+    assert {
+        "Recorder",
+        "Letzte Aufnahme",
+        "Letzter Fehler",
+        "Letzte Aktion",
+    } <= shown
+
+
+def test_e6_a_menu_that_fits_shows_no_arrow(make_renderer, choices):
+    screen = shot(make_renderer(), service_view(selected=len(MENU) - 1))
+
+    assert len(choices) == len(MENU)
+    for _, _, rect in choices:
+        assert not hint_at(screen, rect)
+
+
 @pytest.mark.parametrize(("selected", "half"), [(0, "left"), (1, "right")])
 def test_e6_the_dialog_marks_the_selected_button(make_renderer, selected, half):
     dialog = ServiceDialog(
@@ -714,8 +889,11 @@ def test_e8_qr_codes_and_captions_fit_the_screen_readable(
 ):
     view = View(service=ServiceView(lines=MAX_STATUS, page=ServicePage.WLAN))
 
-    make_renderer(size=size).draw(view, None, None, wlan=page)
+    lit = shot(make_renderer(size=size), view, wlan=page).mean(axis=-1) > 40
 
+    # Every text, the long mode and address lines too, within the margins.
+    margin = math.floor(size[0] * 0.06)
+    assert not lit[:, :margin].any() and not lit[:, -margin:].any()
     screen = pygame.Rect((0, 0), size)
     assert len(drawn_codes) == codes
     for modules, code, caption in drawn_codes:
@@ -723,6 +901,16 @@ def test_e8_qr_codes_and_captions_fit_the_screen_readable(
         assert code.width % modules == 0
         assert code.width // modules >= 3
         assert caption.top > code.bottom
+
+
+def test_e8_wlan_lines_wrap_but_not_at_a_hyphen(make_renderer, rendered):
+    view = View(service=ServiceView(lines=(), page=ServicePage.WLAN))
+
+    make_renderer(size=(1080, 1920)).draw(view, None, None, wlan=LONGEST_PAGE)
+
+    # A hyphen at a line's end could be taken for part of the name or not.
+    assert "Adresse:" not in rendered
+    assert not [text for text in rendered if text.endswith("-")]
 
 
 def test_e6_e8_the_wlan_view_drops_status_lines_but_not_the_camera_lines(
