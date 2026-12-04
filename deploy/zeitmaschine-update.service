@@ -4,16 +4,18 @@
 # rule allows exactly that; nothing enables it. Root's own copy of zm, made
 # by zm install, runs it, never the user's checkout: zm update runs git,
 # pip and the Python CLI as the user, only systemctl as root. SUDO_USER
-# tells zm whose installation it is, as sudo would.
+# tells zm whose installation it is, as sudo would; ZM_UPDATE_BY goes into
+# the update status, so the player knows the service mode asked for it.
 [Unit]
 Description=Zeitmaschine: update to origin's main
+# A switch to the desktop (systemctl isolate) would stop it halfway.
+IgnoreOnIsolate=yes
 
 [Service]
 Type=oneshot
-Environment=SUDO_USER=@USER@ ZM_REPO=@REPO@
+Environment=SUDO_USER=@USER@ ZM_REPO=@REPO@ ZM_UPDATE_BY=service-mode
 ExecStart=/usr/local/sbin/zeitmaschine-update update
-# pip on a Pi 3 may take minutes. Killed halfway, zm would leave the
-# checkout on the new commit and the services as they were, without going
-# back: no time limit. git fetch gives up on a stalled connection, the
-# health checks after some 30 s each.
+# pip on a Pi 3 may take minutes: no time limit. git fetch gives up on a
+# stalled connection, the health checks after some 30 s each. Stopped
+# halfway all the same (a reboot), zm goes back before it exits.
 TimeoutStartSec=infinity

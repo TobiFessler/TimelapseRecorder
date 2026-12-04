@@ -83,6 +83,7 @@ WEB = "zeitmaschine-web.service"
 SERVICES = ["zeitmaschine-player.service", "zeitmaschine-recorder.service", WEB]
 HEALTH_URL = "http://127.0.0.1/api/health"
 UPDATE_STATUS = "update-status.json"
+BOOT_ID = "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
 UUID = network.HOTSPOT_UUID
 # Twelve of 32 characters, no l, o, 0 or 1, in groups of four.
 PASSWORD = re.compile("[a-km-np-z2-9]{4}-[a-km-np-z2-9]{4}-[a-km-np-z2-9]{4}")
@@ -163,6 +164,9 @@ class Pi:  # pylint: disable=too-many-instance-attributes
             "main_exists": True,
             "lost": "",
             "reports": [],
+            "tips": {},
+            "kills": "",
+            "locked": False,
             "tracking": "origin/main",
             "locks": {OLD_HEAD: lock, NEW_HEAD: lock + "# newer\n"},
             "changed": [],
@@ -197,6 +201,7 @@ class Pi:  # pylint: disable=too-many-instance-attributes
             (self.config_txt, OLD_CONFIG),
             (self.root / "proc/meminfo", "MemTotal: 3884136 kB\n"),
             (self.root / "proc/uptime", "100.00 350.00\n"),
+            (self.root / "proc/sys/kernel/random/boot_id", BOOT_ID + "\n"),
             (self.autostart, OLD_AUTOSTART),
         ]:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -644,11 +649,13 @@ def test_update_builds_then_stops_switches_migrates_starts_and_checks(pi):
 
     assert run.code == 0, run.err
     calls = run.calls
+    # The new venv while the old code runs; the checkout only while the
+    # services are stopped.
     steps = [
         calls.index(fetch(pi)),
-        calls.index(checkout(pi)),
         first(calls, "venv-python", "-m", "pip", "install", "--require-hashes"),
         first(calls, "systemctl", "stop", *SERVICES),
+        calls.index(checkout(pi)),
         first(calls, "mv", "-T"),
         first(calls, "venv-python", "-m", "zeitmaschine", "migrate"),
         first(calls, "systemctl", "start", "zeitmaschine-recorder.service"),
@@ -657,7 +664,25 @@ def test_update_builds_then_stops_switches_migrates_starts_and_checks(pi):
     assert steps == sorted(steps)
     assert pi.state["head"] == NEW_HEAD
     assert pi.current_venv() != before
-    assert pi.previous.read_text() == f"{OLD_HEAD} {NEW_HEAD} {before}\n"
+    assert pi.previous.read_text() == (f"{OLD_HEAD} {NEW_HEAD} {before} main\n")
+
+
+STOP, START = ["systemctl", "stop"], ["systemctl", "start"]
+
+
+def reports(pi):
+    """The update states zm wrote for the screen, without the uptime."""
+    return [
+        {k: v for k, v in r.items() if k != "uptime"}
+        for r in pi.state["reports"]
+    ]
+
+
+def change_deploy(pi, name):
+    """deploy/NAME (or zm) in the checkout as a newer commit has it."""
+    path = pi.repo / name if name == "zm" else pi.repo / "deploy" / name
+    with path.open("a", encoding="utf-8") as file:
+        file.write("# changed by a newer commit\n")
 
 
 def health_checks(calls):
@@ -907,9 +932,18 @@ def test_a_pip_failing_half_way_leaves_the_running_venv_and_version(pi):
 
     assert run.code != 0
     assert "pip could not install" in run.err
+    assert run.err.splitlines()[-1].endswith("Nothing was changed.")
     assert pi.state["head"] == OLD_HEAD
     assert pi.current_venv() == before
     assert venvs(pi) == kept
+    # The services ran on all along: none is stopped or started again.
+    assert not [c for c in run.calls if c[:2] in (STOP, START)]
+    report = pi.state["reports"][-1]
+    assert (report["state"], report["code"], report["back"]) == (
+        "failed",
+        "pip",
+        "unchanged",
+    )
 
 
 @pytest.mark.parametrize(
@@ -949,8 +983,7 @@ def test_a_failing_automatic_rollback_gives_the_reason_and_what_failed(
         ),
         pytest.param(
             {"broken": ["git fetch"]},
-            "could not fetch main from origin: error: fetch failed (no"
-            " internet, e.g. in hotspot mode?)",
+            "could not fetch main from origin: error: fetch failed",
             id="no-internet",
         ),
         pytest.param(
@@ -1003,24 +1036,34 @@ def test_update_already_on_origins_main_restarts_nothing(pi):
     assert run.code == 0, run.err
     assert f"already up to date ({OLD_HEAD})" in run.out
     assert not [call for call in run.calls if call[:2] == ["systemctl", "stop"]]
-    assert pi.state["reports"][-1] == {"state": "current", "commit": "aaaaaaa"}
+    assert reports(pi)[-1] == {
+        "state": "current",
+        "commit": "aaaaaaa",
+        "install": "no",
+        "boot": BOOT_ID,
+    }
 
 
 def test_update_tells_the_screen_each_step_and_the_new_commit(pi):
     pi.state["upstream"] = NEW_HEAD
-    pi.state["changed"] = ["deploy/zeitmaschine-player.service"]
+    change_deploy(pi, "zeitmaschine-player.service")
 
     assert pi.zm("update").code == 0
 
-    assert pi.state["reports"] == [
-        {"state": "running", "step": "fetch"},
-        {"state": "running", "step": "install", "commit": "bbbbbbb"},
-        {"state": "running", "step": "restart", "commit": "bbbbbbb"},
-        {"state": "running", "step": "check", "commit": "bbbbbbb"},
-        {"state": "done", "commit": "bbbbbbb", "install": "yes"},
+    boot = {"boot": BOOT_ID}
+    assert reports(pi) == [
+        {"state": "running", "step": "fetch"} | boot,
+        {"state": "running", "step": "install", "commit": "bbbbbbb"} | boot,
+        {"state": "running", "step": "restart", "commit": "bbbbbbb"} | boot,
+        {"state": "running", "step": "check", "commit": "bbbbbbb"} | boot,
+        {"state": "done", "commit": "bbbbbbb", "install": "yes"} | boot,
     ]
     status = json.loads((pi.data_dir / UPDATE_STATUS).read_text())
     assert status == pi.state["reports"][-1]
+    # Seconds since boot, which the health check's sleeps move on.
+    uptimes = [float(r["uptime"]) for r in pi.state["reports"]]
+    assert uptimes == sorted(uptimes)
+    assert uptimes[0] >= 100.0
 
 
 @pytest.mark.parametrize(
@@ -1043,9 +1086,109 @@ def test_a_failed_update_tells_the_screen_why_and_where_it_went_back(
 
     report = pi.state["reports"][-1]
     assert report["state"] == "failed"
+    assert report["code"] == "player"
     assert report["reason"].startswith("no heartbeat in ")
     assert report["commit"] == "aaaaaaa"
     assert report["back"] == back
+
+
+def test_an_update_stopped_after_the_checkout_goes_back_before_it_exits(pi):
+    """systemd stops the unit (reboot, shutdown) with SIGTERM: zm goes
+    back, so the next boot finds the old code on its own venv."""
+    pi.state |= {"upstream": NEW_HEAD, "kills": "migrate"}
+    before = pi.current_venv()
+
+    run = pi.zm("update")
+
+    assert run.code != 0
+    assert "zm update stopped halfway (exit 143)" in run.err
+    assert run.err.splitlines()[-1].endswith(f"Rolled back to {OLD_HEAD}.")
+    assert pi.state["head"] == OLD_HEAD
+    assert pi.current_venv() == before
+    assert "zeitmaschine-player.service" in pi.state["active"]
+    assert WEB in pi.state["active"]
+    report = pi.state["reports"][-1]
+    assert (report["state"], report["code"], report["back"]) == (
+        "failed",
+        "interrupted",
+        "yes",
+    )
+
+
+def test_an_update_that_stops_on_an_error_still_tells_the_screen(pi):
+    """A command failing under set -e ends zm wherever it is."""
+    pi.state["upstream"] = NEW_HEAD
+    pi.previous.mkdir()  # write_file cannot rename onto it
+
+    run = pi.zm("update")
+
+    assert run.code != 0
+    assert pi.state["head"] == OLD_HEAD
+    assert not [c for c in run.calls if c[:2] in (STOP, START)]
+    report = pi.state["reports"][-1]
+    assert (report["state"], report["code"], report["back"]) == (
+        "failed",
+        "interrupted",
+        "unchanged",
+    )
+
+
+@pytest.mark.parametrize("command", ["update", "rollback"])
+def test_one_update_or_rollback_at_a_time(pi, command):
+    pi.state["upstream"] = NEW_HEAD
+    pi.previous.write_text(f"{NEW_HEAD} {OLD_HEAD} {pi.current_venv()} main\n")
+    pi.state["locked"] = True  # the update unit runs
+
+    run = pi.zm(command)
+
+    assert run.code != 0
+    assert "another zm update or rollback is running" in run.err
+    assert pi.state["head"] == OLD_HEAD
+    # The screen goes on showing the update that runs.
+    assert pi.state["reports"] == []
+    assert not any(changes_something(call) for call in run.calls)
+
+
+def test_update_refuses_a_main_without_requirements_lock(pi):
+    pi.state["upstream"] = "d" * 40
+
+    run = pi.zm("update")
+
+    assert run.code != 0
+    assert "has no requirements.lock" in run.err
+    assert pi.state["head"] == OLD_HEAD
+    assert pi.state["reports"][-1]["code"] == "lock"
+    assert not any(changes_something(call) for call in run.calls)
+
+
+@pytest.mark.parametrize(
+    "player, command",
+    [
+        pytest.param("beats", "rollback", id="zm-rollback"),
+        pytest.param("silent", None, id="automatic-rollback"),
+    ],
+)
+def test_going_back_returns_to_the_branch_the_update_came_from(
+    pi, player, command
+):
+    pi.state |= {"upstream": NEW_HEAD, "branch": "zm/5-service"}
+    pi.state["player"] = player
+    pi.zm("update")
+    if command:
+        assert pi.state["branch"] == "main"
+        assert pi.zm(command).code == 0
+
+    assert pi.state["branch"] == "zm/5-service"
+    assert pi.state["head"] == OLD_HEAD
+    assert pi.previous.read_text().split()[-1] == "zm/5-service"
+
+
+def test_going_back_from_a_detached_head_detaches_again(pi):
+    pi.state |= {"upstream": NEW_HEAD, "branch": "HEAD", "player": "silent"}
+
+    assert pi.zm("update").code != 0
+
+    assert (pi.state["branch"], pi.state["head"]) == ("HEAD", OLD_HEAD)
 
 
 def test_rollback_returns_to_the_commit_and_venv_before_without_pip(pi):
@@ -1180,25 +1323,23 @@ def test_rollback_refuses_in_one_line_changing_nothing(
 @pytest.mark.parametrize(
     "command, changed, note",
     [
-        pytest.param(
-            "update", ["src/zeitmaschine/player/app.py"], None, id="code"
-        ),
+        pytest.param("update", None, None, id="code"),
         pytest.param(
             "update",
-            ["deploy/zeitmaschine-player.service"],
+            "zeitmaschine-player.service",
             "run ./zm install again\n",
             id="unit",
         ),
         pytest.param(
             "update",
-            ["deploy/config-txt.block"],
+            "config-txt.block",
             "run ./zm install again, then sudo reboot",
             id="config-txt-block",
         ),
-        pytest.param("update", ["zm"], "run ./zm install again\n", id="zm"),
+        pytest.param("update", "zm", "run ./zm install again\n", id="zm"),
         pytest.param(
             "rollback",
-            ["deploy/zeitmaschine-player.service"],
+            "zeitmaschine-player.service",
             "run ./zm install again\n",
             id="rollback",
         ),
@@ -1210,7 +1351,8 @@ def test_a_changed_deploy_folder_or_zm_asks_for_zm_install(
     pi.state["upstream"] = NEW_HEAD
     if command == "rollback":
         assert pi.zm("update").code == 0
-    pi.state["changed"] = changed
+    if changed is not None:
+        change_deploy(pi, changed)
 
     run = pi.zm(command)
 
@@ -1219,6 +1361,27 @@ def test_a_changed_deploy_folder_or_zm_asks_for_zm_install(
         assert "zm install" not in run.out
     else:
         assert note in run.out
+
+
+def test_the_zm_install_hint_stays_until_zm_install_ran(pi):
+    """It compares with what is installed, not one commit with the next."""
+    newest = "c" * 40
+    pi.state["locks"][newest] = pi.state["locks"][NEW_HEAD]
+    pi.state["upstream"] = NEW_HEAD
+    change_deploy(pi, "zeitmaschine-player.service")
+    assert pi.zm("update").code == 0
+    pi.state["upstream"] = newest
+
+    run = pi.zm("update")
+    current = pi.zm("update")
+
+    assert "run ./zm install again" in run.out
+    assert pi.state["reports"][-1]["install"] == "yes"
+    assert current.out.startswith("zm: already up to date")
+    assert pi.state["reports"][-1]["install"] == "yes"
+    assert pi.zm("install").code == 0
+    assert pi.zm("update").code == 0
+    assert pi.state["reports"][-1]["install"] == "no"
 
 
 @pytest.mark.parametrize(
@@ -1999,9 +2162,14 @@ def test_update_unit_runs_roots_own_copy_of_zm_for_the_user(pi):
     lines = unit_lines(pi, "zeitmaschine-update.service")
 
     assert "ExecStart=/usr/local/sbin/zeitmaschine-update update" in lines
-    assert f"Environment=SUDO_USER={USER} ZM_REPO={pi.repo}" in lines
+    assert (
+        f"Environment=SUDO_USER={USER} ZM_REPO={pi.repo}"
+        " ZM_UPDATE_BY=service-mode"
+    ) in lines
     assert "User=" not in " ".join(lines)
     assert "TimeoutStartSec=infinity" in lines
+    # The desktop entry or zm mode desktop must not stop it halfway.
+    assert "IgnoreOnIsolate=yes" in lines
     assert helper.read_bytes() == (pi.repo / "zm").read_bytes()
     assert mode_of(helper) == 0o755
 
@@ -2010,12 +2178,17 @@ def test_roots_copy_of_zm_updates_the_checkout_zm_repo_names(pi):
     pi.state["upstream"] = NEW_HEAD
     helper = pi.root / "usr/local/sbin/zeitmaschine-update"
 
-    run = pi.run(helper, "update", env={"ZM_REPO": str(pi.repo)})
+    run = pi.run(
+        helper,
+        "update",
+        env={"ZM_REPO": str(pi.repo), "ZM_UPDATE_BY": "service-mode"},
+    )
 
     assert run.code == 0, run.err
     assert fetch(pi) in run.calls
     assert pi.state["head"] == NEW_HEAD
     assert pi.state["reports"][-1]["state"] == "done"
+    assert {r["by"] for r in pi.state["reports"]} == {"service-mode"}
 
 
 def test_install_again_refreshes_roots_copy_of_zm(pi):

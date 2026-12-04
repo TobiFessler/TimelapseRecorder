@@ -75,6 +75,12 @@ HEARTBEAT_NAME=player-heartbeat.json
 # zm update's state for the service screen (UPDATE_STATUS_FILE in
 # core/scenes/format.py, read by player/service.py).
 UPDATE_STATUS_NAME=update-status.json
+# This boot's id, in the update status: the Pi has no clock that survives
+# a power cut, so ages across a reboot mean nothing.
+BOOT_ID=$ROOT/proc/sys/kernel/random/boot_id
+UPTIME=$ROOT/proc/uptime
+# zm update and rollback hold it (flock) while they run.
+ZM_LOCK=$REPO/.git/zm.lock
 HEALTH_TIMEOUT_S=30
 # Under half the 5 s between heartbeats.
 HEALTH_POLL_S=2
@@ -408,13 +414,14 @@ venv_of() {
     echo "$VENVS/${sum:0:16}"
 }
 
-# build_venv DIR: DIR as a new venv with the lock, unless it is complete
-# already. It sees Debian's python3-evdev; everything else comes pinned
-# and hashed from requirements.lock. A failed pip leaves no DIR, and
+# build_venv DIR [LOCK]: DIR as a new venv with LOCK, by default
+# requirements.lock, unless it is complete already. It sees Debian's
+# python3-evdev; everything else comes pinned and hashed from the lock.
+# A failed pip leaves no DIR, and
 # current as it was. Callers test its status, which turns off set -e
 # inside: hence the &&.
 build_venv() {
-    local dir=$1
+    local dir=$1 lock=${2:-$LOCK}
     if [[ -f $dir/$COMPLETE ]]; then
         return 0
     fi
@@ -424,7 +431,7 @@ build_venv() {
         run_user mkdir -p "$VENVS" &&
         run_user python3 -m venv --system-site-packages "$dir" &&
         run_user "$dir/bin/python" -m pip install --require-hashes \
-            -r "$LOCK" &&
+            -r "$lock" &&
         run_user "$dir/bin/python" -m pip install --no-deps --editable \
             "$REPO" &&
         run_user touch "$dir/$COMPLETE" && return 0
@@ -715,15 +722,26 @@ web_healthy() {
     return 1
 }
 
-# go_back COMMIT VENV: the checkout at COMMIT, current at VENV, the
-# services restarted; no pip. Else FAILED says what failed. A COMMIT from
-# before the web service has no web subcommand: the web stops but does
-# not start, or it would fail and restart forever. Asked of COMMIT, not
-# the checkout: a dry run does not reset it.
+# go_back COMMIT VENV [BRANCH]: the checkout at COMMIT, on BRANCH as it
+# was before the update ("-": a detached HEAD; none or main: main, reset
+# to COMMIT), current at VENV, the services restarted; no pip. Else
+# FAILED says what failed. A COMMIT from before the web service has no
+# web subcommand: the web stops but does not start, or it would fail and
+# restart forever. Asked of COMMIT, not the checkout: a dry run does not
+# reset it.
 go_back() {
-    local web=yes
-    FAILED="git reset --keep $1 failed"
-    run_user git -C "$REPO" reset --keep "$1" || return
+    local web=yes branch=${3:-$MAIN}
+    FAILED="git could not go back to $1"
+    if [[ $branch == "$MAIN" ]]; then
+        FAILED="git reset --keep $1 failed"
+        run_user git -C "$REPO" reset --keep "$1" || return
+    elif [[ $branch != - &&
+        $(git_query rev-parse -q --verify "refs/heads/$branch" || true) == "$1" ]]; then
+        run_user git -C "$REPO" checkout --quiet "$branch" || return
+    else
+        # A branch that moved meanwhile stays as it is.
+        run_user git -C "$REPO" checkout --quiet --detach "$1" || return
+    fi
     FAILED="a service did not stop"
     stop_services || return
     FAILED="$VENV could not be switched to $2"
@@ -733,22 +751,65 @@ go_back() {
     start_services "$web"
 }
 
-# deploy_note FROM TO: update and rollback leave the installed units and
-# config.txt as they are; zm install renders deploy/ with what zm says.
-# INSTALL_NEEDED says whether it asked for zm install.
-deploy_note() {
-    local changed reboot=""
+# installed FILE: what is in FILE now, read as root if the user may not
+# (polkit's rules folder); empty if it is missing.
+installed() {
+    if [[ -r $1 ]]; then
+        cat -- "$1"
+    elif [[ -e $1 ]]; then
+        as_root cat -- "$1" 2>/dev/null || true
+    fi
+}
+
+# differs TEXT FILE: whether FILE does not hold TEXT, as put compares.
+differs() {
+    [[ $1 != "$(installed "$2")" ]]
+}
+
+# install_due: whether what zm install would write now (deploy/ rendered,
+# zm, the gpio-key block) differs from what is installed. Update and
+# rollback write none of it; this says so as long as it differs, not
+# only right after the commit that changed it. Sets INSTALL_NEEDED and
+# REBOOT_NEEDED (the block, which the firmware reads at boot) to yes or
+# no.
+install_due() {
+    local unit
     INSTALL_NEEDED=no
-    changed=$(git_query diff --name-only "$1" "$2" -- deploy zm)
-    if [[ -z $changed ]]; then
+    REBOOT_NEEDED=no
+    for unit in $UNITS; do
+        if differs "$(render "$unit")" "$UNIT_DIR/$unit"; then
+            INSTALL_NEEDED=yes
+        fi
+    done
+    if differs "$(render zeitmaschine.rules)" "$POLKIT_RULE" ||
+        differs "$(render watchdog.conf)" "$WATCHDOG_CONF" ||
+        differs "$(render zeitmaschine-wlan)" "$WLAN_HELPER" ||
+        differs "$(<"$REPO/zm")" "$UPDATE_HELPER" ||
+        differs "$(render zeitmaschine-starten.desktop)" \
+            "$ZM_HOME/Desktop/zeitmaschine-starten.desktop"; then
+        INSTALL_NEEDED=yes
+    fi
+    if [[ -f $CONFIG_TXT ]] && differs "$(config_txt_wanted)" "$CONFIG_TXT"
+    then
+        INSTALL_NEEDED=yes
+        REBOOT_NEEDED=yes
+    fi
+    return 0
+}
+
+# deploy_note: after update and rollback, which leave the installed units
+# and config.txt as they are, whether zm install is due (install_due).
+deploy_note() {
+    local reboot=""
+    install_due
+    if [[ $INSTALL_NEEDED == no ]]; then
         return 0
     fi
-    INSTALL_NEEDED=yes
-    if grep -qxF deploy/config-txt.block <<<"$changed"; then
+    if [[ $REBOOT_NEEDED == yes ]]; then
         reboot=", then sudo reboot for the new gpio-key block"
     fi
-    echo "zm: deploy/ or zm differ between $1 and $2: run ./zm install" \
-        "again$reboot"
+    echo "zm: deploy/ or zm differ from what zm install wrote: run" \
+        "./zm install again$reboot"
 }
 
 # json_string TEXT: TEXT as a JSON string on one line.
@@ -763,33 +824,102 @@ json_string() {
 # report_update STATE [KEY=VALUE...]: zm update's state for the player's
 # service screen, which polls it (player/service.py, update_line): a flat
 # JSON object of strings in UPDATE_STATUS, replaced whole through a
-# rename. STATE is running (with step fetch, install, restart or check),
-# current, done, refused or failed. Nothing in a dry run or without the
-# data dir; a file that cannot be written only warns: the screen is told,
-# the update goes on.
+# rename, with this boot's id and seconds since it (the Pi has no clock
+# that survives a power cut, NTP may set it later) and who started it (ZM_UPDATE_BY, set by the update unit). STATE
+# is running (step fetch, install, restart or check), or what it came
+# to: current, done, refused or failed, each with a code. Nothing in a
+# dry run or without the data dir; a file that cannot be written only
+# warns: the screen is told, the update goes on.
+#
+# UPDATE_OPEN is set from the first running state until the last state:
+# zm stopping in between is what update_exit catches.
 report_update() {
-    local json pair
+    local json pair boot="" uptime=""
+    if [[ $1 == running ]]; then UPDATE_OPEN=1; else UPDATE_OPEN=""; fi
+    if ((DRY_RUN)) || [[ ! -d $DATA_DIR ]]; then
+        return 0
+    fi
     json="{\"state\": $(json_string "$1")"
     shift
     for pair in "$@"; do
         json+=", $(json_string "${pair%%=*}"): $(json_string "${pair#*=}")"
     done
-    json+="}"
-    if ((DRY_RUN)) || [[ ! -d $DATA_DIR ]]; then
-        return 0
+    boot=$(cat "$BOOT_ID" 2>/dev/null || true)
+    if [[ -r $UPTIME ]]; then read -r uptime _ <"$UPTIME" || true; fi
+    json+=", \"boot\": $(json_string "$boot")"
+    json+=", \"uptime\": $(json_string "$uptime")"
+    if [[ -n ${ZM_UPDATE_BY:-} ]]; then
+        json+=", \"by\": $(json_string "$ZM_UPDATE_BY")"
     fi
+    json+="}"
     printf '%s\n' "$json" | as_user tee "$UPDATE_STATUS.zm-new" >/dev/null &&
         as_user mv "$UPDATE_STATUS.zm-new" "$UPDATE_STATUS" ||
         warn "could not write $UPDATE_STATUS"
 }
 
 # refuse_update CODE REASON...: an update that changed nothing, told to
-# the screen and as zm's error. CODE: dirty, fetch or another word.
+# the screen and as zm's error. CODE: dirty, desktop, install, fetch,
+# lost, lock or git.
 refuse_update() {
     local code=$1
     shift
     report_update refused "code=$code" "reason=$*"
     die "$*"
+}
+
+# fail_update CODE REASON: an update that failed after it began to change
+# the Pi; going back (UPDATE_BACK) if it stopped the services or moved
+# the checkout. CODE: pip, stop, checkout, venv, migrate, start, player,
+# web or interrupted.
+fail_update() {
+    local code=$1 reason=$2 old back
+    if [[ -z $UPDATE_BACK ]]; then
+        report_update failed "code=$code" "reason=$reason" back=unchanged
+        die "update failed: $reason. Nothing was changed."
+    fi
+    read -r old back <<<"$UPDATE_BACK"
+    UPDATE_BACK=""
+    # Data migrations stay: the version before reads them
+    # (docs/data-format.md).
+    echo "zm: update failed: $reason; going back to $old" >&2
+    # shellcheck disable=SC2086 # VENV BRANCH
+    if ! go_back "$old" $back; then
+        report_update failed "code=$code" "reason=$reason" \
+            "commit=$(short "$old")" back=no "failed=$FAILED"
+        die "update failed: $reason. Going back to $old failed too: $FAILED"
+    fi
+    report_update failed "code=$code" "reason=$reason" \
+        "commit=$(short "$old")" back=yes
+    die "update failed: $reason. Rolled back to $old."
+}
+
+# On any exit while the update is open: a signal (systemd stopping the
+# unit at a reboot or shutdown) or a command that failed under set -e.
+# Goes back as fail_update does, so the next boot never finds new code
+# on the old venv or stopped services.
+update_exit() {
+    local status=$?
+    if ((DRY_RUN)) || [[ -z $UPDATE_OPEN ]]; then
+        return 0
+    fi
+    # A die in here exits once more; the trap must not run again.
+    trap - EXIT
+    fail_update interrupted "zm update stopped halfway (exit $status)" ||
+        true
+}
+
+# take_lock: one zm update or rollback at a time, by hand or from the
+# update unit; flock(1) on ZM_LOCK until zm exits. Read-only, so root and
+# the user share the file. Not in a dry run.
+take_lock() {
+    if ((DRY_RUN)); then
+        return 0
+    fi
+    if [[ ! -e $ZM_LOCK ]]; then
+        as_user touch "$ZM_LOCK"
+    fi
+    exec 9<"$ZM_LOCK"
+    flock -n 9
 }
 
 short() {
@@ -810,15 +940,13 @@ fetch_main() {
     git_error=$(as_user git -C "$REPO" $GIT_FETCH_OPTIONS fetch --quiet \
         origin "+refs/heads/$MAIN:$ORIGIN_MAIN" 2>&1 >/dev/null) ||
         refuse_update fetch "could not fetch $MAIN from origin:" \
-            "${git_error%%$'\n'*} (no internet, e.g. in hotspot mode?)"
+            "${git_error%%$'\n'*}"
 }
 
-# switch_to_main: the checkout on the branch main at origin's main, from
-# whatever branch or commit it was on. Refuses where that would drop
-# commits: of a detached HEAD, or of main, that no other branch and no
-# remote has.
-switch_to_main() {
-    local tips=HEAD lost git_error
+# check_lost: refuses where switching to main would drop commits: of a
+# detached HEAD, or of main, that no other branch and no remote has.
+check_lost() {
+    local tips=HEAD lost
     if git_query rev-parse -q --verify "refs/heads/$MAIN" >/dev/null; then
         tips+=" refs/heads/$MAIN"
     fi
@@ -831,16 +959,38 @@ switch_to_main() {
             "nor on origin; zm update would drop it (git branch NAME" \
             "$(short "$lost") keeps it)"
     fi
-    # git's first line: an untracked file in the way, say.
-    git_error=$(as_user git -C "$REPO" checkout --quiet -B "$MAIN" \
-        "$ORIGIN_MAIN" 2>&1 >/dev/null) ||
-        refuse_update git "git checkout -B $MAIN $ORIGIN_MAIN failed:" \
-            "${git_error%%$'\n'*}"
 }
 
+# switch_to_main: the checkout on the branch main at origin's main, from
+# whatever branch or commit it was on; check_lost first. Else REASON.
+switch_to_main() {
+    local git_error
+    if ((DRY_RUN)); then
+        run_user git -C "$REPO" checkout --quiet -B "$MAIN" "$ORIGIN_MAIN"
+        return 0
+    fi
+    # git's first line: an untracked file in the way, say.
+    git_error=$(as_user git -C "$REPO" checkout --quiet -B "$MAIN" \
+        "$ORIGIN_MAIN" 2>&1 >/dev/null) && return 0
+    REASON="git checkout -B $MAIN $ORIGIN_MAIN failed: ${git_error%%$'\n'*}"
+    return 1
+}
+
+# The order keeps the Pi whole wherever it stops: the checkout moves only
+# while the services are stopped and the new venv is built, PREVIOUS
+# comes before anything changes, and from the stop on every way out goes
+# back (fail_update, update_exit). A power cut in the few seconds from the
+# checkout to the switch of current is what is left.
 cmd_update() {
-    local old new venv before since reason=""
+    local old new branch venv before since lock_file
     (($# == 0)) || die "zm update takes no arguments"
+    # Not reported: the screen shows the one that runs.
+    take_lock || die "another zm update or rollback is running"
+    UPDATE_OPEN="" UPDATE_BACK=""
+    trap update_exit EXIT
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
+    trap 'exit 129' HUP
     report_update running step=fetch
     if [[ -n $(git_query status --porcelain --untracked-files=no) ]]; then
         refuse_update dirty "the checkout $REPO has local changes (git" \
@@ -854,90 +1004,93 @@ cmd_update() {
     before=$(readlink "$VENV") ||
         refuse_update install "no $VENV; run ./zm install first"
     old=$(git_query rev-parse HEAD)
+    branch=$(git_query symbolic-ref -q --short HEAD || echo -)
     fetch_main
-    if ((DRY_RUN)); then
-        # As far as fetched: the dry run fetches and switches nothing.
-        new=$(git_query rev-parse -q --verify "$ORIGIN_MAIN") ||
-            die "no $ORIGIN_MAIN fetched yet; run zm update without" \
-                "--dry-run"
-        venv=$(git_query show "$new:requirements.lock" | venv_of)
-        run_user git -C "$REPO" checkout --quiet -B "$MAIN" "$ORIGIN_MAIN"
-    else
-        switch_to_main
-        new=$(git_query rev-parse HEAD)
-        venv=$(venv_of <"$LOCK")
+    # A dry run: as far as fetched.
+    new=$(git_query rev-parse -q --verify "$ORIGIN_MAIN") ||
+        refuse_update git "no $ORIGIN_MAIN fetched yet; run zm update" \
+            "without --dry-run"
+    if ((!DRY_RUN)); then check_lost; fi
+    if ! git_query cat-file -e "$new:requirements.lock" 2>/dev/null; then
+        refuse_update lock "origin's $MAIN ($(short "$new")) has no" \
+            "requirements.lock"
     fi
     if [[ $new == "$old" ]]; then
-        report_update current "commit=$(short "$new")"
+        # The same code, so nothing to restart; the branch is main then.
+        if [[ $branch != "$MAIN" ]] && ! switch_to_main; then
+            refuse_update git "$REASON"
+        fi
+        install_due
+        report_update current "commit=$(short "$new")" \
+            "install=$INSTALL_NEEDED"
         echo "zm: already up to date ($old)"
         return 0
     fi
-    write_file user "$PREVIOUS" "$old $new $before"
+    write_file user "$PREVIOUS" "$old $new $before $branch"
     if ((!DRY_RUN)); then echo "zm: updating $old -> $new"; fi
     report_update running step=install "commit=$(short "$new")"
+    # The new venv from the new lock while the old code still runs.
+    lock_file=$VENVS/.requirements.lock.zm-new
+    if ((DRY_RUN)); then
+        venv=$(git_query show "$new:requirements.lock" | venv_of)
+    else
+        git_query show "$new:requirements.lock" |
+            as_user tee "$lock_file" >/dev/null
+        venv=$(venv_of <"$lock_file")
+    fi
+    if ! build_venv "$venv" "$lock_file"; then
+        run_user rm -f "$lock_file"
+        fail_update pip "pip could not install requirements.lock of $new"
+    fi
+    run_user rm -f "$lock_file"
     since=$(date +%s)
-    if ! build_venv "$venv"; then
-        reason="pip could not install $LOCK"
-    elif ! {
-        report_update running step=restart "commit=$(short "$new")"
-        stop_services
-    }; then
-        reason="a service did not stop"
-    elif ! switch_venv "$venv"; then
-        reason="$VENV could not be switched to $venv"
-    elif ! run_user "$PY" -m zeitmaschine migrate; then
-        reason="migrate failed"
-    elif ! start_services; then
-        reason="a service did not start"
-    elif ((DRY_RUN)); then
+    report_update running step=restart "commit=$(short "$new")"
+    UPDATE_BACK="$old $before $branch"
+    stop_services || fail_update stop "a service did not stop"
+    switch_to_main || fail_update checkout "$REASON"
+    switch_venv "$venv" ||
+        fail_update venv "$VENV could not be switched to $venv"
+    run_user "$PY" -m zeitmaschine migrate ||
+        fail_update migrate "migrate failed"
+    start_services || fail_update start "a service did not start"
+    if ((DRY_RUN)); then
         echo "+ check: a player of $new beats on within ${HEALTH_TIMEOUT_S} s"
         if web_installed; then
             echo "+ check: the web service answers GET $WEB_HEALTH_URL" \
                 "within ${HEALTH_TIMEOUT_S} s"
         fi
-    elif ! {
+    else
         report_update running step=check "commit=$(short "$new")"
-        healthy "$since" "$new"
-    }; then
-        reason=$REASON
-    elif web_installed && ! web_healthy; then
-        reason=$REASON
-    fi
-    if [[ -z $reason ]]; then
-        if ((!DRY_RUN)); then
-            if web_installed; then
-                echo "zm: updated to $new, the player and the web service run"
-            else
-                echo "zm: updated to $new, the player runs"
-                warn "no $WEB yet; ./zm install sets up the web interface"
-            fi
+        healthy "$since" "$new" || fail_update player "$REASON"
+        if web_installed; then
+            web_healthy || fail_update web "$REASON"
         fi
-        deploy_note "$old" "$new"
-        report_update done "commit=$(short "$new")" "install=$INSTALL_NEEDED"
-        return 0
     fi
-    # Data migrations stay: the version before reads them
-    # (docs/data-format.md).
-    echo "zm: update to $new failed: $reason; going back to $old" >&2
-    if ! go_back "$old" "$before"; then
-        report_update failed "reason=$reason" "commit=$(short "$old")" \
-            back=no "failed=$FAILED"
-        die "update failed: $reason. Going back to $old failed too: $FAILED"
+    UPDATE_BACK=""
+    if ((!DRY_RUN)); then
+        if web_installed; then
+            echo "zm: updated to $new, the player and the web service run"
+        else
+            echo "zm: updated to $new, the player runs"
+            warn "no $WEB yet; ./zm install sets up the web interface"
+        fi
     fi
-    report_update failed "reason=$reason" "commit=$(short "$old")" back=yes
-    die "update failed: $reason. Rolled back to $old."
+    deploy_note
+    report_update done "commit=$(short "$new")" "install=$INSTALL_NEEDED"
 }
 
 # The code and its venv only: config.txt stays, as buttons that stop
 # working after a rollback would be worse than anything it could undo.
+# Back on the branch the update came from.
 cmd_rollback() {
-    local previous reached venv head
+    local previous reached venv branch head
     (($# == 0)) || die "zm rollback takes no arguments"
     [[ -f $PREVIOUS ]] || die "nothing to roll back to: no zm update yet"
-    read -r previous reached venv <"$PREVIOUS"
+    read -r previous reached venv branch <"$PREVIOUS"
     # zm before the venvs wrote the commit before only.
     [[ -n $reached ]] ||
         die "no rollback recorded by this zm version; run ./zm update first"
+    take_lock || die "another zm update or rollback is running"
     require_clean_tree
     head=$(git_query rev-parse HEAD)
     # After an automatic rollback or a zm rollback.
@@ -951,8 +1104,9 @@ cmd_rollback() {
         die "the venv $venv of $previous is gone; run git reset" \
             "--keep $previous and ./zm install instead"
     echo "zm: rolling back to $previous"
-    go_back "$previous" "$venv" || die "rollback to $previous: $FAILED"
-    deploy_note "$head" "$previous"
+    go_back "$previous" "$venv" "$branch" ||
+        die "rollback to $previous: $FAILED"
+    deploy_note
 }
 
 # --- everyday commands -------------------------------------------------

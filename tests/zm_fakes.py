@@ -28,8 +28,13 @@ git's HEAD is state["head"] on state["branch"]; origin's main is
 state["upstream"], which git fetch copies to state["fetched"], the
 remote-tracking ref, and git checkout -B main checks out. git rev-list
 names state["lost"], a commit no other branch has, if any; with
-state["main_exists"] false there is no local branch main. mv keeps each
-update status zm writes for the screen in state["reports"].
+state["main_exists"] false there is no local branch main. HEAD is detached
+on branch "HEAD"; state["tips"] holds the other branches' commits, as
+checkout -B main leaves the one it came from. A commit without an entry
+in state["locks"] has no requirements.lock. mv keeps each update status
+zm writes for the screen in state["reports"]. flock fails while
+state["locked"]. python -m zeitmaschine COMMAND sends its caller SIGTERM
+if COMMAND is state["kills"], as systemd stopping the update unit would.
 
 NetworkManager knows the profile last loaded, state["nm_profile"], and
 the client profile Atelier, and wlan0 runs the hotspot ("hotspot") or
@@ -170,6 +175,8 @@ def _venv_python(state, args):
         if state["pip_fails"] and state["pip_fails"] in lock:
             print("ERROR: THESE PACKAGES DO NOT MATCH THE HASHES")
             return 1
+    if args[:2] == ["-m", "zeitmaschine"] and args[2] == state["kills"]:
+        os.kill(os.getppid(), signal.SIGTERM)
     if args[:2] == ["-m", "zeitmaschine"] and args[2] in state["failing"]:
         return 1
     return 0
@@ -436,6 +443,7 @@ def _git(state, args):
         "cat-file": _cat_file,
         "fetch": _fetch,
         "rev-list": _rev_list,
+        "symbolic-ref": _symbolic_ref,
     }.get(args[0])
     if query is not None:
         return query(state, args[1:])
@@ -460,11 +468,19 @@ def _git(state, args):
 def _move_head(state, repo, args):
     """git pull, reset --keep REV or checkout --quiet -B main
     refs/remotes/origin/main: HEAD and the checkout's files move."""
-    state["head"] = {"pull": state["upstream"], "reset": args[-1]}.get(
-        args[0], state["fetched"]
-    )
-    if args[0] == "checkout":
-        state["branch"] = "main"
+    if args[0] == "pull":
+        state["head"] = state["upstream"]
+    elif args[0] == "reset":
+        state["head"] = args[-1]
+    elif "-B" in args:  # --quiet -B main refs/remotes/origin/main
+        if state["branch"] not in ("main", "HEAD"):
+            state["tips"][state["branch"]] = state["head"]
+        state["head"], state["branch"] = state["fetched"], "main"
+    elif "--detach" in args:  # --quiet --detach REV
+        state["head"], state["branch"] = args[-1], "HEAD"
+    else:  # --quiet BRANCH
+        state["branch"] = args[-1]
+        state["head"] = state["tips"].pop(args[-1])
     if state["head"] in state["without_web"]:
         (repo / "deploy" / _WEB).unlink(missing_ok=True)
     lock = state["locks"].get(state["head"])
@@ -486,9 +502,11 @@ def _rev_list(state, _args):
 
 def _cat_file(state, args):
     """git cat-file -e REV:PATH: the web unit is not in a commit from
-    before it."""
+    before it, the lock not in one without an entry in state["locks"]."""
     rev, path = args[args.index("-e") + 1].split(":", 1)
-    if path == f"deploy/{_WEB}" and rev in state["without_web"]:
+    if (path == f"deploy/{_WEB}" and rev in state["without_web"]) or (
+        path == "requirements.lock" and rev not in state["locks"]
+    ):
         print(
             f"fatal: path '{path}' does not exist in '{rev}'", file=sys.stderr
         )
@@ -505,12 +523,38 @@ def _rev_parse(state, args):
     elif args == ["--abbrev-ref", "HEAD"]:
         print(state["branch"])
     elif args[:2] == ["-q", "--verify"]:
-        if args[2] == "refs/heads/main" and not state["main_exists"]:
-            return 1
-        print(state["fetched" if "origin" in args[2] else "head"])
+        return _verify(state, args[2])
     else:
         print(state["upstream" if args == ["@{u}"] else "head"])
     return 0
+
+
+def _verify(state, ref):
+    """git rev-parse -q --verify REF: its commit, or nothing and 1."""
+    branch = ref.removeprefix("refs/heads/")
+    if ref.startswith("refs/remotes/origin/"):
+        print(state["fetched"])
+    elif branch == state["branch"]:
+        print(state["head"])
+    elif branch in state["tips"]:
+        print(state["tips"][branch])
+    elif branch == "main" and state["main_exists"]:
+        print(state["head"])
+    else:
+        return 1
+    return 0
+
+
+def _symbolic_ref(state, _args):
+    """git symbolic-ref -q --short HEAD: the branch, 1 if detached."""
+    if state["branch"] == "HEAD":
+        return 1
+    print(state["branch"])
+    return 0
+
+
+def _flock(state, _args):
+    return 1 if state["locked"] else 0
 
 
 def _sha256sum(_state, _args):
@@ -543,6 +587,7 @@ _FAKES_BY_NAME = {
     "sleep": _sleep,
     "sha256sum": _sha256sum,
     "mv": _mv,
+    "flock": _flock,
     "nmcli": _nmcli,
 }
 
