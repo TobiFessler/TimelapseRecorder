@@ -55,9 +55,13 @@ arcade buttons type nothing on the desktop.
 
 Back to the Zeitmaschine:
 
-- hold |◀ and ▶| together for 5 s, or
+- hold |◀ and ▶| together for 5 s (the arcade buttons only: q and e on a
+  USB keyboard don't count), or
 - the icon „Zeitmaschine starten“ on the desktop (the first time, the file
   manager may ask whether to trust the file), or
+- with only a keyboard: Ctrl+Alt+T opens a terminal, then
+  `systemctl start zeitmaschine-festival.service` (what the icon runs; no
+  password; the same works over SSH), or
 - reboot.
 
 Switch permanently (takes effect now and after every reboot):
