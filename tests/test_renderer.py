@@ -903,6 +903,16 @@ def test_e8_qr_codes_and_captions_fit_the_screen_readable(
         assert caption.top > code.bottom
 
 
+def test_e8_wlan_lines_wrap_but_not_at_a_hyphen(make_renderer, rendered):
+    view = View(service=ServiceView(lines=(), page=ServicePage.WLAN))
+
+    make_renderer(size=(1080, 1920)).draw(view, None, None, wlan=LONGEST_PAGE)
+
+    # A hyphen at a line's end could be taken for part of the name or not.
+    assert "Adresse:" not in rendered
+    assert not [text for text in rendered if text.endswith("-")]
+
+
 def test_e6_e8_the_wlan_view_drops_status_lines_but_not_the_camera_lines(
     make_renderer, rendered, drawn_codes
 ):

@@ -161,6 +161,29 @@ def _ellipsized(
     return f"{line}…"
 
 
+class _WholeWrapper(textwrap.TextWrapper):
+    """Wraps a name, address or password: between words, and a word too
+    long for a line where it reaches the margin, but not right after a
+    hyphen, which could then be taken for part of the word or not; the
+    hyphen starts the next line instead."""
+
+    def __init__(self, width: int) -> None:
+        super().__init__(width, break_on_hyphens=False)
+
+    def _handle_long_word(self, reversed_chunks, cur_line, cur_len, width):
+        chunk = reversed_chunks[-1]
+        end = max(width - cur_len, 1)
+        cut = end
+        while cut > 0 and chunk[cut - 1] == "-":
+            cut -= 1
+        if cut == 0:
+            if cur_line:
+                return  # the word starts the next line
+            cut = end  # a word of hyphens only
+        cur_line.append(chunk[:cut])
+        reversed_chunks[-1] = chunk[cut:]
+
+
 @dataclass(frozen=True)
 class DisplayConfig:
     """The physical display and how pictures are turned onto it.
@@ -638,18 +661,19 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             top += step
         return top
 
-    def _wrap(
-        self, style: str, text: str, max_lines: int | None = _SERVICE_MAX_LINES
-    ) -> list[str]:
-        """text cut into lines within the margins, at most max_lines (None:
-        all it takes); for the monospaced styles."""
+    def _columns(self, style: str) -> int:
+        """How many characters fit within the margins; for the monospaced
+        styles, where a character count is a width."""
         width = self._logical[0] * (1 - 2 * _MARGIN)
-        # A character count is a width in a monospaced font.
-        columns = int(width / self._fonts[style].size("0")[0])
+        return max(1, int(width / self._fonts[style].size("0")[0]))
+
+    def _wrap(self, style: str, text: str) -> list[str]:
+        """text cut into lines within the margins, at most
+        _SERVICE_MAX_LINES; for the monospaced styles."""
         return textwrap.wrap(
             text,
-            max(columns, 1),
-            max_lines=max_lines,
+            self._columns(style),
+            max_lines=_SERVICE_MAX_LINES,
             placeholder=" …",
         )
 
@@ -844,15 +868,12 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         return max(0, int(free // self._status_step()))
 
     def _wlan_parts(self, wlan: WlanPage) -> tuple[list[str], list[str]]:
-        """The WLAN view's lines and its note, wrapped within the margins;
-        never cut short, as a password or address must show whole."""
+        """The WLAN view's lines and its note, wrapped within the margins
+        and never cut short: a password or address must show whole."""
         if self._wlan_wrapped[0] is not wlan:
-            lines = [
-                part
-                for line in wlan.lines
-                for part in self._wrap("time", line, max_lines=None)
-            ]
-            note = self._wrap("small", wlan.note, max_lines=None)
+            wrapper = _WholeWrapper(self._columns("time"))
+            lines = [part for line in wlan.lines for part in wrapper.wrap(line)]
+            note = _WholeWrapper(self._columns("small")).wrap(wlan.note)
             self._wlan_wrapped = (wlan, lines, note)
         return self._wlan_wrapped[1], self._wlan_wrapped[2]
 
