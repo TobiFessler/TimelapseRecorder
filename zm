@@ -571,12 +571,14 @@ stop_services() {
 }
 
 # The recorder and the web service always, as in both modes; the player
-# only in festival mode, where it runs. The web last, its failure told
-# only at the end: it must never cost the player (P1). start_services no
-# leaves the web stopped (go_back to a commit without it).
+# only in festival mode, where it runs. In that order, each tried even when
+# one before failed, every failure told only at the end: a recorder or web
+# that does not start must never cost the player (P1), nor leave the
+# display dark after go_back. start_services no leaves the web stopped
+# (go_back to a commit without it).
 start_services() {
     local web=${1:-yes} failed=0
-    run_root systemctl start "$RECORDER" || return
+    run_root systemctl start "$RECORDER" || failed=1
     if systemctl is-active --quiet "$FESTIVAL"; then
         run_root systemctl start "$PLAYER" || failed=1
     fi

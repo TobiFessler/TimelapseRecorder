@@ -684,6 +684,35 @@ def test_a_web_that_fails_to_start_still_lets_the_player_start(pi):
     assert health_checks(run.calls) == []
 
 
+def test_a_recorder_that_fails_to_start_still_lets_player_and_web_start(pi):
+    """P1: the recorder fails during the update and again going back; the
+    player and the web start both times, and the update rolls back."""
+    recorder = "zeitmaschine-recorder.service"
+    pi.state |= {"upstream": NEW_HEAD, "start_fails": [recorder]}
+
+    run = pi.zm("update")
+
+    assert run.code != 0
+    assert run.err.splitlines()[-1] == (
+        "zm: update failed: a service did not start. Going back to"
+        f" {OLD_HEAD} failed too: a service did not start"
+    )
+    assert pi.state["head"] == OLD_HEAD
+    back = first(run.calls, "git", "-C", str(pi.repo), "reset", "--keep")
+    starts = [
+        ["systemctl", "start", unit]
+        for unit in (recorder, "zeitmaschine-player.service", WEB)
+    ]
+    for calls in (run.calls[:back], run.calls[back:]):
+        assert [calls.index(start) for start in starts] == sorted(
+            calls.index(start) for start in starts
+        )
+    assert "zeitmaschine-player.service" in pi.state["active"]
+    assert WEB in pi.state["active"]
+    assert recorder not in pi.state["active"]
+    assert health_checks(run.calls) == []
+
+
 def test_a_failed_player_check_rolls_back_before_the_web_check(pi):
     pi.state |= {"upstream": NEW_HEAD, "player": "silent", "web": "silent"}
 
