@@ -45,12 +45,12 @@ describe("status page", () => {
     ).not.toBeNull();
   });
 
-  it("sums the recorder up in one row that leads to the scenes", () => {
+  it("sums the recorder up in one row that leads to the Recorder tab", () => {
     renderView(makeStatus());
 
-    expect(recorderRow().getAttribute("href")).toBe("/szenen");
+    expect(recorderRow().getAttribute("href")).toBe("/recorder");
     expect(recorderRow().textContent).toContain("letzte Aufnahme vor 12 s");
-    // Scene, interval and controls are on the scenes page.
+    // Scene, interval and controls are on the Recorder tab.
     expect(screen.queryByText("Garten")).toBeNull();
     expect(screen.queryAllByRole("button")).toEqual([]);
   });

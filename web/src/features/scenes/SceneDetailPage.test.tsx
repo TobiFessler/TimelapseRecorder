@@ -26,6 +26,7 @@ function renderPage(scene: Partial<SceneSummary> = {}) {
       <MemoryRouter initialEntries={["/szenen/garten"]}>
         <Routes>
           <Route path="/szenen/:id" element={<SceneDetailPage />} />
+          <Route path="/recorder" element={<p>Recorder</p>} />
         </Routes>
       </MemoryRouter>
       <Toaster />
@@ -130,6 +131,20 @@ describe("scene page", () => {
     expect(
       screen.getByLabelText<HTMLTextAreaElement>("Beschreibung").value,
     ).toBe("Im Herbst");
+  });
+
+  it("has no interval: only the live scene records", async () => {
+    renderPage();
+
+    await screen.findByLabelText("Titel");
+    expect(screen.queryByRole("group", { name: "Intervall" })).toBeNull();
+  });
+
+  it("leads to the Recorder tab for the live scene", async () => {
+    renderPage({ live: true });
+
+    expect(await screen.findByText("Recorder")).not.toBeNull();
+    expect(screen.queryByLabelText("Titel")).toBeNull();
   });
 
   it("shows the slug", async () => {

@@ -328,21 +328,28 @@ Die vier Seiten (Leiste unten):
 - **Status:** Recorder (nimmt auf, pausiert, Fehler) mit der letzten
   Aufnahme, freier Speicher und wie lange er noch reicht, Temperatur,
   Spannungswarnung, Player, Version. Ein Tipp auf den Recorder führt zu
-  „Szenen“.
-- **Szenen:** Oben die Karte der laufenden Aufnahme: Bilder, Intervall (der
-  Stift ändert es), „Pausieren“ bzw. „Fortsetzen“ und „Beenden“. Läuft keine
-  Aufnahme, startet „Neue Aufnahme“ eine neue Live-Szene mit Titel,
-  Beschreibung und Intervall; das Blatt zeigt dabei das Kamerabild.
-  Darunter die übrigen Szenen in der Reihenfolge des Displays. Am Griff
-  rechts lassen sie sich ziehen; die Live-Szene steht immer vorn und lässt
-  sich nicht verschieben. Ausgeblendete Szenen tragen „ausgeblendet“.
+  „Recorder“.
+- **Szenen:** Oben die laufende Aufnahme auf einen Blick: Titel, live seit
+  bzw. „Pausiert“, Bilder und Intervall; nimmt der Recorder gerade nicht
+  auf, sagt es ein rotes Schild. Ein Tipp führt zu „Recorder“. Läuft keine
+  Aufnahme, führt „Neue Aufnahme“ dorthin. Darunter die übrigen Szenen in
+  der Reihenfolge des Displays. Am Griff rechts lassen sie sich ziehen; die
+  Live-Szene steht immer vorn und lässt sich nicht verschieben.
+  Ausgeblendete Szenen tragen „ausgeblendet“.
 - **Szene bearbeiten** (Tipp auf eine Szene): Titel, Beschreibung und „In
   der Wiedergabe zeigen“. Eine ausgeblendete Szene überspringt das Display beim
-  Blättern und im Ablauf; ihre Bilder bleiben. Eine ausgeblendete
-  Live-Szene nimmt weiter auf.
-- **Kamera:** das Kamerabild, etwa einmal pro Sekunde neu, zum Ausrichten;
-  wie „Kamera ausrichten“ im Servicemodus. Geht auch ohne Live-Szene und in
-  einer Pause, gespeichert wird davon nichts.
+  Blättern und im Ablauf; ihre Bilder bleiben. Die Live-Szene bearbeitet
+  man unter „Recorder“.
+- **Recorder:** Oben groß das Kamerabild, etwa einmal pro Sekunde neu, zum
+  Ausrichten; wie „Kamera ausrichten“ im Servicemodus. Es kommt auch ohne
+  Live-Szene und in einer Pause, gespeichert wird davon nichts. Darunter
+  die laufende Aufnahme: live seit bzw. „Pausiert“, Bilder, Intervall,
+  letzte Aufnahme, der letzte Fehler, „Pausieren“ bzw. „Fortsetzen“ und
+  „Beenden“. Dann die Einstellungen der Live-Szene: Titel, Beschreibung,
+  Intervall und „In der Wiedergabe zeigen“, gespeichert mit einem Knopf; ein
+  neues Intervall gilt nach dem nächsten Bild. Eine ausgeblendete
+  Live-Szene nimmt weiter auf. Läuft keine Aufnahme, steht dort das
+  Formular „Neue Aufnahme“ mit Titel, Beschreibung und Intervall.
 - **System:** Version, Rechnername und Adressen des Pi, „Neu starten“ und
   „Herunterfahren“ (beide fragen vorher). Ein heruntergefahrener Pi startet
   erst wieder, wenn er kurz vom Strom getrennt war. Ganz oben die

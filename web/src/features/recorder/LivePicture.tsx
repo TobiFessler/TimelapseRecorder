@@ -119,15 +119,12 @@ function usePreview() {
   return { preview, ageS, failure };
 }
 
-/**
- * The live camera picture, asked for while this is shown, or why there is
- * none. Small, it sits in a form; it takes the full width otherwise.
- */
-export function LivePicture({ small = false }: { small?: boolean }) {
+/** The live camera picture, asked for while this is shown, or why there is none. */
+export function LivePicture() {
   const { preview, ageS, failure } = usePreview();
   const note = previewNote(preview, failure);
   return (
-    <section className={small ? "space-y-2" : "space-y-4"}>
+    <section aria-label="Kamerabild" className="space-y-2">
       {note !== null && (
         <p
           role={note.bad ? "alert" : "status"}
@@ -142,24 +139,16 @@ export function LivePicture({ small = false }: { small?: boolean }) {
         </p>
       )}
       {preview?.available && ageS !== null && (
-        <Picture index={preview.preview_index} ageS={ageS} small={small} />
+        <Picture index={preview.preview_index} ageS={ageS} />
       )}
     </section>
   );
 }
 
-function Picture({
-  index,
-  ageS,
-  small,
-}: {
-  index: number | null;
-  ageS: number;
-  small: boolean;
-}) {
+function Picture({ index, ageS }: { index: number | null; ageS: number }) {
   const stale = ageS > STALE_AFTER_S;
   return (
-    <figure className={cn("space-y-2", small && "w-1/2")}>
+    <figure className="space-y-2">
       <img
         // A new index names a new picture; the same one is not loaded again.
         src={`/api/camera/preview.jpg?i=${index ?? 0}`}

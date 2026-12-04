@@ -285,32 +285,42 @@ nichts auf; was Bilder braucht, steht in Teil B.
       Browser landet auf `http://10.42.0.1/`, `https://example.com` lädt
       nicht. Android: Bleibt das Handy im Hotspot, oder wechselt es wegen
       „kein Internet“ ins Mobilnetz? iPhone: _offen_, Android: _offen_
-- [ ] Live-Aktualisierung: zwei Handys auf „Szenen“. Auf dem einen
-      Aufnahme starten, pausieren, fortsetzen, beenden; das andere zeigt
-      jeden Schritt nach höchstens etwa 3 s, ohne Neuladen. Ebenso eine
-      Titeländerung und ein Umsortieren. Dauer: _offen_
+- [ ] Live-Aktualisierung: das eine Handy auf „Recorder“, das andere auf
+      „Szenen“. Auf dem ersten Aufnahme starten, pausieren, fortsetzen,
+      beenden; das andere zeigt jeden Schritt nach höchstens etwa 3 s, ohne
+      Neuladen. Ebenso eine Titeländerung, ein neues Intervall und ein
+      Umsortieren. Dauer: _offen_
 - [ ] Verbindung weg und zurück: Handy kurz aus dem WLAN (Flugmodus) und
       wieder rein, oder den Dienst neu starten
       (`sudo systemctl restart zeitmaschine-web`): oben „Verbinde …“, danach
       von selbst wieder „Verbunden“ mit aktuellen Daten.
-- [ ] Aufnahme starten: „Neue Aufnahme“ mit Titel, Beschreibung und
-      Intervall. Die Karte zeigt die Szene live, `./zm status` den Recorder
+- [ ] Aufnahme starten: unter „Recorder“ das Formular „Neue Aufnahme“ mit
+      Titel, Beschreibung und Intervall. Die Seite zeigt die Szene live,
+      ebenso die Karte oben unter „Szenen“; `./zm status` den Recorder
       mit dieser Szene, das Display die Live-Szene an erster Stelle (mit
       Kamera, sonst übersprungen, L7).
-- [ ] Pausieren: Die Karte zeigt „Pausiert“, die Statusseite auch,
-      `./zm status` `recorder: paused`. „Fortsetzen“ macht es rückgängig.
+- [ ] Pausieren: Recorder-Seite und Karte unter „Szenen“ zeigen
+      „Pausiert“, die Statusseite auch, `./zm status` `recorder: paused`.
+      „Fortsetzen“ macht es rückgängig.
+- [ ] Live-Szene bearbeiten unter „Recorder“: Titel und ein anderes
+      Intervall wählen, „Speichern“. Meldung „Gespeichert. Intervall jetzt
+      …“, `./zm status` zeigt das neue Intervall. Ein Tipp auf die Karte
+      unter „Szenen“ und `/szenen/<Live-Szene>` führen zu „Recorder“; der
+      alte Link `/kamera` ebenso.
 - [ ] Beenden: Das Blatt zeigt Titel und Beschreibung der Szene und „In
       der Wiedergabe zeigen“ an, „Abbrechen“ ändert nichts. „Beenden und
-      speichern“: keine Aufnahme mehr, die Karte zeigt „Keine Aufnahme
-      läuft“, `./zm status` `no_live_scene`. Ohne Kamera hat die Szene
-      keine Bilder: Meldung „… ist ohne Bilder beendet.“, sie erscheint in
+      speichern“: keine Aufnahme mehr, die Recorder-Seite zeigt wieder
+      „Neue Aufnahme“, die Karte unter „Szenen“ „Keine Aufnahme läuft“,
+      `./zm status` `no_live_scene`. Ohne Kamera hat die Szene keine
+      Bilder: Meldung „… ist ohne Bilder beendet.“, sie erscheint in
       keiner Liste. Mit Bildern: Teil B.
 - [ ] Szene bearbeiten (eine Szene mit Bildern, z. B. aus dem Import):
       Titel, Beschreibung, „In der Wiedergabe zeigen“ ändern und speichern; das
       Display übernimmt es nach ein paar Sekunden, eine ausgeblendete Szene
       kommt beim Blättern nicht mehr vor.
-- [ ] Formulare mit der Bildschirmtastatur am iPhone („Neue Aufnahme“,
-      „Aufnahme beenden“, „Szene bearbeiten“): Beim Tippen in ein Feld
+- [ ] Formulare mit der Bildschirmtastatur am iPhone („Neue Aufnahme“ und
+      die Live-Szene unter „Recorder“, „Aufnahme beenden“, „Szene
+      bearbeiten“): Beim Tippen in ein Feld
       zoomt Safari nicht hinein. Mit offener Tastatur bleiben das Feld
       „Beschreibung“ und die Knöpfe unten erreichbar (scrollen genügt),
       nichts liegt unter der Tastatur fest. Dasselbe auf Android: _offen_
@@ -393,16 +403,16 @@ filmen, Frames zwischen Druck und sichtbarer Änderung zählen.
 
 Am Handy wie in Teil A, „Webinterface am Handy“, jetzt mit Kamera.
 
-- [ ] Kamera-Seite: Das Bild kommt nach wenigen Sekunden und erneuert sich
-      etwa einmal pro Sekunde, auch ohne Live-Szene und in einer Pause.
-      Kamera abziehen: Hinweis „Kamerafehler …“; Recorder gestoppt
+- [ ] Recorder-Seite: Das Bild kommt nach wenigen Sekunden und erneuert
+      sich etwa einmal pro Sekunde, auch ohne Live-Szene und in einer
+      Pause. Kamera abziehen: Hinweis „Kamerafehler …“ über dem Bild, der
+      letzte Fehler unter der Aufnahme, auf der Karte unter „Szenen“ nur
+      das rote Schild; Recorder gestoppt
       (`sudo systemctl stop zeitmaschine-recorder`): „Der Recorder läuft
       nicht …“. Danach Recorder wieder starten.
-- [ ] Das Kamerabild im Blatt „Neue Aufnahme“ (klein, unter den Feldern)
-      erscheint ebenso. Nach dem Verlassen der Seite bzw. Schließen des
-      Blatts endet die Vorschau binnen 10 s (`preview_active` in
-      `~/zeitmaschine-data/recorder-status.json`), die Aufnahme läuft im
-      Takt weiter.
+- [ ] Nach dem Verlassen der Recorder-Seite endet die Vorschau binnen 10 s
+      (`preview_active` in `~/zeitmaschine-data/recorder-status.json`), die
+      Aufnahme läuft im Takt weiter.
 - [ ] Pause (L10, Intervall z. B. 10 s): „Pausieren“, dann kommen keine
       Bilder mehr (`frames.csv` der Szene wächst nicht, die Statusseite
       zählt das Alter der letzten Aufnahme hoch). Am Display bleibt die

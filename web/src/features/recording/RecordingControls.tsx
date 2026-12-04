@@ -1,15 +1,13 @@
-import { Check, Pause, Pencil, Play, Plus, Square } from "lucide-react";
-import { useId, useState } from "react";
+import { Pause, Play, Plus, Square } from "lucide-react";
+import { type FormEvent, useId, useState } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { LivePicture } from "@/features/camera/LivePicture";
 import { sceneFacts } from "@/features/scenes/format";
 import {
   type SceneSummary,
-  useChangeIntervalMutation,
   usePauseRecordingMutation,
   useResumeRecordingMutation,
   useStartRecordingMutation,
@@ -22,7 +20,7 @@ import {
   IntervalField,
   TitleField,
 } from "./fields";
-import { formatInterval, fromSeconds, toSeconds } from "./interval";
+import { fromSeconds, toSeconds } from "./interval";
 
 // The new state reaches the page through the event stream, which the
 // server updates before it answers.
@@ -213,14 +211,16 @@ export function StopSheet({
   );
 }
 
-/** Start a live scene; offered only while none is live. */
-export function NewRecordingSheet({
+/**
+ * Start a live scene; offered only while none is live, under the live
+ * picture, so the camera can be aimed first.
+ */
+export function NewRecordingForm({
   onStarted,
 }: {
   /** After the start worked, to move the focus on. */
   onStarted: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   // 30 s, the recorder's default.
@@ -228,13 +228,15 @@ export function NewRecordingSheet({
   const [errors, setErrors] = useState<FieldErrors>({});
   const [start, { isLoading }] = useStartRecordingMutation();
 
-  async function submit() {
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    // Sent once: a second tap or Enter while the first is under way.
+    if (isLoading) return;
     const request = start({
       newRecording: { title, description, interval_s: toSeconds(interval) },
     });
     if (!(await submitted(request, setErrors))) return;
     toast.success(`Aufnahme „${title.trim()}“ läuft.`);
-    setOpen(false);
     setTitle("");
     setDescription("");
     setIntervalInput(fromSeconds(30));
@@ -243,22 +245,7 @@ export function NewRecordingSheet({
   }
 
   return (
-    <FormSheet
-      trigger={
-        <Button className="w-full" data-main>
-          <Plus data-icon="inline-start" />
-          Neue Aufnahme
-        </Button>
-      }
-      title="Neue Aufnahme"
-      description="Die Kamera nimmt ab jetzt in eine neue Szene auf."
-      submitLabel="Aufnahme starten"
-      submitIcon={Plus}
-      busy={isLoading}
-      open={open}
-      onOpenChange={setOpen}
-      onSubmit={submit}
-    >
+    <form onSubmit={submit} noValidate className="space-y-4">
       <TitleField
         value={title}
         onChange={setTitle}
@@ -275,57 +262,17 @@ export function NewRecordingSheet({
         onChange={setIntervalInput}
         error={errors.interval_s}
       />
-      {/* Mounted only while the sheet is open, so only then asked for. */}
-      <LivePicture small />
-    </FormSheet>
-  );
-}
-
-/** Retime the live scene: a pencil next to its interval. */
-export function IntervalSheet({ intervalS }: { intervalS: number }) {
-  const [open, setOpen] = useState(false);
-  const [interval, setIntervalInput] = useState(() => fromSeconds(intervalS));
-  const [errors, setErrors] = useState<FieldErrors>({});
-  const [change, { isLoading }] = useChangeIntervalMutation();
-
-  function openChange(next: boolean) {
-    // Starts from the interval as it is now, not as it was last opened.
-    if (next) {
-      setIntervalInput(fromSeconds(intervalS));
-      setErrors({});
-    }
-    setOpen(next);
-  }
-
-  async function submit() {
-    const seconds = toSeconds(interval);
-    const request = change({ intervalChange: { interval_s: seconds } });
-    if (!(await submitted(request, setErrors))) return;
-    toast.success(`Intervall jetzt ${formatInterval(seconds)}.`);
-    setOpen(false);
-  }
-
-  return (
-    <FormSheet
-      trigger={
-        <Button variant="ghost" size="icon" aria-label="Intervall ändern">
-          <Pencil />
-        </Button>
-      }
-      title="Intervall ändern"
-      description={`Bisher ${formatInterval(intervalS)}. Der neue Abstand gilt nach dem nächsten Bild.`}
-      submitLabel="Übernehmen"
-      submitIcon={Check}
-      busy={isLoading}
-      open={open}
-      onOpenChange={openChange}
-      onSubmit={submit}
-    >
-      <IntervalField
-        value={interval}
-        onChange={setIntervalInput}
-        error={errors.interval_s}
-      />
-    </FormSheet>
+      {/* aria-disabled, not disabled: the button keeps the focus while
+          busy and after the server refused. */}
+      <Button
+        type="submit"
+        aria-disabled={isLoading}
+        className="w-full"
+        data-main
+      >
+        <Plus data-icon="inline-start" />
+        Aufnahme starten
+      </Button>
+    </form>
   );
 }

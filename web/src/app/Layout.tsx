@@ -7,7 +7,7 @@ import { useConnection } from "@/shared/api/events";
 const TABS = [
   { to: "/", label: "Status", Icon: Activity },
   { to: "/szenen", label: "Szenen", Icon: Film },
-  { to: "/kamera", label: "Kamera", Icon: Camera },
+  { to: "/recorder", label: "Recorder", Icon: Camera },
   { to: "/system", label: "System", Icon: Settings },
 ];
 

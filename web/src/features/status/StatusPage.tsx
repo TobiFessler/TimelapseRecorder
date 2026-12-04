@@ -83,15 +83,12 @@ export function StatusView({ status }: { status: Status }) {
   );
 }
 
-/**
- * The recorder at a glance. Its details and controls live on the scenes
- * page, next to the scenes they act on.
- */
+/** The recorder at a glance; its details and controls are on its tab. */
 function RecorderRow({ recorder }: { recorder: RecorderStatus }) {
   const label = recorderLabel(recorder);
   return (
     <Link
-      to="/szenen"
+      to="/recorder"
       className="flex min-h-11 items-center gap-3 rounded-xl bg-card p-4 text-sm ring-1 ring-foreground/10 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <span className="min-w-0 flex-1 space-y-1">

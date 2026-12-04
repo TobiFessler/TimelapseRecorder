@@ -5,7 +5,7 @@ import { makeStore } from "@/app/store";
 import { formatAge } from "@/features/status/format";
 import type { Preview } from "@/shared/api/generated";
 import { fakeServer, json } from "@/test/server";
-import { CameraPage } from "./CameraPage";
+import { LivePicture } from "./LivePicture";
 
 function makePreview(fields: Partial<Preview> = {}): Preview {
   return {
@@ -28,7 +28,7 @@ function renderPage(
   );
   const page = render(
     <Provider store={makeStore()}>
-      <CameraPage />
+      <LivePicture />
     </Provider>,
   );
   const previewRequests = () =>
@@ -53,7 +53,7 @@ afterEach(() => {
   delete (document as { visibilityState?: unknown }).visibilityState;
 });
 
-describe("camera page", () => {
+describe("live picture", () => {
   it("requests the preview every second while it is visible", async () => {
     vi.useFakeTimers();
     const { previewRequests } = renderPage();
@@ -80,7 +80,7 @@ describe("camera page", () => {
     expect(previewRequests()).toBe(before + 2);
   });
 
-  it("requests no preview after the page is left", async () => {
+  it("requests no preview after it is left", async () => {
     vi.useFakeTimers();
     const { page, previewRequests } = renderPage();
     await act(() => vi.advanceTimersByTimeAsync(0));
