@@ -13,7 +13,9 @@ from zeitmaschine.pi.network import NetworkMode, NetworkState
 from zeitmaschine.player.frames import Frame
 from zeitmaschine.player.renderer import AMBER, DisplayConfig, Renderer
 from zeitmaschine.player.service import AimPicture, wlan_page
+from zeitmaschine.player.transport import Direction
 from zeitmaschine.player.view import (
+    Edge,
     Overlay,
     PreviewCard,
     ServiceDialog,
@@ -74,9 +76,7 @@ def grey(level, width=WIDTH, height=HEIGHT):
 
 def overlay(**kwargs):
     """A fully visible overlay; kwargs replace single fields."""
-    full = Overlay(
-        alpha=1.0, symbol=Symbol.PLAY, progress=1.0, time_label=None, bump=0.0
-    )
+    full = Overlay(alpha=1.0, symbol=Symbol.PLAY, progress=1.0, time_label=None)
     return dataclasses.replace(full, **kwargs)
 
 
@@ -225,15 +225,35 @@ def test_o3_progress_bar_fills_to_progress(make_renderer):
     assert (brightness[filled, WIDTH // 2 + 2 :] < BRIGHT).all()
 
 
-def test_o3_bump_flashes_the_bar_amber(make_renderer):
-    view = View(scene_id="s", overlay=overlay(progress=0.0, bump=1.0))
+@pytest.mark.parametrize(
+    "side, right", [(Direction.FORWARD, True), (Direction.BACKWARD, False)]
+)
+def test_o9_edge_glows_amber_on_the_side_of_the_bound(
+    make_renderer, side, right
+):
+    view = View(scene_id="s", edge=Edge(side, 1.0))
     screen = shot(make_renderer(), view)
-    amber = (
-        (screen[..., 0] > 200) & (screen[..., 1] > 120) & (screen[..., 2] < 60)
+    amber = (screen[..., 0] > 120) & (screen[..., 2] < 40)
+    columns = np.flatnonzero(amber.all(axis=0))
+    assert columns.size > 0
+    if right:
+        assert columns.min() > WIDTH * 3 // 4
+    else:
+        assert columns.max() < WIDTH // 4
+    # Soft: strongest at the edge itself, no hard line inside.
+    row = screen[HEIGHT // 2, :, 0].astype(int)
+    outer, inner = (
+        (row[-1], row[-WIDTH // 30]) if right else (row[0], row[WIDTH // 30])
     )
-    rows = np.flatnonzero(amber.all(axis=1))
-    assert rows.size > 0
-    assert rows.min() > HEIGHT * 3 // 4
+    assert outer > inner > 0
+
+
+def test_o9_edge_strength_sets_its_brightness(make_renderer):
+    def red_at_edge(strength):
+        view = View(scene_id="s", edge=Edge(Direction.FORWARD, strength))
+        return int(shot(make_renderer(), view)[HEIGHT // 2, -1, 0])
+
+    assert red_at_edge(1.0) > red_at_edge(0.5) > red_at_edge(0.0) == 0
 
 
 def test_o3_time_label_is_drawn_in_the_band(make_renderer):

@@ -28,8 +28,10 @@ from zeitmaschine.player.service import (
     QrCode,
     WlanPage,
 )
+from zeitmaschine.player.transport import Direction
 from zeitmaschine.player.view import (
     TITLE,
+    Edge,
     Overlay,
     PreviewCard,
     ServiceDialog,
@@ -62,6 +64,8 @@ _BAND_HEIGHT = 0.18  # overlay backdrop, of the logical height
 _BAND_DARKNESS = 0.75
 _BAR_HEIGHT = 0.005
 _BAR_TRACK_ALPHA = 0.3
+_EDGE_WIDTH = 0.06  # the glow at a bound (O9), of the logical width
+_EDGE_ALPHA = 0.85  # at the very edge, at full strength
 _SYMBOL_SIZE = 0.03
 _LIVE_DOT_SIZE = 0.02  # diameter, of the logical height
 _DISC_STEPS = 24
@@ -149,6 +153,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             scale_quality=video.SCALEQUALITY_LINEAR,
         )
         self._backdrop = self._gradient()
+        self._edge_glow = self._glow()
         self._frame: Frame | None = None
         self._frame_texture: video.Texture | None = None
         self._texts: OrderedDict[tuple[str, str], video.Texture] = OrderedDict()
@@ -200,6 +205,8 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 view.overlay.alpha > 0 or view.paused
             ):
                 self._draw_overlay(view.overlay, view.paused)
+            if view.edge is not None:
+                self._draw_edge(view.edge)
         if view.live_dot and view.service is None:
             self._draw_live_dot()
         if view.service_opening is not None:
@@ -234,7 +241,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self._frame = None
         self._frame_texture = None
         # Textures before their renderer, the renderer before its window.
-        del self._canvas, self._backdrop, self._renderer
+        del self._canvas, self._backdrop, self._edge_glow, self._renderer
         self._window.destroy()
 
     def _load_fonts(self) -> dict[str, pygame.font.Font]:
@@ -268,6 +275,23 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         texture = video.Texture(
             self._renderer,
             (1, steps),
+            scale_quality=video.SCALEQUALITY_LINEAR,
+        )
+        texture.update(surface)
+        texture.blend_mode = pygame.BLENDMODE_BLEND
+        return texture
+
+    def _glow(self) -> video.Texture:
+        """Amber, strong at the left end, fading out to the right (O9)."""
+        steps = 64
+        surface = pygame.Surface((steps, 1), pygame.SRCALPHA)
+        surface.fill(AMBER)
+        # Eased, so the glow has no visible inner edge.
+        ramp = (1 - np.linspace(0, 1, steps)) ** 2 * 255
+        pygame.surfarray.pixels_alpha(surface)[:, 0] = ramp.astype(np.uint8)
+        texture = video.Texture(
+            self._renderer,
+            (steps, 1),
             scale_quality=video.SCALEQUALITY_LINEAR,
         )
         texture.update(surface)
@@ -379,9 +403,21 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         )
         progress = min(max(overlay.progress, 0.0), 1.0)
         self._fill((0, bar_y, width * progress, bar_h), OFF_WHITE, alpha)
-        if overlay.bump > 0:
-            glow = (0, bar_y - bar_h, width, bar_h * 3)
-            self._fill(glow, AMBER, alpha * min(overlay.bump, 1.0))
+
+    def _draw_edge(self, edge: Edge) -> None:
+        """O9: right for the end, left for the start, as visitors see it."""
+        width, height = self._logical
+        glow_w = width * _EDGE_WIDTH
+        right = edge.side is Direction.FORWARD
+        self._edge_glow.alpha = round(
+            255 * _EDGE_ALPHA * min(max(edge.strength, 0.0), 1.0)
+        )
+        # The glow is the same top to bottom, so half a turn mirrors it;
+        # flip_x had no effect here (pygame-ce 2.5.8, render target).
+        self._edge_glow.draw(
+            dstrect=(width - glow_w if right else 0, 0, glow_w, height),
+            angle=180 if right else 0,
+        )
 
     def _draw_live_dot(self) -> None:
         """O8: top left, across from the pause symbol."""

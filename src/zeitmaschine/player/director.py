@@ -30,6 +30,7 @@ from zeitmaschine.player.service_menu import (
 from zeitmaschine.player.transport import Direction, Rewind, Transport
 from zeitmaschine.player.view import (
     NOW_LABEL,
+    Edge,
     Overlay,
     PreviewCard,
     ServiceDialog,
@@ -52,8 +53,10 @@ PREVIEW_FADE = 0.5
 PREVIEW_DIM = 0.6
 # Fade of the overlay after OVERLAY_NACHLAUF (O2).
 OVERLAY_FADE = 0.3
-# Flash of the progress bar when a ride hits a bound (Z12).
+# O9: the edge glow flashes this long when a ride hits a bound, then
+# stays at EDGE_HOLD while the ride pushes on, and fades out this long.
 BUMP_FLASH = 0.3
+EDGE_HOLD = 0.5
 # The service mode closes after this long without a press (E6).
 SERVICE_TIMEOUT = 30.0
 # The hold that opens the service mode shows its progress from here (E6).
@@ -231,6 +234,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
             overlay=overlay,
             paused=visible and paused,
             live_dot=live and _live_dot_lit(now),
+            edge=self._edge(now) if visible else None,
             rewind=self._rewind(),
             service=service,
             service_opening=opening,
@@ -643,9 +647,6 @@ class Director:  # pylint: disable=too-many-instance-attributes
         else:
             symbol = Symbol.PLAY if transport.playing else Symbol.PAUSE
         last = self._scene.frame_count - 1
-        bump = 0.0
-        if transport.last_bump_t is not None:
-            bump = _fade_out(now - transport.last_bump_t, BUMP_FLASH)
         return Overlay(
             alpha=alpha,
             symbol=symbol,
@@ -655,8 +656,24 @@ class Director:  # pylint: disable=too-many-instance-attributes
                 else None
             ),
             time_label=self._time_label(transport.frame),
-            bump=bump,
         )
+
+    def _edge(self, now: float) -> Edge | None:
+        """O9: a flash at each hit, held while pushing, then a fade."""
+        transport = self._transport
+        if transport is None:
+            return None
+        side, hold = transport.pushing, EDGE_HOLD
+        if side is None:
+            if transport.push_end is None:
+                return None
+            side, end = transport.push_end
+            hold *= _fade_out(now - end, BUMP_FLASH)
+        flash = 0.0
+        if transport.last_bump_t is not None:
+            flash = _fade_out(now - transport.last_bump_t, BUMP_FLASH)
+        strength = max(hold, flash)
+        return Edge(side, strength) if strength > 0.0 else None
 
     def _shows_now(self, frame: int) -> bool:
         """O7, O8: frame is the live picture of a fresh live scene."""

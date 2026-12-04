@@ -9,7 +9,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 
-from zeitmaschine.player.transport import Rewind
+from zeitmaschine.player.transport import Direction, Rewind
 
 TITLE = "ZEITMASCHINE"
 NOW_LABEL = "JETZT"
@@ -57,15 +57,25 @@ class Overlay:
     """Overlay at the bottom edge after a press (O2, O3, O5).
 
     progress runs from 0 to 1 over the scene, None without a progress bar
-    ([display] progress_bar); bump is the flash of the progress bar at a
-    bound (Z12), from 1 down to 0.
+    ([display] progress_bar).
     """
 
     alpha: float
     symbol: Symbol
     progress: float | None
     time_label: str | None
-    bump: float
+
+
+@dataclass(frozen=True)
+class Edge:
+    """The glow at the edge a ride pushes against (O9).
+
+    side FORWARD is the right edge (the end), BACKWARD the left (the
+    start); strength runs from 0 to 1.
+    """
+
+    side: Direction
+    strength: float
 
 
 class ServicePage(enum.Enum):
@@ -120,6 +130,7 @@ class View:  # pylint: disable=too-many-instance-attributes
     paused: keep the overlay's pause symbol visible, also once the overlay
     has faded out (O4).
     live_dot: show the red dot of the live picture (O8), in its blink.
+    edge: the glow at a bound a ride pushes against (O9), or None.
     rewind: the rewind that follows the hold at the end or is in progress
     (Z16), for prefetching only.
     """
@@ -132,6 +143,7 @@ class View:  # pylint: disable=too-many-instance-attributes
     overlay: Overlay | None = None
     paused: bool = False
     live_dot: bool = False
+    edge: Edge | None = None
     rewind: Rewind | None = None
     service: ServiceView | None = None
     service_opening: float | None = None

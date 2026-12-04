@@ -16,6 +16,7 @@ from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
 from zeitmaschine.inputs.input_gate import InputGate
 from zeitmaschine.player.director import (
     BUMP_FLASH,
+    EDGE_HOLD,
     LIVE_DOT_ON,
     OVERLAY_FADE,
     PREVIEW_DIM,
@@ -25,7 +26,9 @@ from zeitmaschine.player.director import (
     Director,
 )
 from zeitmaschine.player.service_menu import KEY_TEST_IDLE, ServiceAction
+from zeitmaschine.player.transport import Direction
 from zeitmaschine.player.view import (
+    Edge,
     PreviewCard,
     ServiceDialog,
     ServicePage,
@@ -378,7 +381,7 @@ def test_s9_back_ends_the_preview_and_bumps_at_the_start():
     view = director.view(1.0)
 
     assert view.preview is None
-    assert (view.frame, view.overlay.bump) == (0, 1.0)
+    assert (view.frame, view.edge) == (0, Edge(Direction.BACKWARD, 1.0))
 
 
 def test_s10_empty_catalog_shows_the_title_and_takes_every_button():
@@ -1552,14 +1555,79 @@ def test_o3_without_the_progress_bar_the_overlay_has_no_progress():
 
 
 @pytest.mark.parametrize(
-    ("after", "bump"),
-    [(0.0, 1.0), (BUMP_FLASH / 2, 0.5), (BUMP_FLASH, 0.0)],
+    ("after", "strength"),
+    [
+        (0.0, 1.0),
+        (BUMP_FLASH / 4, 0.75),
+        (BUMP_FLASH, EDGE_HOLD),
+        (5.0, EDGE_HOLD),
+    ],
 )
-def test_o3_progress_bar_flashes_when_a_ride_hits_a_bound(after, bump):
+def test_o9_edge_flashes_at_the_bound_then_holds_while_pushing(after, strength):
     director, _ = make(scene("a"))
     press(director, BACK, 1.0)
+    edge = director.view(1.0 + after).edge
 
-    assert director.view(1.0 + after).overlay.bump == pytest.approx(bump)
+    assert edge.side is Direction.BACKWARD
+    assert edge.strength == pytest.approx(strength)
+
+
+@pytest.mark.parametrize(
+    ("after", "strength"),
+    [(0.0, EDGE_HOLD), (BUMP_FLASH / 2, EDGE_HOLD / 2), (BUMP_FLASH, 0.0)],
+)
+def test_o9_edge_fades_out_once_the_ride_stops_pushing(after, strength):
+    director, _ = make(scene("a"))
+    press(director, BACK, 1.0)
+    release(director, BACK, 3.0)
+    edge = director.view(3.0 + after).edge
+
+    shown = 0.0 if edge is None else edge.strength
+    assert shown == pytest.approx(strength, abs=1e-9)
+
+
+def test_o9_every_press_against_the_bound_flashes_again():
+    director, _ = make(scene("a"))
+    tap(director, PLAY, 1.0)
+    tap(director, PLAY, 1.2)  # Pause, so the start stays put (Z13)
+    press(director, BACK, 1.5)
+    release(director, BACK, 3.0)
+    press(director, BACK, 3.1)
+
+    assert director.view(3.1).edge == Edge(Direction.BACKWARD, 1.0)
+
+
+def test_o9_edge_at_the_end_is_on_the_forward_side():
+    director, _ = make(scene("a", 60))
+    press(director, FORWARD, 1.0)
+
+    assert director.view(1.5).edge is None  # still on the way
+    edge = director.view(10.0).edge
+    assert edge.side is Direction.FORWARD
+    assert edge.strength == pytest.approx(EDGE_HOLD)
+
+
+def test_o9_no_edge_when_playback_reaches_the_end_on_its_own():
+    director, _ = make(scene("a", 60))
+    tap(director, PLAY, 1.0)
+    tap(director, PLAY, 1.2)
+    end = 1.2 + run(60)
+
+    assert all(
+        director.view(end + dt).edge is None
+        for dt in (0.0, ENDE / 2, ENDE + RUECKLAUF / 2)
+    )
+
+
+def test_o9_no_edge_in_the_service_mode():
+    director, _ = make(scene("a"))
+    press(director, BACK, 1.0)
+    press(director, PREV, 1.1)
+    press(director, NEXT, 1.1)
+    view = director.view(1.1 + HALTEN + 0.1)
+
+    assert view.service is not None
+    assert view.edge is None
 
 
 def test_o4_pause_symbol_stays_while_paused():

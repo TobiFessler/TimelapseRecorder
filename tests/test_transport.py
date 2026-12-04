@@ -413,6 +413,41 @@ def test_z12_bump_is_flagged_once_per_hit():
     assert transport.last_bump_t == first_bump
 
 
+def test_o9_pushing_names_the_bound_while_the_ride_presses_on_it():
+    transport, t = started(playing=False, frame=30)
+    transport.press(BWD, t)
+    assert transport.pushing is None  # still on the way
+
+    transport.update(t + HOLD)
+    assert transport.pushing is BWD
+    assert transport.push_end is None
+
+    transport.release(BWD, t + 2 * HOLD)
+    assert transport.pushing is None
+    assert transport.push_end == (BWD, t + 2 * HOLD)
+
+
+def test_o9_a_tap_pushes_until_its_ride_has_run_out():
+    transport, t = started(playing=False, frame=0)
+    transport.press(BWD, t)
+    transport.release(BWD, t + TAP)
+    assert transport.pushing is BWD  # Z5: the tap's ride runs on
+
+    transport.update(t + 2 * SETTLE)
+    assert transport.pushing is None
+    assert transport.push_end[0] is BWD
+    assert t + TAP < transport.push_end[1] <= t + 2 * SETTLE
+
+
+def test_o9_turning_away_from_the_bound_ends_the_push():
+    transport, t = started(playing=False, frame=FRAMES - 1)
+    transport.press(FWD, t)
+    transport.press(BWD, t + HOLD)  # Z10: the newer key drives
+
+    assert transport.pushing is None
+    assert transport.push_end == (FWD, t + HOLD)
+
+
 def test_z12_playback_at_1x_reaching_the_end_is_no_bump():
     transport, t = started(frame=FRAMES - 30)
 

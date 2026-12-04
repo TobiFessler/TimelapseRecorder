@@ -117,8 +117,8 @@ Ergebnis in der Übersicht:
 ### Anfang und Ende der Szene
 
 - **Z12** Erreicht eine Fahrt den Anfang oder das Ende, bleibt die Position
-  dort stehen, solange die Fahrt andauert. Der Fortschrittsbalken signalisiert
-  den Anschlag (kurzes Aufleuchten). Es wird nicht umgebrochen.
+  dort stehen, solange die Fahrt andauert. Den Anschlag zeigt eine
+  Leuchtkante am Bildrand (O9). Es wird nicht umgebrochen.
 - **Z13** Endet eine Fahrt am Anfang und der Grundzustand ist `Play`, läuft die
   Szene von dort mit 1× vorwärts.
 - **Z14** Erreicht die Wiedergabe mit 1× das Ende (oder endet eine Fahrt am
@@ -351,8 +351,8 @@ einem Neustart die Uhrzeit nicht.
   - Symbol für den Zustand: ◀◀, ▶▶, ▶ oder ❚❚
   - dünner Fortschrittsbalken über die ganze Szene; abschaltbar mit
     `progress_bar = false` in `[display]` der `config.toml`. Ohne Balken
-    rücken Symbol und Zeit an seinen Platz nach unten, und das Aufleuchten
-    am Anschlag (Z12) entfällt.
+    rücken Symbol und Zeit an seinen Platz nach unten. Den Anschlag zeigt
+    in beiden Fällen die Leuchtkante (O9), nicht der Balken.
   - reale Zeit an der aktuellen Position (O6), sofern Zeitstempel vorhanden
 - **O4** Bei `Pause` bleibt das Pause-Symbol des Overlays unten dauerhaft
   sichtbar, auch wenn das Overlay ausgeblendet ist.
@@ -374,6 +374,23 @@ einem Neustart die Uhrzeit nicht.
   oben links, solange das neueste Bild einer frischen Live-Szene zu sehen ist
   (wie `JETZT`, auch ohne Overlay), und auf der Vorschau der Live-Szene
   hinter `· live` (L5). Im Servicemodus nicht.
+
+### Anschlag
+
+- **O9** Drückt eine Fahrt gegen das Ende oder den Anfang der Szene (Z12),
+  leuchtet am Bildrand in Fahrtrichtung eine weiche Kante in Bernstein auf:
+  rechts am Ende (▶▶), links am Anfang (◀◀). Sie läuft vom Rand nach innen
+  aus, ohne harte Linie.
+  - Beim Anstoßen und bei jedem weiteren Druck gegen den Anschlag leuchtet
+    sie kurz (0,3 s) kräftig auf. Danach bleibt sie schwächer stehen,
+    solange die Fahrt gegen den Anschlag drückt, und blendet in 0,3 s aus,
+    sobald sie das nicht mehr tut.
+  - Sie kommt nur von einer Fahrt, also von einer Taste: nicht beim Halten
+    am Ende (Z14), nicht beim Rücklauf (Z16), nicht im Ablaufmodus ohne
+    Druck. Im Servicemodus nicht.
+  - In der Live-Szene ist das Ende `JETZT` (L3); dort gilt dasselbe.
+  - Links und rechts gelten so, wie Besucher das Bild sehen, auch wenn das
+    Display gedreht montiert ist.
 
 ### Gestaltung
 

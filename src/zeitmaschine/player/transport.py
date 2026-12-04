@@ -170,6 +170,9 @@ class Transport:  # pylint: disable=too-many-instance-attributes
         # (Z17); set with the clock.
         self._start_t: float | None = None
         self._last_bump_t: float | None = None
+        # The bound the ride last pushed against, and when it stopped (O9).
+        self._pushed: Direction | None = None
+        self._push_end: tuple[Direction, float] | None = None
 
     @property
     def position(self) -> float:
@@ -229,6 +232,17 @@ class Transport:  # pylint: disable=too-many-instance-attributes
         """When a ride last hit a bound (Z12), or None."""
         return self._last_bump_t
 
+    @property
+    def pushing(self) -> Direction | None:
+        """The direction of a ride pushing against its bound (Z12), or None."""
+        ride = self._ride
+        return ride.direction if ride is not None and ride.pushing else None
+
+    @property
+    def push_end(self) -> tuple[Direction, float] | None:
+        """Direction and time of the latest push that ended (O9), or None."""
+        return self._push_end
+
     def press(self, direction: Direction, t: float) -> None:
         """A direction key went down."""
         t = self._advance(t)
@@ -250,6 +264,7 @@ class Transport:  # pylint: disable=too-many-instance-attributes
             # Every press against the bound flashes, not only the first (S9).
             self._last_bump_t = t  # Z12
             ride.pushing = True
+        self._note_push(t)
 
     def release(self, direction: Direction, t: float) -> None:
         """A direction key went up; ignored if it was not down."""
@@ -269,6 +284,7 @@ class Transport:  # pylint: disable=too-many-instance-attributes
             self._ride = None  # Z6
         else:
             self._ride.release_t = t  # Z5: a tap runs out on its own
+        self._note_push(t)
 
     def toggle_play(self, t: float) -> None:
         """Play/Pause went down: flip the base state, a ride goes on (Z9).
@@ -431,6 +447,14 @@ class Transport:  # pylint: disable=too-many-instance-attributes
         ride.pushing = pushing
         if ride.release_t is not None and end >= self._coast_end(ride):
             self._ride = None  # Z7
+        self._note_push(end)
+
+    def _note_push(self, t: float) -> None:
+        """Remember when a push against a bound stopped (O9)."""
+        pushing = self.pushing
+        if self._pushed is not None and pushing != self._pushed:
+            self._push_end = (self._pushed, t)
+        self._pushed = pushing
 
     def _next_change(self) -> float:
         """Next time after now at which the speed curve changes shape."""
