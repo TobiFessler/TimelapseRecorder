@@ -199,3 +199,21 @@ def network_address() -> str | None:
     if address.startswith("127.") or address == "0.0.0.0":
         return None
     return address
+
+
+def local_name(host_name: str | None = None) -> str | None:
+    """The name a phone opens the Pi by, in hotspot and client mode alike:
+    the host name's first label and .local, in lower case.
+
+    avahi-daemon publishes that name over mDNS on every interface, wlan0
+    in hotspot mode too; the hotspot's DNS (deploy/zeitmaschine-wlan)
+    also answers it for phones that ask by unicast DNS. host_name is
+    socket.gethostname() unless given; None for an empty one or
+    localhost, which no phone could open.
+    """
+    if host_name is None:
+        host_name = socket.gethostname()
+    label = host_name.split(".", 1)[0].strip().lower()
+    if not label or label == "localhost":
+        return None
+    return f"{label}.local"

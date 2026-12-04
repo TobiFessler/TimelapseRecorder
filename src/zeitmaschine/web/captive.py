@@ -9,6 +9,12 @@ show a sign-in sheet, and the redirect points it at the interface.
 Only the known probe paths answer, in any case. The target is the address
 the request arrived on, never the Host header, which names the probe's
 host: nothing here may send the phone to another machine.
+
+The target stays that address, not the Pi's .local name that the screens
+show (pi.network.local_name): the sign-in sheet opens right after the
+phone joins, and an IP address needs no name lookup that could still
+fail there. People read and type the .local name; what a phone follows
+by itself, this redirect and the QR code, uses the address.
 """
 
 import ipaddress

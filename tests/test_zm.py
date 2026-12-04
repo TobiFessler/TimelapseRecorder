@@ -476,6 +476,28 @@ def test_install_enables_the_web_unit_once(new_pi):
     assert WEB in new_pi.state["enabled"]
 
 
+def test_install_installs_and_enables_avahi_for_the_local_name(new_pi):
+    run = new_pi.zm("install")
+
+    assert run.code == 0, run.err
+    install = run.calls[first(run.calls, "apt-get", "install")]
+    assert "avahi-daemon" in install
+    assert "avahi-daemon.service" in new_pi.state["enabled"]
+
+
+def test_install_leaves_an_enabled_avahi_alone(new_pi):
+    new_pi.state["packages"].append("avahi-daemon")
+    new_pi.state["enabled"].append("avahi-daemon.service")
+
+    run = new_pi.zm("install")
+
+    assert run.code == 0, run.err
+    apt = [call for call in run.calls if call[0] == "apt-get"]
+    assert not any("avahi-daemon" in call for call in apt)
+    enable = ["sudo", "systemctl", "enable", "avahi-daemon.service"]
+    assert enable not in run.calls
+
+
 def unit_lines(pi, name):
     """The installed unit's lines without comments and blank lines."""
     text = (pi.root / "etc/systemd/system" / name).read_text()

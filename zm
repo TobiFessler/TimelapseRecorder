@@ -46,6 +46,10 @@ RECORDER=zeitmaschine-recorder.service
 WATCHER=zeitmaschine-watcher.service
 WEB=zeitmaschine-web.service
 WLAN_UNIT=zeitmaschine-wlan@.service
+# Publishes <host name>.local over mDNS, the link the screens show, in
+# client and hotspot mode. Raspberry Pi OS has it; multi-user.target, which
+# the festival target requires, wants it.
+AVAHI=avahi-daemon.service
 UNITS="$FESTIVAL $PLAYER $RECORDER $WATCHER $WEB zeitmaschine-desktop.service
     zeitmaschine-festival.service $WLAN_UNIT"
 # The player rewrites its heartbeat every 5 s (HEARTBEAT_FILE in
@@ -334,8 +338,10 @@ config_cache_mb() {
 
 install_packages() {
     local package missing=""
-    # NetworkManager's hotspot (shared mode) runs dnsmasq.
-    for package in python3-venv python3-evdev git dnsmasq-base; do
+    # NetworkManager's hotspot (shared mode) runs dnsmasq; avahi-daemon
+    # publishes the .local name.
+    for package in python3-venv python3-evdev git dnsmasq-base \
+        avahi-daemon; do
         # shellcheck disable=SC2016 # a dpkg-query format, not bash
         if [[ $(dpkg-query -W -f='${db:Status-Status}' "$package" \
             2>/dev/null) != installed ]]; then
@@ -535,7 +541,7 @@ install_system_files() {
     if ((WROTE)); then
         run_root systemctl daemon-reload
     fi
-    for unit in $PLAYER $RECORDER $WATCHER $WEB; do
+    for unit in $PLAYER $RECORDER $WATCHER $WEB $AVAHI; do
         if ! systemctl is-enabled --quiet "$unit" 2>/dev/null; then
             run_root systemctl enable "$unit"
         fi

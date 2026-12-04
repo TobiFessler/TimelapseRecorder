@@ -269,3 +269,24 @@ def test_e8_the_hotspot_password_is_never_logged(pi, caplog):
 
     assert "WLAN: Hotspot, Zeitmaschine, 10.42.0.1" in caplog.text
     assert PASSWORD not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("host_name", "name"),
+    [
+        pytest.param("zeitmaschine", "zeitmaschine.local", id="plain"),
+        pytest.param("Zeitmaschine-2", "zeitmaschine-2.local", id="case"),
+        pytest.param("zeitmaschine.local", "zeitmaschine.local", id="local"),
+        pytest.param("zm.fritz.box", "zm.local", id="fqdn"),
+        pytest.param("localhost", None, id="localhost"),
+        pytest.param("", None, id="empty"),
+    ],
+)
+def test_e8_the_local_name_is_the_host_names_first_label(host_name, name):
+    assert network.local_name(host_name) == name
+
+
+def test_e8_the_local_name_reads_the_host_name(monkeypatch):
+    monkeypatch.setattr(network.socket, "gethostname", lambda: "zm-pi4")
+
+    assert network.local_name() == "zm-pi4.local"
