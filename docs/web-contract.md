@@ -14,35 +14,43 @@ hotspot and client mode: the host name's first label in lower case
 mDNS and, in hotspot mode, also answered by the DNS wildcard below. The
 service-mode WLAN view (E8) and the System page (`local_name` in
 `GET /api/system`) show it first and the IP address smaller as a fallback.
-What a phone follows by itself uses the IP address, which needs no name
-lookup: the second QR code of the WLAN view (`http://10.42.0.1/` in
-hotspot mode) and the captive-portal redirect.
+The second QR code of the WLAN view encodes the IP address
+(`http://10.42.0.1/` in hotspot mode), which needs no name lookup.
 
 ## Access
 
 No login and no PIN. The WLAN password is the only protection, in hotspot
 and in client mode (E8; user decision).
 
-## Captive portal (user decision: redirect)
+## Connectivity probes (user decision: answer "online", no popup)
 
 A phone that joins the hotspot sends OS connectivity probes. The web
-service owns port 80 and answers GET and HEAD on these paths, whatever the
-Host header says, with `302` to `http://<local address the request arrived
-on>/` and `Cache-Control: no-store` (zm/5-web step 5.7a):
+service owns port 80 and answers GET and HEAD on these paths (case
+ignored), whatever the Host header says, with the real server's "online"
+answer and `Cache-Control: no-store`, so no sign-in sheet pops up:
 
-- Android: `/generate_204`, `/gen_204`
-- Apple: `/hotspot-detect.html`, `/library/test/success.html` (case
-  ignored)
-- Windows: `/connecttest.txt`, `/ncsi.txt`, `/redirect`
-- Firefox and others: `/canonical.html`, `/success.txt`
+- Android: `/generate_204`, `/gen_204`: `204`, empty
+- Apple: `/hotspot-detect.html`, `/library/test/success.html`: `200`
+  `text/html`, `<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>`
+  and a newline
+- Windows: `/connecttest.txt`: `Microsoft Connect Test`; `/ncsi.txt`:
+  `Microsoft NCSI` (`200 text/plain`, no newline)
+- Firefox: `/canonical.html`: the meta refresh to
+  `https://support.mozilla.org/kb/captive-portal`; `/success.txt`:
+  `success` and a newline
+
+`/redirect`, which Windows opens when it does find a portal, answers `302`
+to `http://<local address the request arrived on>/`. Android only reaches
+"partial connectivity": its HTTPS probe finds no TLS server on the Pi.
+The earlier redirect of every probe (decision 17) made iOS open a sign-in
+sheet on every join and Android treat the hotspot as having no internet.
 
 Besides these paths, every page GET or HEAD whose Host is not the web
 service's own (its IP literal, `localhost`, or the host name with or
 without `.local`) gets a `302` to `http://<local address>/`; under a
 foreign Host, `/api` answers `403` to every method. With the hotspot's DNS
 wildcard, a phone opening `http://anything/` thus lands on the interface
-at the Pi's address. The interface pops up on its own; phones then treat
-the hotspot as "no internet" (accepted by the user).
+at the Pi's address.
 
 zm/5-service (step 5.4) sets up, in hotspot mode only, a DNS wildcard that
 resolves every name to the Pi's hotspot address, `<host name>.local`

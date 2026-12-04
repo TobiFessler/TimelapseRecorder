@@ -1,4 +1,5 @@
-"""Captive-portal answers: phones' probes open the interface (step 5.7a)."""
+"""Connectivity probes: phones in the hotspot hear "online", no sign-in
+sheet pops up (step 5.7a, changed to online answers)."""
 
 import socket
 
@@ -9,7 +10,7 @@ from web_helpers import read_events
 from zeitmaschine.core.config import Config
 from zeitmaschine.core.scenes.format import write_data_version
 from zeitmaschine.web.app import PLACEHOLDER, create_app
-from zeitmaschine.web.captive import PROBE_PATHS
+from zeitmaschine.web.captive import ONLINE_ANSWERS, PROBE_PATHS
 from zeitmaschine.web.system import FakeSystem
 
 SPA = '<!doctype html><html lang="de"><div id="root"></div></html>'
@@ -22,8 +23,25 @@ LOCAL_ADDRESSES = [
     ("http://192.168.4.1:8000", "http://192.168.4.1:8000/"),
 ]
 
-# The answers that tell a phone it is online.
-ONLINE_TEXTS = ["Success", "Microsoft Connect Test", "Microsoft NCSI"]
+APPLE = (
+    b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>\n"
+)
+FIREFOX = (
+    b'<meta http-equiv="refresh" content="0;'
+    b'url=https://support.mozilla.org/kb/captive-portal"/>'
+)
+# Each probe and the real server's online answer, written out here so a
+# typo in captive.py cannot pass: status, body, media type.
+ONLINE = [
+    ("/generate_204", 204, b"", None),
+    ("/gen_204", 204, b"", None),
+    ("/hotspot-detect.html", 200, APPLE, "text/html"),
+    ("/library/test/success.html", 200, APPLE, "text/html"),
+    ("/connecttest.txt", 200, b"Microsoft Connect Test", "text/plain"),
+    ("/ncsi.txt", 200, b"Microsoft NCSI", "text/plain"),
+    ("/canonical.html", 200, FIREFOX, "text/html"),
+    ("/success.txt", 200, b"success\n", "text/plain"),
+]
 
 
 @pytest.fixture(autouse=True)
@@ -59,58 +77,83 @@ def request(app, method, path, *, base_url="http://192.168.4.1", **kwargs):
         return client.request(method, path, **kwargs)
 
 
+@pytest.mark.parametrize("path, status, body, media_type", ONLINE)
+def test_probe_gets_the_online_answer(app, path, status, body, media_type):
+    response = request(app, "GET", path)
+
+    assert response.status_code == status
+    assert response.content == body
+    if media_type is None:
+        assert "content-type" not in response.headers
+    else:
+        assert response.headers["content-type"].split(";")[0] == media_type
+    assert response.headers["cache-control"] == "no-store"
+    assert "location" not in response.headers
+
+
+def test_every_online_probe_is_tested():
+    assert sorted(ONLINE_ANSWERS) == sorted(path for path, *_ in ONLINE)
+
+
+@pytest.mark.parametrize("path, status, _body, _media_type", ONLINE)
+def test_probe_answers_head_too(app, path, status, _body, _media_type):
+    response = request(app, "HEAD", path)
+
+    assert response.status_code == status
+    assert "location" not in response.headers
+
+
+@pytest.mark.parametrize("path, status, body, _media_type", ONLINE)
+def test_probe_matches_in_any_case(app, path, status, body, _media_type):
+    for variant in [path.upper(), path.title()]:
+        response = request(app, "GET", variant)
+
+        assert response.status_code == status, variant
+        assert response.content == body, variant
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "captive.apple.com",
+        "connectivitycheck.gstatic.com",
+        "zeitmaschine.local",
+        "192.168.4.1",
+    ],
+)
+def test_probe_answers_online_whatever_the_host(app, host):
+    for path, status, body, _ in ONLINE:
+        response = request(app, "GET", path, headers={"Host": host})
+
+        assert response.status_code == status, path
+        assert response.content == body, path
+
+
 @pytest.mark.parametrize("base_url, location", LOCAL_ADDRESSES)
 @pytest.mark.parametrize("method", ["GET", "HEAD"])
-@pytest.mark.parametrize("path", PROBE_PATHS)
-def test_probe_redirects_to_the_local_address(
-    app, path, method, base_url, location
+def test_windows_redirect_page_leads_to_the_interface(
+    app, method, base_url, location
 ):
-    response = request(app, method, path, base_url=base_url)
+    response = request(
+        app,
+        method,
+        "/redirect",
+        base_url=base_url,
+        headers={"Host": "www.msftconnecttest.com"},
+    )
 
     assert response.status_code == 302
     assert response.headers["location"] == location
     assert response.headers["cache-control"] == "no-store"
-    assert response.content == b""
 
 
-@pytest.mark.parametrize("path", PROBE_PATHS)
-def test_probe_matches_in_any_case(app, path):
-    for variant in [path.upper(), path.title()]:
-        response = request(app, "GET", variant)
+def test_probe_answers_online_without_a_local_address(app):
+    async def no_server(scope, receive, send):
+        await app({**scope, "server": None}, receive, send)
 
-        assert response.status_code == 302, variant
-        assert response.headers["location"] == "http://192.168.4.1/"
+    response = request(no_server, "GET", "/generate_204")
 
-
-def test_probe_ignores_a_foreign_host_header(app):
-    response = request(
-        app,
-        "GET",
-        "/generate_204",
-        headers={"Host": "connectivitycheck.gstatic.com"},
-    )
-
-    assert response.status_code == 302
-    assert response.headers["location"] == "http://192.168.4.1/"
-
-
-@pytest.mark.parametrize("method", ["GET", "HEAD"])
-@pytest.mark.parametrize("path", PROBE_PATHS)
-def test_probe_never_gets_an_online_answer(app, path, method):
-    response = request(app, method, path)
-
-    assert response.status_code != 204
-    assert SPA not in response.text
-    for text in ONLINE_TEXTS:
-        assert text not in response.text
-
-
-@pytest.mark.parametrize("host", ["zeitmaschine.local", "localhost:5173"])
-def test_probe_with_an_own_host_redirects(app, host):
-    response = request(app, "GET", "/generate_204", headers={"Host": host})
-
-    assert response.status_code == 302
-    assert response.headers["location"] == "http://192.168.4.1/"
+    assert response.status_code == 204
 
 
 @pytest.mark.parametrize(
@@ -123,34 +166,33 @@ def test_probe_with_an_own_host_redirects(app, host):
         ("::ffff:169.254.10.20", 8000),
     ],
 )
-def test_probe_on_a_link_local_or_zoned_address_is_a_404(app, server):
+def test_redirect_on_a_link_local_or_zoned_address_is_a_404(app, server):
     async def arrived_on(scope, receive, send):
         await app({**scope, "server": server}, receive, send)
 
-    response = request(arrived_on, "GET", "/generate_204")
+    response = request(arrived_on, "GET", "/redirect")
 
     assert response.status_code == 404
     assert "location" not in response.headers
 
 
-@pytest.mark.parametrize("path", PROBE_PATHS)
-def test_probe_without_a_local_address_is_a_404(app, path):
+def test_redirect_without_a_local_address_is_a_404(app):
     async def no_server(scope, receive, send):
         await app({**scope, "server": None}, receive, send)
 
-    response = request(no_server, "GET", path)
+    response = request(no_server, "GET", "/redirect")
 
     assert response.status_code == 404
     assert "location" not in response.headers
 
 
-def test_probe_redirects_without_a_static_build(tmp_path):
+def test_probe_answers_without_a_static_build(tmp_path):
     app = make_app(tmp_path, tmp_path / "no-static")
 
     response = request(app, "GET", "/hotspot-detect.html")
 
-    assert response.status_code == 302
-    assert response.headers["location"] == "http://192.168.4.1/"
+    assert response.status_code == 200
+    assert response.content == APPLE
 
 
 def test_health_is_unchanged(app):

@@ -154,12 +154,17 @@ and „Webinterface öffnen“. That one opens `http://10.42.0.1/`: the
 address needs no name lookup and always works on the hotspot. In client
 mode there are no QR codes.
 
-**Captive portal:** on the hotspot the Pi resolves every name to its own
-address. After joining, a phone checks whether there is internet; the web
-interface answers that check with a redirect to itself, and the phone
-opens it by itself. Afterwards the phone reports „no internet“; that is
-intended. This needs the installed web interface
-([web-contract.md](web-contract.md)); without it nothing opens.
+**No sign-in popup:** on the hotspot the Pi resolves every name to its
+own address. After joining, a phone checks whether there is internet; the
+web interface gives each check the answer of the real server, so the
+phone thinks it is online and shows no sign-in popup. Other apps get no
+internet while the phone is in the hotspot. Open the web interface by the
+QR code „Webinterface öffnen“ or at `http://<host name>.local/`. Android
+still sees only „limited connectivity“ (its HTTPS check cannot succeed),
+so with mobile data on it may keep using mobile data for apps; the
+checklist ([pi-checklist.md](pi-checklist.md)) records what the phones
+really do. This needs the installed web interface
+([web-contract.md](web-contract.md)).
 
 Technical details: the hotspot is the NetworkManager profile
 „Zeitmaschine“
@@ -186,9 +191,7 @@ IP address: on the hotspot always `http://10.42.0.1/`, otherwise the one
 the router hands out. The service mode shows both under „WLAN“ (the name
 large, the IP address small below it), and so does the web interface
 under System. On the hotspot the service mode also shows the QR code
-„Webinterface öffnen“, and the phone usually opens the web interface by
-itself after joining (captive portal). Both are described under „Wi-Fi
-and hotspot“.
+„Webinterface öffnen“; it is described under „Wi-Fi and hotspot“.
 
 **No login:** anyone on the same Wi-Fi can control everything, including
 stopping the recording and shutting down. On the hotspot only the Wi-Fi

@@ -97,8 +97,8 @@ other Wi-Fi. The service mode shows it under „WLAN“, with the IP address
 below for a phone that cannot resolve the name.
 
 Without another Wi-Fi: choose „Hotspot an/aus“ in the service mode and
-scan the QR code „WLAN verbinden“ with the phone. The web interface then
-usually opens by itself, otherwise go to `http://10.42.0.1/`.
+scan the QR code „WLAN verbinden“ with the phone, then the QR code
+„Webinterface öffnen“, or open `http://<host name>.local/`.
 
 There you can start, pause and stop the recording, sort and name scenes,
 aim the camera, set the overlay, and reboot or shut down the Pi.

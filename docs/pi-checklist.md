@@ -159,9 +159,9 @@ allem: [README](../README.md) und [operations.md](operations.md).
       10.42.0.1` gibt weiter `10.42.0.1`, `nslookup -type=AAAA example.com
       10.42.0.1` weiter eine leere Antwort (NoData), keine echte
       IPv6-Adresse von außen. Ergebnis: _offen_
-- [ ] Captive Portal (erst mit installiertem Webinterface): Nach dem
-      Beitreten öffnet sich das Webinterface von selbst (iPhone: _offen_,
-      Android: _offen_).
+- [ ] Kein Anmeldefenster (erst mit installiertem Webinterface): Nach
+      dem Beitreten öffnet sich nichts von selbst, das Handy zeigt das
+      WLAN als verbunden (iPhone: _offen_, Android: _offen_).
 - [ ] SSH über den Hotspot: `ssh xstage@10.42.0.1` vom Laptop im Hotspot.
 - [ ] `./zm wlan hotspot` per SSH über das Heim-WLAN: SSH bricht ab, der
       Hotspot kommt trotzdem.
@@ -290,13 +290,18 @@ nichts auf; was Bilder braucht, steht in Teil B.
       IP-Adresse darunter (welches Handy, welcher Modus: _offen_). Heißen
       zwei Rechner im selben WLAN gleich, nennt avahi den zweiten
       `<Rechnername>-2.local`; Anzeige und Link stimmen dann nicht.
-- [ ] Captive Portal im Hotspot: Nach dem Beitreten öffnet das Handy das
-      Webinterface von selbst (Anmeldefenster bzw. Benachrichtigung „Im
-      Netzwerk anmelden“), und es lässt sich darin bedienen (Tab wechseln,
-      Szene öffnen). Sonst ist nichts erreichbar: `http://example.com` im
-      Browser landet auf `http://10.42.0.1/`, `https://example.com` lädt
-      nicht. Android: Bleibt das Handy im Hotspot, oder wechselt es wegen
-      „kein Internet“ ins Mobilnetz? iPhone: _offen_, Android: _offen_
+- [ ] Kein Anmeldefenster im Hotspot: Nach dem Beitreten erscheint weder
+      ein Anmeldefenster (iPhone) noch die Benachrichtigung „Im Netzwerk
+      anmelden“ (Android). iPhone: _offen_, Android: _offen_. Was Android
+      stattdessen zeigt („Eingeschränkte Verbindung“?): _offen_
+- [ ] Android mit eingeschalteten mobilen Daten bleibt im Hotspot: Chrome
+      öffnet `http://<Rechnername>.local/` und `http://10.42.0.1/`, auch
+      nach einigen Minuten noch. Ergebnis: _offen_
+- [ ] QR-Code „Webinterface öffnen“ öffnet die Statusseite in Safari
+      (iPhone) bzw. Chrome (Android), nicht in einem Mini-Browser, und sie
+      lässt sich bedienen (Tab wechseln, Szene öffnen). Sonst ist nichts
+      erreichbar: `http://example.com` landet auf `http://10.42.0.1/`,
+      `https://example.com` lädt nicht. iPhone: _offen_, Android: _offen_
 - [ ] Live-Aktualisierung: das eine Handy auf „Recorder“, das andere auf
       „Szenen“. Auf dem ersten Aufnahme starten, pausieren, fortsetzen,
       beenden; das andere zeigt jeden Schritt nach höchstens etwa 3 s, ohne
