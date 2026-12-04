@@ -1,4 +1,5 @@
-"""Spec section 4 (Z1-Z13) and L2/L3: position and speed in one scene."""
+"""Spec section 4 (Z1-Z13, Z16, Z17) and L2/L3: position and speed in one
+scene."""
 
 import math
 
@@ -12,6 +13,9 @@ from zeitmaschine.player.transport import Direction, Transport
 P = Params()
 FPS = P.grund_fps
 START = P.spul_start * FPS
+EASE = P.anfahren
+# Frames covered while 1x starts up, or while it stops (Z17).
+EASE_WAY = FPS * EASE / 2
 # 4800 frames take 160 s at 1x; SPUL_MAX plays them in 8 s at 20x.
 FRAMES = 4800
 MID = 2400
@@ -23,11 +27,18 @@ BWD = Direction.BACKWARD
 
 
 def started(playing=True, frame=MID, frame_count=FRAMES):
-    """A transport at frame (reached by playing at 1x), clock at frame/FPS."""
+    """A transport at frame, reached by playing at 1x, and the time.
+
+    The soft start costs half of ANFAHREN (Z17); frame is the first one, or
+    past the start and the last one or before the soft stop.
+    """
     transport = Transport(frame_count, P)
-    t = frame / FPS
     transport.update(0.0)
+    t = frame / FPS + EASE / 2 if frame else 0.0
+    if frame == frame_count - 1:
+        t = transport.time_to_end()
     transport.update(t)
+    assert transport.position == pytest.approx(frame)
     if not playing:
         transport.toggle_play(t)
     return transport, t
@@ -424,6 +435,221 @@ def test_z13_ride_ending_at_start_continues_in_base_state(playing):
     assert transport.position == pytest.approx(base(playing))
 
 
+def at_end(frame_count=FRAMES):
+    """A transport that played to its last frame, and the time."""
+    return started(frame=frame_count - 1, frame_count=frame_count)
+
+
+@pytest.mark.parametrize(
+    ("frame_count", "duration"),
+    [
+        pytest.param(FRAMES, P.ruecklauf, id="ruecklauf"),
+        # 90 frames back: 45 in the two ramps, 45 in 0.5 s at SPUL_START.
+        pytest.param(91, 2 * EASE + 0.5, id="short-scene-at-spul-start"),
+        # 9 frames back do not reach SPUL_START in ANFAHREN: the ramps
+        # are as short as it takes to reach it once, in the middle.
+        pytest.param(10, 2 * 9 / START, id="scene-shorter-than-the-ramps"),
+    ],
+)
+def test_z16_z17_rewind_reaches_the_first_frame_then_starts_up_softly(
+    frame_count, duration
+):
+    transport, t = at_end(frame_count)
+    transport.start_rewind(t)
+
+    transport.update(t + duration - 0.01)
+    before = (transport.rewind is not None, transport.position > 0.0)
+    transport.update(t + duration)
+    arrived = (transport.rewind, transport.position)
+    transport.update(t + duration + EASE)
+    fresh = Transport(frame_count, P)
+    fresh.update(0.0)
+    fresh.update(EASE)
+
+    assert before == (True, True)
+    assert arrived == (None, 0.0)
+    # On as a scene starts.
+    assert 0.0 < transport.position == pytest.approx(fresh.position)
+
+
+@pytest.mark.parametrize("frame_count", [FRAMES, 600, 91, 10])
+def test_z16_rewind_starts_and_stops_softly_and_holds_spul_start_between(
+    frame_count,
+):
+    transport, t = at_end(frame_count)
+    transport.start_rewind(t)
+    rewind = transport.rewind
+    times = [rewind.duration * n / 100 for n in range(100)]
+    speeds = []
+    for elapsed in times:
+        transport.update(t + elapsed)
+        speeds.append(-transport.speed)
+
+    assert speeds[0] == 0.0
+    assert speeds[1] < START / 10
+    # Fastest in the middle, and down again as it went up.
+    assert max(speeds) == pytest.approx(speeds[50])
+    assert speeds[1:] == pytest.approx(speeds[:0:-1])
+    between = [
+        speed
+        for elapsed, speed in zip(times, speeds)
+        if rewind.ramp <= elapsed <= rewind.duration - rewind.ramp
+    ]
+    assert min(between) >= START * (1 - 1e-9)
+
+
+def test_z16_rewind_does_not_depend_on_the_update_rate():
+    coarse, t = at_end()
+    fine, _ = at_end()
+    coarse.start_rewind(t)
+    fine.start_rewind(t)
+
+    for n in range(1, 101):
+        fine.update(t + n / 100)
+    coarse.update(t + 1.0)
+
+    assert fine.position == pytest.approx(coarse.position)
+    assert 0.0 < coarse.position < FRAMES - 1 - START
+
+
+# Z17: soft start and soft stop of 1x
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "position"),
+    [
+        (0.0, 0.0),
+        # Half the time, a good sixth of the way: it starts from standstill.
+        (EASE / 2, EASE_WAY * 0.1875),
+        (EASE, EASE_WAY),
+        (EASE + 1.0, EASE_WAY + FPS),
+    ],
+)
+def test_z17_1x_starts_softly_from_the_first_frame(elapsed, position):
+    transport = Transport(FRAMES, P)
+    transport.update(0.0)
+
+    transport.update(elapsed)
+
+    assert transport.position == pytest.approx(position)
+
+
+@pytest.mark.parametrize(
+    ("before_the_end", "left"),
+    [
+        (EASE + 1.0, EASE_WAY + FPS),
+        (EASE, EASE_WAY),
+        (EASE / 2, EASE_WAY * 0.1875),
+        (0.0, 0.0),
+        (-1.0, 0.0),
+    ],
+)
+def test_z17_1x_stops_softly_on_the_last_frame(before_the_end, left):
+    transport, t = started(frame=FRAMES - 100)
+    end = t + transport.time_to_end()
+
+    transport.update(end - before_the_end)
+
+    assert FRAMES - 1 - transport.position == pytest.approx(left, abs=1e-9)
+    assert transport.at_end is (before_the_end <= 0.0)
+
+
+@pytest.mark.parametrize("frame_count", [2, 5, 10, 16, 17, 40])
+def test_z17_in_a_short_scene_the_start_runs_into_the_stop(frame_count):
+    transport = Transport(frame_count, P)
+    transport.update(0.0)
+    whole = transport.time_to_end()
+    positions = []
+    for n in range(101):
+        transport.update(whole * n / 100)
+        positions.append(transport.position)
+
+    last = frame_count - 1
+    assert positions[-1] == last
+    assert positions == sorted(positions)
+    # It brakes as it sped up.
+    assert positions == pytest.approx([last - p for p in positions[::-1]])
+    assert whole <= last / FPS + EASE + 1e-9
+
+
+def test_z17_does_not_depend_on_the_update_rate():
+    coarse = Transport(40, P)
+    fine = Transport(40, P)
+    coarse.update(0.0)
+    fine.update(0.0)
+    whole = coarse.time_to_end()
+    seen = []
+    for step in (0.3, 0.6, 0.9, 1.0):
+        for n in range(1, 8):
+            fine.update(whole * (step - 0.3 + 0.3 * n / 7))
+        coarse.update(whole * step)
+        seen.append((fine.position, coarse.position))
+
+    assert [a for a, _ in seen] == pytest.approx([b for _, b in seen])
+    assert coarse.at_end and fine.at_end
+
+
+def test_z17_z1_play_after_a_pause_runs_at_1x_at_once():
+    transport = Transport(FRAMES, P)
+    transport.update(0.0)
+    transport.toggle_play(EASE / 2)  # paused while starting up
+    position = transport.position
+
+    transport.toggle_play(1.0)
+    transport.update(1.1)
+
+    assert transport.position == pytest.approx(position + FPS / 10)
+
+
+def test_z17_l2_a_new_frame_at_the_end_is_reached_softly():
+    transport, t = at_end(100)
+    transport.set_frame_count(101)
+    arrive = transport.time_to_end()
+
+    transport.update(t + arrive / 2)
+    halfway = transport.position
+    transport.update(t + arrive)
+
+    assert 0.0 < arrive < EASE / 2
+    assert 99.5 < halfway < 100.0  # slower as it stops than as it left
+    assert transport.position == 100.0
+
+
+def test_z16_a_scene_of_one_frame_has_no_rewind():
+    transport, t = at_end(1)
+
+    transport.start_rewind(t)
+
+    assert transport.rewind is None
+
+
+@pytest.mark.parametrize(
+    ("press", "playing", "speed"),
+    [
+        pytest.param(Transport.toggle_play, False, 0.0, id="play-pause"),
+        pytest.param(
+            lambda transport, t: transport.press(BWD, t),
+            True,
+            -START,
+            id="back",
+        ),
+        pytest.param(
+            lambda transport, t: transport.press(FWD, t), True, START, id="fwd"
+        ),
+    ],
+)
+def test_z16_a_press_ends_the_rewind_where_it_is(press, playing, speed):
+    transport, t = at_end()
+    transport.start_rewind(t)
+    transport.update(t + 1.0)
+    position = transport.position
+
+    press(transport, t + 1.0)
+
+    assert (transport.rewind, transport.position) == (None, position)
+    assert (transport.playing, transport.speed) == (playing, speed)
+
+
 @pytest.mark.parametrize(
     ("frame_count", "position"),
     [(FRAMES + 1, MID), (10 * FRAMES, MID), (MID - 99, MID - 100)],
@@ -460,7 +686,9 @@ def test_s10_scene_without_frames_is_rejected(frame_count):
 
 STEPS = st.lists(
     st.tuples(
-        st.sampled_from(["press", "release", "toggle", "update", "grow"]),
+        st.sampled_from(
+            ["press", "release", "toggle", "update", "grow", "rewind"]
+        ),
         st.sampled_from(list(Direction)),
         # Seconds since the previous step; negative means a late timestamp.
         st.floats(-0.2, 1.0),
@@ -495,15 +723,18 @@ def test_e5_random_input_stays_in_bounds_and_returns_to_base_state(
             case "grow":
                 frame_count += added
                 transport.set_frame_count(frame_count)
+            case "rewind":
+                transport.start_rewind(t)
         # Also fails for NaN.
         assert 0.0 <= transport.position <= frame_count - 1
         assert not math.isnan(transport.speed)
     for direction in Direction:
         transport.release(direction, latest)
 
-    transport.update(latest + P.min_fahrt + P.ausrollen)
+    transport.update(latest + P.ruecklauf + P.min_fahrt + P.ausrollen)
 
     assert not transport.riding
+    assert transport.rewind is None
     assert transport.playing is (toggles % 2 == 0)
     assert transport.speed == base(transport.playing)
 

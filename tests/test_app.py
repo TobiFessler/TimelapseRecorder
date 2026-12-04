@@ -42,7 +42,13 @@ from zeitmaschine.pi.network import NetworkMode, NetworkState
 from zeitmaschine.pi.system import Actions
 from zeitmaschine.player import app
 from zeitmaschine.player.app import Player
-from zeitmaschine.player.bench import _AtMax, _p1_line, _p1_passed, bench
+from zeitmaschine.player.bench import (
+    _AtMax,
+    _p1_line,
+    _p1_passed,
+    _Rewinding,
+    bench,
+)
 from zeitmaschine.player.frames import Frame
 from zeitmaschine.player.renderer import DisplayConfig
 from zeitmaschine.player.timing import LostFrames, Refresh
@@ -369,6 +375,7 @@ def test_e6_e7_a_request_ends_the_loop_and_calls_its_action(
 
 
 def test_p1_p2_bench_reports_pass_or_fail_lines(data_dir):
+    write_scene(data_dir, "c", 60)
     clock = FakeClock()
     try:
         result = bench(
@@ -377,18 +384,52 @@ def test_p1_p2_bench_reports_pass_or_fail_lines(data_dir):
             DISPLAY,
             p1_seconds=1.0,
             p2_seconds=0.5,
-            scene_id="b",
+            scene_id="c",
             clock=clock,
             sleep=clock.sleep,
         )
     finally:
         pygame.quit()
 
-    p1, p2, interval, _ = result.lines
+    p1, p2, rewind, interval, _ = result.lines
     assert p1.startswith(("P1 PASS: ", "P1 FAIL: "))
     assert p2.startswith(("P2 PASS: ", "P2 FAIL: ", "P2 NOT MEASURED "))
+    # Z16: of the 59 frames back, 14 are between starting and braking:
+    # 0.16 s at SPUL_START.
+    assert rewind.startswith(("P2 rewind PASS: ", "P2 rewind FAIL: "))
+    assert " distinct frames/s over 0.2 s of rewind " in rewind
     assert interval.startswith("frame interval p50 16.7 ms")
-    assert result.passed == ("PASS" in p1 and "PASS" in p2)
+    assert result.passed == all("PASS" in line for line in (p1, p2, rewind))
+
+
+def test_l4_the_bench_measures_no_rewind_on_a_fresh_live_scene(data_dir):
+    live_dir = data_dir / SCENES_DIR / "live"
+    live_dir.mkdir()
+    write_scene_meta(
+        live_dir, SceneMeta(title="live", live=True, interval_s=60)
+    )
+    write_frames(live_dir, 20)
+    clock = FakeClock()
+    try:
+        result = bench(
+            Config(data_dir),
+            Catalog(data_dir),
+            DISPLAY,
+            p1_seconds=0.1,
+            p2_seconds=0.1,
+            scene_id="live",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+    finally:
+        pygame.quit()
+
+    assert [line.split()[0] for line in result.lines] == [
+        "P1",
+        "P2",
+        "frame",
+        "RAM",
+    ]
 
 
 def test_bench_reports_ram_cache_and_the_decoded_frames_that_fit(data_dir):
@@ -879,7 +920,8 @@ def _refreshes(rows, speed=P.grund_fps):
             {"judder": 1},
             id="judder",
         ),
-        # Z14: the loader holds the last frame until frame 0 is decoded.
+        # A jump back: the loader holds the last frame until frame 0 is
+        # decoded.
         pytest.param(
             _refreshes(
                 [(0, 10, 10), (1, 11, 11), (2, 0, 11), (3, 0, 11), (4, 1, 1)]
@@ -941,7 +983,15 @@ def _short_p2():
     refreshes = _refreshes([(t, 10 * t, 10 * t) for t in range(4)], speed)
     for previous, refresh in zip(refreshes, refreshes[1:]):
         at_max.add(refresh, previous)
-    return at_max.line("scene too short to reach SPUL_MAX"), at_max.passed
+    return at_max.line(at_max.why_short), at_max.passed
+
+
+def _no_rewind():
+    rewinding = _Rewinding(P, 100, 1 / HZ, 1.0)
+    refreshes = _refreshes([(t, 99, 99) for t in range(4)])
+    for previous, refresh in zip(refreshes, refreshes[1:]):
+        rewinding.add(refresh, previous)
+    return rewinding.line(rewinding.why_short), rewinding.passed
 
 
 @pytest.mark.parametrize(
@@ -949,8 +999,12 @@ def _short_p2():
     [
         (_short_p1, "P1 NOT MEASURED (player ended): "),
         (_short_p2, "P2 NOT MEASURED (scene too short to reach SPUL_MAX): "),
+        (
+            _no_rewind,
+            "P2 rewind NOT MEASURED (rewind too short to reach SPUL_START): ",
+        ),
     ],
-    ids=["p1", "p2"],
+    ids=["p1", "p2", "rewind"],
 )
 def test_p1_p2_a_stretch_shorter_than_asked_is_not_measured_and_fails(
     measure, prefix

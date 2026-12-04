@@ -2,7 +2,7 @@
 service actions out.
 
 Covers preview, playback, visitor and attract mode, the live scene and the
-service mode (spec S1-S10, L1-L7, A1-A4, E1, E6-E8, O1-O7, Z14, Z15).
+service mode (spec S1-S10, L1-L7, A1-A4, E1, E6-E8, O1-O7, Z14-Z16).
 """
 
 import logging
@@ -27,7 +27,7 @@ from zeitmaschine.player.service_menu import (
     Entry,
     ServiceAction,
 )
-from zeitmaschine.player.transport import Direction, Transport
+from zeitmaschine.player.transport import Direction, Rewind, Transport
 from zeitmaschine.player.view import (
     NOW_LABEL,
     Overlay,
@@ -231,6 +231,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
             overlay=overlay,
             paused=visible and paused,
             live_dot=live and _live_dot_lit(now),
+            rewind=self._rewind(),
             service=service,
             service_opening=opening,
         )
@@ -271,14 +272,17 @@ class Director:  # pylint: disable=too-many-instance-attributes
             timeout_t = self._last_press_t + params.inaktiv_timeout
             timers.append((timeout_t, self._enter_attract))
         transport = self._transport
-        if (
+        if transport is not None and transport.rewind is not None:
+            # Z16: stop at its end, so the timer of the scene's end is
+            # then counted from the first frame.
+            timers.append((transport.rewind_end, transport.update))
+        elif (
             transport is not None
             and transport.playing
             and not transport.riding
             and not transport.at_end
         ):
-            frames_left = self._scene.frame_count - 1 - transport.position
-            end_t = self._t + frames_left / params.grund_fps
+            end_t = self._t + transport.time_to_end()
             timers.append((end_t, self._reach_end))
         if self._end_since is not None:
             timers.append(
@@ -316,6 +320,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
             transport is None
             or not transport.playing
             or transport.riding
+            or transport.rewind is not None
             or not (scene.is_live and scene.live_fresh)
         ):
             self._at_now = False
@@ -330,6 +335,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
             and transport.at_end
             and transport.playing
             and not transport.riding
+            and transport.rewind is None
             and not self._stays_at_now()
         )
         if holding:
@@ -366,7 +372,12 @@ class Director:  # pylint: disable=too-many-instance-attributes
         if self._attract:
             self._show_preview((self._index + 1) % len(self._playable), now)
         else:
-            self._start_playback(now)
+            # Z16: only the picture; an overlay from before ends here. In a
+            # scene of one frame nothing rewinds and the hold starts anew.
+            self._end_since = None
+            self._transport.start_rewind(now)
+            if self._transport.rewind is not None:
+                self._last_activity = None
 
     def _open_service(self, now: float) -> None:
         logger.info("service mode opened")
@@ -606,6 +617,16 @@ class Director:  # pylint: disable=too-many-instance-attributes
             return 1.0
         idle = now - self._last_activity - self._params.overlay_nachlauf
         return _fade_out(idle, OVERLAY_FADE)
+
+    def _rewind(self) -> Rewind | None:
+        """Z16: the rewind in progress, or the one the hold ends with."""
+        transport = self._transport
+        if transport is None:
+            return None
+        holding = self._end_since is not None and not self._attract
+        if holding and not transport.at_start:
+            return Rewind.of(transport.position, self._params)
+        return transport.rewind
 
     def _overlay(self, now: float) -> Overlay | None:
         """O2, O3; while paused it stays at alpha 0, for the symbol (O4)."""

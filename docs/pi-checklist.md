@@ -376,8 +376,16 @@ nichts auf; was Bilder braucht, steht in Teil B.
 
 - [ ] Festivalmodus: `./zm bench` per SSH (stoppt den Player, misst auf dem
       Display, startet ihn wieder). P1 (10 min 1×, keine verlorenen Frames)
-      und P2 (mindestens `GRUND_FPS` Bilder/s bei `SPUL_MAX`), Exit-Code 0.
+      und P2 (mindestens `GRUND_FPS` Bilder/s bei `SPUL_MAX` und im
+      Rücklauf, Zeile `P2 rewind`), Exit-Code 0.
 - [ ] Desktopmodus: `./zm bench` in einem Terminal auf dem Desktop.
+- [ ] Schlägt P1 oder P2 fehl: Ladezeit der Bilder im Log des Players
+      (`./zm logs`, Zeile „last 60 s: … decodes, p50 … ms“) mit der reinen
+      Dekodierzeit vergleichen. Am Mac hält `Renderer.present()` beim Warten
+      auf den Bildschirmtakt den GIL (pygame-ce 2.5.8), die Ladezeit steigt
+      dadurch im Fenster von etwa 4 ms auf 60–75 ms. Ist sie auf dem Pi
+      ähnlich hoch, liegt es daran und nicht am Dekodieren. Ergebnis:
+      _offen_
 - [ ] Beide Ergebnisse in die Tabelle im README („Warum die Zeitmaschine
       ohne Desktop läuft“) eintragen.
 

@@ -14,6 +14,7 @@ from collections import Counter, OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 import numpy as np
 import simplejpeg
@@ -29,6 +30,20 @@ _JOIN_TIMEOUT_S = 2.0
 _Key = tuple[str, int]
 # Returns the RGB pixels and their scale (see Frame).
 Decoder = Callable[[bytes], tuple[np.ndarray, float]]
+
+
+class Route(Protocol):  # pylint: disable=too-few-public-methods
+    """A way back through a scene that is known in advance: the rewind
+    (Z16).
+
+    Comparable, so the loader plans a route once.
+    """
+
+    duration: float
+
+    def at(self, elapsed: float) -> tuple[float, float]:
+        """Position and signed speed, elapsed seconds after its start;
+        past duration, how playback goes on."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -150,6 +165,9 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
         self._scene: str | None = None
         self._backward = False
         self._per_refresh = 1.0
+        # The route planned last, its scene length and its frames in order.
+        self._planned: tuple[Route, int] | None = None
+        self._plan: list[int] = []
         self._closed = False
         self._counts: Counter[str] = Counter()
         self._load_times: deque[float] = deque(maxlen=_SAMPLES)
@@ -174,13 +192,17 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
         direction: int,
         speed: float,
         frame_count: int,
+        route: Route | None = None,
     ) -> None:
         """Schedule a frame and the frames the display will show next.
 
         direction: Direction or a plain +1/-1; it also sets what "earlier"
         means for get. speed: frames per second, only its size counts; 0 is
         paused. frame_count: frames in the scene; when it changes, frames
-        that failed are tried again (a live scene grows).
+        that failed are tried again (a live scene grows). route: the way the
+        picture will take from index, or is on once direction is backward;
+        its frames are loaded as far ahead as the cache holds them, in
+        place of those speed would ask for.
         """
         backward = direction < 0
         with self._cond:
@@ -193,13 +215,30 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
             self._backward = backward
             self._per_refresh = max(1.0, abs(speed) / self._display_hz)
             cold = self._at_or_before(scene_id, index) is None
-            window = self._window(
-                index, -1 if backward else 1, speed, frame_count, cold
-            )
+            shown, late = self._last, 0
+            if route is None or shown is None or shown.scene_id != scene_id:
+                window = self._window(
+                    index, -1 if backward else 1, speed, frame_count, cold
+                )
+            else:
+                window = self._ahead(route, index, frame_count)
+                # More than fit next to the frame on screen would push
+                # out the first of them, and be loaded again and again.
+                del window[self._cache_limit // shown.nbytes - 1 :]
+                if backward:
+                    # On its way the display passes a frame per refresh:
+                    # a load started now on the frame it shows, or on
+                    # those it passes meanwhile, would finish too late.
+                    late = 1 + int(self._load_p50 * self._display_hz)
             keys = [(scene_id, i) for i in window]
+            # Least recently used are now the frames not asked for: frames
+            # loaded seconds ahead must outlive those already shown.
+            for key in reversed(keys):
+                if key in self._cache:
+                    self._cache.move_to_end(key)
             wanted = [
                 key
-                for key in keys
+                for key in keys[late:]
                 if key not in self._cache
                 and key not in self._in_flight
                 and key not in self._failed
@@ -296,13 +335,7 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
             for n in range(1, _PAUSED_NEIGHBOURS + 1):
                 indices += [index + n, index - n]
         else:
-            # The display shows about one frame per refresh, so at high
-            # speed only the multiples of the stride are decoded. As powers
-            # of two the grid stays put over a range of speeds and its
-            # points stay on the grid when the stride halves or doubles, so
-            # frames decoded while the speed ramps stay useful.
-            per_refresh = int(speed / self._display_hz)
-            stride = 1 << max(0, per_refresh.bit_length() - 1)
+            stride = self._stride(speed)
             # Frames the display passes during one load: a load started on
             # them now would only finish once they are gone.
             passed = int(speed * self._load_p50)
@@ -318,6 +351,43 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
             if step * (indices[-1] - bound) > 0 and bound not in indices:
                 indices.append(bound)
         return [i for i in indices if 0 <= i < frame_count]
+
+    def _stride(self, speed: float) -> int:
+        """Distance of the frames decoded at speed, a power of two.
+
+        The display shows about one frame per refresh, so at high speed
+        only the multiples of the stride are decoded. As powers of two the
+        grid stays put over a range of speeds and its points stay on the
+        grid when the stride halves or doubles, so frames decoded while
+        the speed ramps stay useful.
+        """
+        per_refresh = int(abs(speed) / self._display_hz)
+        return 1 << max(0, per_refresh.bit_length() - 1)
+
+    def _ahead(self, route: Route, index: int, frame_count: int) -> list[int]:
+        """The frames of route from the one the display shows at index.
+
+        One per refresh, on the grid of the speed there, in the order the
+        display shows them; where the route is over, the frames of the
+        first lookahead of playing on.
+        """
+        if self._planned != (route, frame_count):
+            self._planned = (route, frame_count)
+            refreshes = (route.duration + self._lookahead_s) * self._display_hz
+            plan = []
+            for n in range(math.ceil(refreshes) + 1):
+                position, speed = route.at(n / self._display_hz)
+                stride = self._stride(speed)
+                # Rounded against the travel: get shows the frame before.
+                step = stride if speed > 0 else -stride
+                plan.append(int(position) // step * step)
+            self._plan = [i for i in plan if 0 <= i < frame_count]
+        plan = self._plan
+        # A route runs backward first; what follows the first frame at or
+        # past index may be frames it showed, on the way forward again.
+        # Off the grid, get shows the frame before that one.
+        reached = next((n for n, i in enumerate(plan) if i <= index), len(plan))
+        return list(dict.fromkeys(plan[max(0, reached - 1) :]))
 
     def _at_or_before(self, scene_id: str, index: int) -> Frame | None:
         """The cached frame at index, else the nearest earlier one."""

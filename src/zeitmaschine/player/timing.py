@@ -46,7 +46,7 @@ class LostFrames:  # pylint: disable=too-many-instance-attributes
     lost. Lost are a refresh without the wanted frame (wrong: a fallback
     or none), indices passed over (skipped) and refresh intervals over
     JUDDER_PERIODS display periods (judder). After a jump (another scene,
-    the frame going back as in the Z14 restart, 1x starting, or the first
+    the frame going back, 1x starting as after the Z16 rewind, or the first
     step past the end playback sat at, onto a frame new in the live scene)
     the loader holds the previous picture until the new frame is decoded,
     by design: refreshes until the first hit are start-up refreshes, not

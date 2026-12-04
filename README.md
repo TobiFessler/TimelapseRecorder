@@ -223,16 +223,18 @@ weniger Hintergrundlast auf der CPU.
 
 `./zm bench` am Pi 4, in beiden Modi (Messung steht aus):
 
-| Modus | RAM / cache_mb / Frames im Cache | P1 (1×, verlorene Frames) | P2 (Bilder/s bei SPUL_MAX) |
-| --- | --- | --- | --- |
-| Festival | _offen_ | _offen_ | _offen_ |
-| Desktop | _offen_ | _offen_ | _offen_ |
+| Modus | RAM / cache_mb / Frames im Cache | P1 (1×, verlorene Frames) | P2 (Bilder/s bei SPUL_MAX) | P2 rewind (Bilder/s im Rücklauf) |
+| --- | --- | --- | --- | --- |
+| Festival | _offen_ | _offen_ | _offen_ | _offen_ |
+| Desktop | _offen_ | _offen_ | _offen_ | _offen_ |
 
 Im Festivalmodus `./zm bench` per SSH starten: Es hält den Player an,
 misst direkt auf dem Display und startet ihn danach wieder. Im
 Desktopmodus läuft kein Player; dort `./zm bench` in einem Terminal auf dem
 Desktop starten, nicht per SSH. Standard: 10 min P1, 30 s P2
-(`--p1-seconds`, `--p2-seconds`, `--scene`).
+(`--p1-seconds`, `--p2-seconds`, `--scene`). Danach fährt der Bench ans
+Ende der Szene und misst den Rücklauf (Z16, Zeile `P2 rewind`); eine
+frische Live-Szene hat keinen.
 
 ## WLAN und Hotspot
 

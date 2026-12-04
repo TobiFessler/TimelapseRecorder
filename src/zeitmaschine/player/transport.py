@@ -1,4 +1,4 @@
-"""Position and speed within one scene (spec Z1-Z13, L2, L3).
+"""Position and speed within one scene (spec Z1-Z13, Z16, Z17, L2, L3).
 
 Pure logic: every call takes the current time, nothing reads a clock.
 """
@@ -6,6 +6,7 @@ Pure logic: every call takes the current time, nothing reads a clock.
 import enum
 import math
 from dataclasses import dataclass
+from typing import Self
 
 from zeitmaschine.core.params import Params
 
@@ -42,6 +43,101 @@ def _smoothstep(x: float) -> float:
     return x * x * (3.0 - 2.0 * x)
 
 
+def _ramp(x: float) -> float:
+    """Way covered while a speed smoothsteps from 0 up to 1, until x of the
+    ramp's time: the integral of _smoothstep, 0.5 for the whole ramp."""
+    x = min(max(x, 0.0), 1.0)
+    return x**3 * (1.0 - x / 2.0)
+
+
+def _ramp_time(way: float) -> float:
+    """Inverse of _ramp: the part of the ramp's time that covers way."""
+    low, high = 0.0, 1.0
+    # Bisection: Newton's steps go wild where the ramp is flat, at 0.
+    for _ in range(50):
+        middle = (low + high) / 2.0
+        if _ramp(middle) < way:
+            low = middle
+        else:
+            high = middle
+    return high
+
+
+@dataclass(frozen=True)
+class Rewind:
+    """Z16: the way from the end of a scene back to its first frame.
+
+    It is known before it starts, so the frames it shows can be loaded
+    during the hold at the end. Speeds are in frames per second: over
+    ramp seconds the rewind starts from standstill up to floor_speed, for
+    middle seconds it is at least that fast, and over ramp seconds it
+    brakes to standstill on the first frame. Then the scene starts up to
+    play_speed over ease seconds (Z17).
+    """
+
+    distance: float
+    ramp: float
+    middle: float
+    floor_speed: float
+    play_speed: float
+    ease: float
+
+    @classmethod
+    def of(cls, position: float, params: Params) -> Self:
+        """The rewind from position: RUECKLAUF long, shorter where its
+        middle would be slower than SPUL_START (Z2)."""
+        floor = params.spul_start * params.grund_fps
+        # A scene too short to reach SPUL_START has shorter ramps instead
+        # of a slower rewind.
+        ramp = min(params.anfahren, position / floor)
+        between = max(0.0, position / floor - ramp)
+        room = params.ruecklauf - 2.0 * ramp
+        middle = min(room, between) if room > 0.0 else between
+        return cls(
+            position,
+            ramp,
+            middle,
+            floor,
+            float(params.grund_fps),
+            params.anfahren,
+        )
+
+    @property
+    def duration(self) -> float:
+        """Seconds until the first frame."""
+        return 2.0 * self.ramp + self.middle
+
+    def at(self, elapsed: float) -> tuple[float, float]:
+        """Position and signed speed, elapsed seconds after its start."""
+        left = self.duration - elapsed
+        floor, ramp = self.floor_speed, self.ramp
+        if left <= 0.0:
+            x = -left / self.ease
+            if x < 1.0:
+                way = self.ease * _ramp(x)
+                return self.play_speed * way, self.play_speed * _smoothstep(x)
+            return self.play_speed * (-left - self.ease / 2.0), self.play_speed
+        if elapsed < ramp:
+            x = elapsed / ramp
+            way = floor * ramp * _ramp(x)
+            return self.distance - way, -floor * _smoothstep(x)
+        if left <= ramp:
+            x = left / ramp
+            return floor * ramp * _ramp(x), -floor * _smoothstep(x)
+        # floor_speed all through the middle covers part of the distance;
+        # the rest eases in and out on top of it.
+        since = elapsed - ramp
+        x = since / self.middle
+        eased = self.distance - floor * (ramp + self.middle)
+        position = (
+            self.distance
+            - floor * (ramp / 2.0 + since)
+            - eased * _smoothstep(x)
+        )
+        speed = floor + eased / self.middle * 6.0 * x * (1.0 - x)
+        return position, -speed
+
+
 def _checked_frame_count(frame_count: int) -> int:
     if frame_count < 1:
         raise ValueError(f"frame_count must be >= 1, got {frame_count}")
@@ -51,10 +147,11 @@ def _checked_frame_count(frame_count: int) -> int:
 class Transport:  # pylint: disable=too-many-instance-attributes
     """Position and speed within one scene.
 
-    Starts at frame 0 with Play (S2). Every event first advances to its
-    time t, then applies. A t earlier than the last one, or not finite,
-    counts as no time passing. The first call with a finite t only sets
-    the clock; a press before that is ignored, having no time to start at.
+    Starts at frame 0 with Play (S2), softly (Z17). Every event first
+    advances to its time t, then applies. A t earlier than the last one,
+    or not finite, counts as no time passing. The first call with a finite
+    t only sets the clock; a press before that is ignored, having no time
+    to start at.
     """
 
     def __init__(self, frame_count: int, params: Params) -> None:
@@ -67,6 +164,11 @@ class Transport:  # pylint: disable=too-many-instance-attributes
         # one drives (Z10, Z11).
         self._held: dict[Direction, float] = {}
         self._ride: _Ride | None = None
+        # The running rewind and when it started (Z16).
+        self._rewind: tuple[Rewind, float] | None = None
+        # When 1x started from the first frame, while it is starting up
+        # (Z17); set with the clock.
+        self._start_t: float | None = None
         self._last_bump_t: float | None = None
 
     @property
@@ -81,7 +183,10 @@ class Transport:  # pylint: disable=too-many-instance-attributes
 
     @property
     def speed(self) -> float:
-        """Commanded speed in frames per second; negative is backward."""
+        """Commanded speed in frames per second; negative is backward.
+
+        The soft start and stop of 1x (Z17) do not show in it.
+        """
         if self._t is None:
             return self._base_speed()
         return self._speed_at(self._t)
@@ -95,6 +200,19 @@ class Transport:  # pylint: disable=too-many-instance-attributes
     def riding(self) -> bool:
         """A ride is in progress, including its minimum and its coast."""
         return self._ride is not None
+
+    @property
+    def rewind(self) -> Rewind | None:
+        """The rewind in progress (Z16), or None."""
+        return None if self._rewind is None else self._rewind[0]
+
+    @property
+    def rewind_end(self) -> float | None:
+        """When the rewind in progress reaches the first frame, or None."""
+        if self._rewind is None:
+            return None
+        rewind, start_t = self._rewind
+        return start_t + rewind.duration
 
     @property
     def at_start(self) -> bool:
@@ -116,6 +234,8 @@ class Transport:  # pylint: disable=too-many-instance-attributes
         t = self._advance(t)
         if t is None:
             return
+        self._rewind = None  # Z16: the ride starts where the rewind was
+        self._start_t = None
         self._held.pop(direction, None)
         self._held[direction] = t
         ride = self._ride
@@ -151,9 +271,23 @@ class Transport:  # pylint: disable=too-many-instance-attributes
             self._ride.release_t = t  # Z5: a tap runs out on its own
 
     def toggle_play(self, t: float) -> None:
-        """Play/Pause went down: flip the base state, a ride goes on (Z9)."""
+        """Play/Pause went down: flip the base state, a ride goes on (Z9).
+
+        A rewind ends where it is (Z16).
+        """
         self._advance(t)
+        self._rewind = None
+        self._start_t = None  # Z1: a press acts at once, without a ramp
         self._playing = not self._playing
+
+    def start_rewind(self, t: float) -> None:
+        """Z16: run back to the first frame, then on with the base state.
+
+        Nothing happens at the first frame or before the clock is set.
+        """
+        t = self._advance(t)
+        if t is not None and not self.at_start:
+            self._rewind = (Rewind.of(self._position, self._params), t)
 
     def update(self, t: float) -> None:
         """Advance to time t."""
@@ -172,13 +306,108 @@ class Transport:  # pylint: disable=too-many-instance-attributes
         if not math.isfinite(t):
             return self._t
         if self._t is None:
-            self._t = t
+            self._t = self._start_t = t
         while t > self._t:
             end = t
-            if self._ride is not None:
+            if self._rewind is not None:
+                self._step_rewind(min(end, self.rewind_end))
+            elif self._ride is not None:
                 end = min(end, self._t + _MAX_STEP, self._next_change())
-            self._step(end)
+                self._step(end)
+            elif self._playing:
+                self._step_play(end)
+            else:
+                self._t = end
         return self._t
+
+    def time_to_end(self) -> float:
+        """Seconds of 1x until the last frame, with its soft stop (Z17)."""
+        ease = self._params.anfahren
+        full = self._params.grund_fps * ease
+        left = self._frame_count - 1.0 - self._position
+        started = self._started()
+        if left <= 0.0:
+            return 0.0
+        if started is not None:
+            meet = self._meet(started, left)
+            if meet < 1.0:
+                return (2.0 * meet - started) * ease
+            # The rest of the start, then as from full speed.
+            left -= full * (0.5 - _ramp(started))
+            return (1.0 - started) * ease + self._time_from_1x(left)
+        return self._time_from_1x(left)
+
+    def _time_from_1x(self, left: float) -> float:
+        ease = self._params.anfahren
+        full = self._params.grund_fps * ease
+        if left <= full / 2.0:
+            return _ramp_time(left / full) * ease
+        return (left - full / 2.0) / self._params.grund_fps + ease
+
+    def _started(self) -> float | None:
+        """How far the soft start is, 0..1 of its time; None once over."""
+        if self._start_t is None:
+            return None
+        started = (self._t - self._start_t) / self._params.anfahren
+        return started if started < 1.0 else None
+
+    def _meet(self, started: float, left: float) -> float:
+        """Where the soft start meets the soft stop, in parts of its time;
+        1 if it reaches 1x first.
+
+        The stop brakes as the start speeds up, so they meet where the way
+        left is the way the start has covered.
+        """
+        full = self._params.grund_fps * self._params.anfahren
+        half = (left / full + _ramp(started)) / 2.0
+        return max(started, _ramp_time(half)) if half < 0.5 else 1.0
+
+    def _step_play(self, end: float) -> None:
+        """1x up to end or to where its shape changes (Z17).
+
+        Its start from the first frame and its stop on the last one are
+        smoothstep ramps of the speed, stepped in closed form: the result
+        does not depend on how often update() is called.
+        """
+        ease = self._params.anfahren
+        full = self._params.grund_fps * ease
+        last = self._frame_count - 1.0
+        left = last - self._position
+        started = self._started()
+        if started is not None:
+            meet = self._meet(started, left)
+            change = self._start_t + meet * ease
+            now = min((min(end, change) - self._start_t) / ease, meet)
+            way = full * (_ramp(now) - _ramp(started))
+            self._position = min(last, self._position + way)
+            if end >= change:
+                self._start_t = None
+            self._t = max(self._t, min(end, change))
+        elif left <= full / 2.0:
+            # The way left tells how far the stop is: new frames of a live
+            # scene (L2) only move it back up its ramp.
+            stop = _ramp_time(left / full) - (end - self._t) / ease
+            self._position = last - full * _ramp(stop)
+            self._t = end
+        else:
+            brake = self._t + (left - full / 2.0) / self._params.grund_fps
+            if end < brake:
+                self._position += self._params.grund_fps * (end - self._t)
+            else:
+                self._position = last - full / 2.0
+            self._t = min(end, brake)
+
+    def _step_rewind(self, end: float) -> None:
+        rewind, start_t = self._rewind
+        # Rounding must not leave it a hair before the first frame.
+        done = end >= self.rewind_end
+        position = 0.0 if done else rewind.at(end - start_t)[0]
+        # Never forward: a scene cut short meanwhile stays cut (L2).
+        self._position = max(0.0, min(position, self._position))
+        self._t = end
+        if done:
+            self._rewind = None
+            self._start_t = end  # Z17
 
     def _step(self, end: float) -> None:
         start = self._t
@@ -214,6 +443,9 @@ class Transport:  # pylint: disable=too-many-instance-attributes
         return min((c for c in changes if c > self._t), default=math.inf)
 
     def _speed_at(self, t: float) -> float:
+        if self._rewind is not None:
+            rewind, start_t = self._rewind
+            return rewind.at(t - start_t)[1]
         base = self._base_speed()
         ride = self._ride
         if ride is None:

@@ -1,6 +1,6 @@
 # Zeitmaschine – Interaktions-Spec
 
-Stand: 2026-12-03 · Status: Entwurf, offene Punkte am Ende
+Stand: 2026-12-04 · Status: Entwurf, offene Punkte am Ende
 
 Diese Spec beschreibt, was die Zeitmaschine tut, wenn jemand vor ihr steht.
 Sie ist die Grundlage für die Implementierung und für die Tests: Jede Regel
@@ -123,10 +123,51 @@ Ergebnis in der Übersicht:
   Szene von dort mit 1× vorwärts.
 - **Z14** Erreicht die Wiedergabe mit 1× das Ende (oder endet eine Fahrt am
   Ende bei `Play`), bleibt das letzte Bild `ENDE_HALTEN` lang stehen. Danach:
-  - im **Besuchermodus**: dieselbe Szene beginnt von vorn, ohne Vorschau;
+  - im **Besuchermodus**: das Bild läuft zurück zum Anfang (Z16), von dort
+    spielt dieselbe Szene mit 1× weiter, ohne Schnitt und ohne Vorschau;
   - im **Ablaufmodus**: Vorschau der nächsten Szene.
 - **Z15** Bei `Pause` am Ende passiert nichts, bis jemand drückt oder
   `INAKTIV_TIMEOUT` abläuft (A3).
+- **Z16** Rücklauf: Nach dem Halten am Ende (Z14, Besuchermodus) läuft das
+  Bild innerhalb von `RUECKLAUF` rückwärts bis zum ersten Bild und von dort
+  mit 1× vorwärts weiter (Anfahren nach Z17).
+  - Der Rücklauf fährt über `ANFAHREN` weich aus dem Stillstand an und
+    bremst über `ANFAHREN` weich ab, bis er auf dem ersten Bild steht.
+    Dazwischen wird er weich schneller und wieder langsamer, aber nie
+    langsamer als `SPUL_START` (Z2: keine Zeitlupe). Ist die Szene für
+    `RUECKLAUF` zu kurz, läuft er dazwischen durchgehend mit `SPUL_START`
+    und dauert entsprechend kürzer; reicht der Weg auch dafür nicht, werden
+    Anfahren und Abbremsen kürzer. Eine Szene mit nur einem Bild hat keinen
+    Rücklauf.
+  - Währenddessen zeigt das Display nur das Bild: kein Overlay, kein Symbol,
+    kein Fortschrittsbalken. Ein Overlay von vorher endet, wenn der Rücklauf
+    beginnt. Der Live-Punkt folgt seiner eigenen Regel (O8).
+  - Jeder Tastendruck beendet den Rücklauf an der aktuellen Stelle, nichts
+    springt. Play/Pause hält dort an (`Pause`). ◀◀ oder ▶▶ starten von dort
+    eine normale Fahrt (Z3); danach gilt der Grundzustand `Play` (Z7). |◀ und
+    ▶| wechseln die Szene (S1). Das Overlay erscheint wie bei jedem Druck
+    (O2), mit dem Symbol des neuen Zustands.
+  - Beginnt währenddessen der Ablaufmodus (A3), läuft der Rücklauf zu Ende.
+    Die Szene spielt danach mit 1×, und an ihrem Ende folgt die nächste.
+- **Z17** Anfahren und Abbremsen: Die Wiedergabe mit 1× setzt am Anfang
+  einer Szene nicht schlagartig ein und bleibt am Ende nicht schlagartig
+  stehen.
+  - Beginnt sie am ersten Bild (nach der Vorschau, S7 und S8; nach dem
+    Rücklauf, Z16), fährt sie über `ANFAHREN` weich aus dem Stillstand auf
+    1× an.
+  - Läuft sie mit 1× auf das letzte Bild zu, bremst sie über `ANFAHREN`
+    weich ab und kommt genau auf dem letzten Bild zum Stehen. Sie läuft nie
+    darüber hinaus, und erst dort beginnt `ENDE_HALTEN` (Z14). In einer
+    frischen Live-Szene gilt dasselbe vor dem neuesten Bild (L4); kommt
+    dort eine neue Aufnahme dazu, läuft die Wiedergabe weich bis zu ihr
+    weiter (L2).
+  - Das gilt im Ablaufmodus und im Besuchermodus. In sehr kurzen Szenen
+    geht das Anfahren direkt ins Abbremsen über, ohne 1× zu erreichen.
+  - `ANFAHREN` ist kurz, weil unter 1× jedes Bild länger steht: Ein langes
+    Anfahren sähe aus wie Ruckeln (Z2).
+  - Alles andere bleibt, wie es ist: Play/Pause wirkt sofort und ohne
+    Anfahren (Z1), auch nach einer Pause am ersten Bild, und Fahrten
+    beginnen und enden wie bisher (Z3–Z13).
 
 ## 5. Szenen und Vorschau
 
@@ -152,8 +193,9 @@ Ergebnis in der Übersicht:
   - reale Dauer im Verhältnis zur Laufzeit, z. B. `7 Tage in 45 Sekunden`
     (nur wenn Zeitstempel vorhanden sind)
 - **S7** Nach `VORSCHAU_DAUER` blendet die Vorschau weich in die Wiedergabe
-  über.
-- **S8** Play/Pause beendet die Vorschau sofort und startet die Wiedergabe.
+  über, die dabei anfährt (Z17).
+- **S8** Play/Pause beendet die Vorschau sofort und startet die Wiedergabe
+  (Anfahren nach Z17).
 - **S9** ◀◀ oder ▶▶ beenden die Vorschau sofort und wirken direkt auf die
   Szene (▶▶ startet eine Fahrt ab dem Anfang, ◀◀ stößt an den Anfang an).
 - **S10** Szenen ohne lesbare Bilder werden übersprungen. Gibt es gar keine
@@ -178,7 +220,7 @@ aufgenommen wird, ist die Live-Szene. Ihr Ende ist die Gegenwart.
   (Z12 gilt).
 - **L4** Erreicht die Wiedergabe mit `Play` das neueste Bild:
   - im **Besuchermodus** bleibt sie dort. Das Overlay zeigt `JETZT`, und jede
-    neue Aufnahme erscheint, sobald sie da ist;
+    neue Aufnahme erscheint, sobald sie da ist (weich angefahren, Z17);
   - im **Ablaufmodus** geht es nach `ENDE_HALTEN` zur nächsten Szene (Z14).
 - **L5** Die Vorschau der Live-Szene zeigt statt der Dauer `seit 3 Tagen · live`.
 - **L6** Die Live-Szene gilt nur als live, wenn das neueste Bild jünger ist als
@@ -345,7 +387,7 @@ einem Neustart die Uhrzeit nicht.
 | Kennung | Anforderung |
 | --- | --- |
 | P1 | Wiedergabe mit 1× läuft mit `GRUND_FPS` ohne verlorene Frames, gemessen über 10 min. |
-| P2 | Bei maximaler Spulgeschwindigkeit werden mindestens `GRUND_FPS` Bilder pro Sekunde angezeigt. |
+| P2 | Bei maximaler Spulgeschwindigkeit und im Rücklauf (Z16, zwischen seinem Anfahren und Abbremsen) werden mindestens `GRUND_FPS` Bilder pro Sekunde angezeigt. |
 | P3 | Vom Tastendruck bis zur sichtbaren Änderung vergehen höchstens 50 ms. |
 | P4 | Die Vorschau erscheint höchstens 100 ms nach dem Druck auf eine Szenentaste. |
 | P5 | Eine Aufnahme (Kamera) beeinträchtigt die Wiedergabe nicht messbar. |
@@ -362,7 +404,9 @@ einem Neustart die Uhrzeit nicht.
 | `RAMPE` | 1,5 s | Zeit von `SPUL_START` bis `SPUL_MAX` |
 | `MIN_FAHRT` | 0,4 s | Mindestdauer einer Fahrt (Tippen). Ergibt einen Sprung von etwa 1 s Video. |
 | `AUSROLLEN` | 0,15 s | Weiches Abbremsen am Ende einer kurzen Fahrt |
+| `ANFAHREN` | 0,5 s | Weiches Anfahren von 1× am Anfang und Abbremsen am Ende einer Szene (Z17), auch Anfahren und Abbremsen des Rücklaufs (Z16) |
 | `ENDE_HALTEN` | 2 s | Letztes Bild stehen lassen, bevor es weitergeht |
+| `RUECKLAUF` | 3 s | Dauer des Rücklaufs zum Anfang (Z16); kürzer in Szenen, in denen er sonst langsamer als `SPUL_START` wäre |
 | `VORSCHAU_DAUER` | 3 s | Anzeigedauer der Titelkarte |
 | `OVERLAY_NACHLAUF` | 2 s | Overlay nach der letzten Aktivität ausblenden |
 | `INAKTIV_TIMEOUT` | 60 s | Ohne Tastendruck: zurück in den Ablaufmodus |

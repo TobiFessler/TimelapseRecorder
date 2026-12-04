@@ -1,4 +1,4 @@
-"""Hours of random use against the director (S10, A2, A3, L2, L7)."""
+"""Hours of random use against the director (S10, A2, A3, L2, L7, Z16)."""
 
 import dataclasses
 
@@ -96,6 +96,13 @@ class Simulation:
         assert view.empty is not playable
         if playable:
             assert 0 <= view.frame < playable[view.scene_id].frame_count
+        if view.rewind is not None and view.speed < 0:
+            # Z16: a rewind shows only the picture.
+            assert (view.overlay, view.preview, view.paused) == (
+                None,
+                None,
+                False,
+            )
         timed_out = (
             self.last_press_t is None
             or self.t >= self.last_press_t + P.inaktiv_timeout

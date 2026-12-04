@@ -12,6 +12,8 @@ SPEC_DEFAULTS = [
     ("min_fahrt", 0.4),
     ("ausrollen", 0.15),
     ("ende_halten", 2.0),
+    ("ruecklauf", 3.0),
+    ("anfahren", 0.5),
     ("vorschau_dauer", 3.0),
     ("overlay_nachlauf", 2.0),
     ("inaktiv_timeout", 60.0),

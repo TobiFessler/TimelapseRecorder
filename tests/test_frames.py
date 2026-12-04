@@ -1,4 +1,5 @@
-"""Frame loader: prefetch, stale work, cache bound, fallback, close."""
+"""Frame loader: prefetch, stale work, cache bound, fallback, close, and
+the frames of a rewind loaded ahead (Z16, P2)."""
 
 import contextlib
 import itertools
@@ -6,6 +7,7 @@ import logging
 import queue
 import threading
 import time
+from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest import mock
 
@@ -200,6 +202,136 @@ def test_cache_evicts_least_recently_used_first(new_loader):
     wait_for_decodes(loader, 5)
     assert loader.get("a", 0).index == 0
     assert loader.get("a", 2).index == 1
+
+
+@dataclass(frozen=True)
+class Back:
+    """A route back from frame start at speed, then forward at 5 frames/s."""
+
+    start: int
+    speed: float
+
+    @property
+    def duration(self):
+        """Seconds until frame 0."""
+        return self.start / self.speed
+
+    def at(self, elapsed):
+        """Position and signed speed."""
+        if elapsed >= self.duration:
+            return (elapsed - self.duration) * 5.0, 5.0
+        return self.start - self.speed * elapsed, -self.speed
+
+
+def hold(loader, route, loaded):
+    """Show the frame a route starts from, as in the hold at the end of a
+    scene (Z14), and wait for loaded frames of the route besides it."""
+    last = route.start
+    loader.want("a", last, FWD, 0, last + 1)
+    wait_for_decodes(loader, 3)  # the frame and its paused neighbours
+    loader.get("a", last)
+    loader.want("a", last, FWD, 5, last + 1, route)
+    wait_for_decodes(loader, 3 + loaded)
+
+
+def test_z16_frames_of_a_route_are_loaded_in_the_order_they_are_shown(
+    new_loader,
+):
+    decoder = FakeDecoder()
+    loader = new_loader(decoder)
+    # 2 frames per refresh for 2 s, then 1 s (the lookahead) forward: of
+    # its frames 0 to 5, the even ones were loaded on the way back.
+    back, forward = list(range(36, -1, -2)), [1, 3, 5]
+    hold(loader, Back(40, 20), len(back) + len(forward))
+    loader.close()
+    assert decoder.calls[3:] == [("a", i) for i in back + forward]
+
+
+@pytest.mark.parametrize(
+    "off_grid",
+    [
+        pytest.param(0, id="on-the-planned-refreshes"),
+        # The display's refreshes fall between those planned: it wants
+        # frames 2 off the plan and is shown the planned frame before.
+        pytest.param(2, id="half-a-refresh-off"),
+    ],
+)
+def test_z16_p2_a_route_loaded_in_the_hold_shows_a_new_frame_every_refresh(
+    new_loader, off_grid
+):
+    loader = new_loader(FakeDecoder())
+    route = Back(96, 40)  # 4 frames per refresh at 10 Hz, for 2.4 s
+    hold(loader, route, len(range(92, -1, -4)) + len([1, 2, 3, 5]))
+    before = loader.stats()
+    # Down to where the frames of the way forward again begin.
+    wanted = range(92 - off_grid, 5, -4)
+
+    shown = []
+    for index in wanted:
+        loader.want("a", index, BWD, 40, 97, route)
+        shown.append(loader.get("a", index).index)
+
+    stats = loader.stats()
+    assert shown == [index + off_grid for index in wanted]
+    assert stats.shown - before.shown == len(wanted)
+    assert stats.decodes == before.decodes  # nothing was left to load
+    assert stats.lag_p99 <= 0.5
+
+
+# Every load takes 0.125 s on the fake clock, more than one refresh.
+@pytest.mark.parametrize(
+    ("index", "direction", "first"),
+    [
+        # In the hold nothing moves yet: the first frame back is loaded.
+        pytest.param(96, FWD, 92, id="hold"),
+        # At 54 on its way back the display shows 56 and is past 52
+        # before a load is done.
+        pytest.param(54, BWD, 48, id="on-the-way-back"),
+    ],
+)
+def test_z16_slow_loads_skip_the_frames_of_a_route_passed_meanwhile(
+    new_loader, monkeypatch, index, direction, first
+):
+    clock = itertools.count(step=0.125)
+    monkeypatch.setattr(
+        frames, "time", SimpleNamespace(perf_counter=lambda: next(clock))
+    )
+    decoder = FakeDecoder()
+    loader = new_loader(decoder)
+    loader.want("a", 96, FWD, 0, 97)
+    wait_for_decodes(loader, 3)
+    loader.get("a", 96)
+    loader.want("a", index, direction, 40, 97, Back(96, 40))
+    wait_until(lambda: len(decoder.calls) > 3)
+    assert decoder.calls[3] == ("a", first)
+
+
+def test_z16_a_route_longer_than_the_cache_is_loaded_as_far_as_it_fits(
+    new_loader,
+):
+    decoder = FakeDecoder()
+    loader = new_loader(decoder, cache_bytes=8 * FRAME_BYTES)
+    # Next to the frame on screen 7 fit: it again, and the 6 after it.
+    hold(loader, Back(96, 40), 6)
+    loader.close()
+    assert decoder.calls[3:] == [("a", i) for i in range(92, 71, -4)]
+
+
+def test_z16_frames_loaded_ahead_outlive_those_already_shown(new_loader):
+    decoder = FakeDecoder()
+    loader = new_loader(decoder, cache_bytes=8 * FRAME_BYTES)
+    route = Back(96, 40)
+    hold(loader, route, 6)
+
+    for index in range(92, -1, -4):
+        loader.want("a", index, BWD, 40, 97, route)
+        # The workers load on as shown frames make room.
+        wait_until(lambda i=index: loader.get("a", i).index == i)
+
+    loader.close()
+    # Nothing was pushed out before its turn and loaded again.
+    assert len(set(decoder.calls)) == len(decoder.calls)
+    assert loader.stats().cached_frames == 8
 
 
 def test_frame_last_returned_by_get_is_never_evicted(new_loader):

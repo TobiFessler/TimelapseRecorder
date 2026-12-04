@@ -308,7 +308,12 @@ class Player:  # pylint: disable=too-many-instance-attributes
             return None, None
         direction = -1 if view.speed < 0 else 1
         self._loader.want(
-            scene_id, view.frame, direction, abs(view.speed), info.frame_count
+            scene_id,
+            view.frame,
+            direction,
+            abs(view.speed),
+            info.frame_count,
+            view.rewind,
         )
         scene = self._catalog.scene(scene_id)
         crop = scene.meta.crop if scene is not None else None

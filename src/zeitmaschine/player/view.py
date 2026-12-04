@@ -9,6 +9,8 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 
+from zeitmaschine.player.transport import Rewind
+
 TITLE = "ZEITMASCHINE"
 NOW_LABEL = "JETZT"
 
@@ -118,6 +120,8 @@ class View:  # pylint: disable=too-many-instance-attributes
     paused: keep the overlay's pause symbol visible, also once the overlay
     has faded out (O4).
     live_dot: show the red dot of the live picture (O8), in its blink.
+    rewind: the rewind that follows the hold at the end or is in progress
+    (Z16), for prefetching only.
     """
 
     scene_id: str | None = None
@@ -128,6 +132,7 @@ class View:  # pylint: disable=too-many-instance-attributes
     overlay: Overlay | None = None
     paused: bool = False
     live_dot: bool = False
+    rewind: Rewind | None = None
     service: ServiceView | None = None
     service_opening: float | None = None
     empty: bool = False

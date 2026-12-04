@@ -254,6 +254,10 @@ class FakeCatalog:
         self.info = dataclasses.replace(self.info, frame_count=frames)
 
 
+# Z17: 1x reaches a new frame softly, within ANFAHREN.
+REFRESHES = round(P.anfahren * HZ) + 1
+
+
 @pytest.mark.parametrize(
     ("pause", "label"),
     [
@@ -268,16 +272,16 @@ def test_o7_l4_jetzt_stays_while_1x_catches_up_with_several_new_frames(
     director = Director(catalog, P, InputGate(P))
     director.update(0.0)
     play(director, 1.0)
-    at_end = 1.0 + 29 / FPS + 0.1
+    at_end = 1.0 + 29 / FPS + P.anfahren + 0.1
     director.update(at_end)
     catalog.grow(33)
     if pause:
         play(director, at_end)
 
-    views = [director.view(at_end + k / HZ) for k in range(7)]
+    views = [director.view(at_end + k / HZ) for k in range(REFRESHES)]
 
     assert views[-1].frame == (29 if pause else 32)
-    assert [v.overlay.time_label for v in views] == [label] * 7
+    assert [v.overlay.time_label for v in views] == [label] * REFRESHES
 
 
 # --- Lost frames at the live edge (P1) ---------------------------------------
@@ -307,6 +311,26 @@ def test_p1_a_step_onto_a_new_live_frame_is_start_up_not_lost():
         )
 
     assert (lost_frames.startup, lost_frames.lost) == (2, 0)
+
+
+def test_p1_z17_the_soft_start_and_stop_of_1x_lose_no_frame():
+    catalog = FakeCatalog(40)
+    catalog.info = dataclasses.replace(
+        catalog.info, is_live=False, live_fresh=False
+    )
+    director = Director(catalog, P, InputGate(P))
+    director.update(0.0)
+    play(director, 1.0)
+    lost_frames = LostFrames(FPS, 1 / HZ)
+
+    # The scene twice from start to end, with the rewind in between.
+    for k in range(8 * HZ):
+        view = director.view(1.0 + k / HZ)
+        shown = Frame("live", view.frame, 1, 1, None, 3)
+        lost_frames.add(Refresh(1.0 + k / HZ, view, shown, 39))
+
+    assert lost_frames.seconds > 6.0
+    assert (lost_frames.lost, lost_frames.startup) == (0, 0)
 
 
 # --- Real time since the start (O6, L9) --------------------------------------
@@ -345,9 +369,10 @@ def test_o6_day_counts_from_start_wall_when_the_wall_time_is_confirmed(
     )
     director.update(0.0)
     play(director, 1.0)  # playback starts
-    play(director, 1.05)  # paused at frame 1
+    paused_t = 1.0 + P.anfahren  # Z17: softly from frame 0 to frame 1
+    play(director, paused_t)  # paused at frame 1
 
-    view = director.view(1.1)
+    view = director.view(paused_t + 0.05)
 
     assert (view.frame, view.overlay.time_label) == (1, label)
 
@@ -541,8 +566,8 @@ def test_l2_l4_l6_player_follows_the_recording_and_lets_go_when_it_stops(
 
     stale_at = next(t for t, _, fresh in record if not fresh)
     growing = [frame for t, frame, _ in record if t < stale_at]
-    # Z14: after ENDE_HALTEN at the end the scene plays from its start.
-    restart_at = next(
+    # Z14, Z16: after ENDE_HALTEN at the end the scene rewinds.
+    rewind_at = next(
         t
         for (t, frame, _), (_, before, _) in zip(record[1:], record)
         if frame < before
@@ -553,4 +578,4 @@ def test_l2_l4_l6_player_follows_the_recording_and_lets_go_when_it_stops(
     assert all(0 <= b - a <= 1 for a, b in zip(growing, growing[1:]))  # L2
     refresh_s = app.CATALOG_REFRESH_S
     assert live_frisch <= stale_at - last_seen <= live_frisch + refresh_s
-    assert restart_at - stale_at == pytest.approx(P.ende_halten, abs=1 / HZ)
+    assert rewind_at - stale_at == pytest.approx(P.ende_halten, abs=1 / HZ)
