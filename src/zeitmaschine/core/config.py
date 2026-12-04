@@ -36,12 +36,16 @@ _BUTTON_NAMES = {button.name.lower() for button in Button}
 
 @dataclass(frozen=True)
 class DisplaySettings:
-    """The [display] section; size None means the display's own size."""
+    """The [display] section; size None means the display's own size.
+
+    progress_bar: show the progress bar in the overlay (O3).
+    """
 
     size: tuple[int, int] | None = None
     fullscreen: bool = True
     rotation: int = 0
     frame_rotation: int = 0
+    progress_bar: bool = True
 
 
 @dataclass(frozen=True)
@@ -176,11 +180,14 @@ def _display(table: dict[str, Any]) -> DisplaySettings:
                 f"display.size: expected [width, height], got {size!r}"
             )
         size = (size[0], size[1])
-    fullscreen = table.get("fullscreen", defaults.fullscreen)
-    if not isinstance(fullscreen, bool):
-        raise ValueError(
-            f"display.fullscreen: expected true or false, got {fullscreen!r}"
-        )
+    flags = {}
+    for key in ("fullscreen", "progress_bar"):
+        value = table.get(key, getattr(defaults, key))
+        if not isinstance(value, bool):
+            raise ValueError(
+                f"display.{key}: expected true or false, got {value!r}"
+            )
+        flags[key] = value
     rotations = {}
     for key in ("rotation", "frame_rotation"):
         value = table.get(key, 0)
@@ -189,7 +196,7 @@ def _display(table: dict[str, Any]) -> DisplaySettings:
                 f"display.{key}: expected one of {_ROTATIONS}, got {value!r}"
             )
         rotations[key] = value
-    return DisplaySettings(size=size, fullscreen=fullscreen, **rotations)
+    return DisplaySettings(size=size, **flags, **rotations)
 
 
 def _camera(table: dict[str, Any]) -> CameraSettings:

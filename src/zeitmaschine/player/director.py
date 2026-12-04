@@ -58,6 +58,10 @@ BUMP_FLASH = 0.3
 SERVICE_TIMEOUT = 30.0
 # The hold that opens the service mode shows its progress from here (E6).
 SERVICE_PROGRESS_DELAY = 1.0
+# O8: the red dot of the live picture is lit for LIVE_DOT_ON of every
+# LIVE_DOT_PERIOD, like a camera's recording light.
+LIVE_DOT_PERIOD = 1.2
+LIVE_DOT_ON = 0.8
 
 # The transport is stepped this far past the predicted end of a scene, so
 # rounding cannot leave it a hair short of the last frame.
@@ -92,6 +96,11 @@ class Catalog(Protocol):
         """
 
 
+def _live_dot_lit(now: float) -> bool:
+    """O8: whether the blinking live dot is lit at now."""
+    return now % LIVE_DOT_PERIOD < LIVE_DOT_ON
+
+
 def _fade_out(elapsed: float, duration: float) -> float:
     """1 until elapsed reaches 0, then linearly down to 0 over duration."""
     return min(1.0, max(0.0, 1.0 - elapsed / duration))
@@ -105,11 +114,17 @@ class Director:  # pylint: disable=too-many-instance-attributes
     """
 
     def __init__(
-        self, catalog: Catalog, params: Params, gate: InputGate
+        self,
+        catalog: Catalog,
+        params: Params,
+        gate: InputGate,
+        *,
+        progress_bar: bool = True,
     ) -> None:
         self._catalog = catalog
         self._params = params
         self._gate = gate
+        self._progress_bar = progress_bar
         self._t: float | None = None
         self._scene_total = 0
         self._playable: list[SceneInfo] = []
@@ -197,11 +212,16 @@ class Director:  # pylint: disable=too-many-instance-attributes
         visible = service is None
         preview = None
         if visible and card_alpha > 0.0:
-            preview = self._preview_card(card_alpha)
+            preview = self._preview_card(card_alpha, now)
         overlay = None
         if visible and preview is None:
             overlay = self._overlay(now)
         paused = transport is not None and not transport.playing  # O4
+        live = (
+            visible
+            and transport is not None
+            and self._shows_now(transport.frame)
+        )
         return View(
             scene_id=scene.id,
             frame=0 if transport is None else transport.frame,
@@ -210,6 +230,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
             preview=preview,
             overlay=overlay,
             paused=visible and paused,
+            live_dot=live and _live_dot_lit(now),
             service=service,
             service_opening=opening,
         )
@@ -550,14 +571,22 @@ class Director:  # pylint: disable=too-many-instance-attributes
             return 0.0
         return _fade_out(now - self._fade_from, PREVIEW_FADE)
 
-    def _preview_card(self, alpha: float) -> PreviewCard:
+    def _preview_card(self, alpha: float, now: float) -> PreviewCard:
         scene = self._scene
+        duration = self._duration_text(scene)
         return PreviewCard(
             alpha=alpha,
             position_text=position_text(self._index + 1, len(self._playable)),
             title=scene.title,
             description=scene.description,
-            duration_text=self._duration_text(scene),
+            duration_text=duration,
+            # O8: next to "live" in the duration line (L5).
+            live_dot=(
+                duration is not None
+                and scene.is_live
+                and scene.live_fresh
+                and _live_dot_lit(now)
+            ),
         )
 
     def _duration_text(self, scene: SceneInfo) -> str | None:
@@ -579,10 +608,11 @@ class Director:  # pylint: disable=too-many-instance-attributes
         return _fade_out(idle, OVERLAY_FADE)
 
     def _overlay(self, now: float) -> Overlay | None:
+        """O2, O3; while paused it stays at alpha 0, for the symbol (O4)."""
         alpha = self._overlay_alpha(now)
-        if alpha <= 0.0:
-            return None
         transport = self._transport
+        if alpha <= 0.0 and (transport is None or transport.playing):
+            return None
         if transport.riding:
             symbol = (
                 Symbol.FORWARD
@@ -598,18 +628,30 @@ class Director:  # pylint: disable=too-many-instance-attributes
         return Overlay(
             alpha=alpha,
             symbol=symbol,
-            progress=transport.position / last if last > 0 else 0.0,
+            progress=(
+                (transport.position / last if last > 0 else 0.0)
+                if self._progress_bar
+                else None
+            ),
             time_label=self._time_label(transport.frame),
             bump=bump,
         )
 
+    def _shows_now(self, frame: int) -> bool:
+        """O7, O8: frame is the live picture of a fresh live scene."""
+        scene = self._scene
+        # Catching up at 1x with new frames does not flash clock times.
+        return (
+            scene.is_live
+            and scene.live_fresh
+            and (frame == scene.frame_count - 1 or self._at_now)
+        )
+
     def _time_label(self, frame: int) -> str | None:
         """O6, O7, L9."""
+        if self._shows_now(frame):
+            return NOW_LABEL
         scene = self._scene
-        if scene.is_live and scene.live_fresh:
-            # Catching up at 1x with new frames does not flash clock times.
-            if frame == scene.frame_count - 1 or self._at_now:
-                return NOW_LABEL
         frame_time = self._catalog.frame_time(scene.id, frame)
         if frame_time is None:
             return None

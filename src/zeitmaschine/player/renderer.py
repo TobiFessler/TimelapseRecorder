@@ -46,6 +46,7 @@ FONT_DIR = Path(__file__).resolve().parents[3] / "assets" / "fonts"
 BLACK = (0, 0, 0)
 OFF_WHITE = (237, 232, 223)
 AMBER = (255, 176, 0)
+RED = (230, 40, 40)
 
 # Text sizes as fractions of the logical height, readable from a few metres.
 _TITLE_SIZE = 0.05
@@ -62,7 +63,9 @@ _BAND_DARKNESS = 0.75
 _BAR_HEIGHT = 0.005
 _BAR_TRACK_ALPHA = 0.3
 _SYMBOL_SIZE = 0.03
-_PAUSE_CORNER_SIZE = 0.022
+_LIVE_DOT_SIZE = 0.02  # diameter, of the logical height
+_DISC_STEPS = 24
+_CARD_DOT_SIZE = 0.5  # diameter, of the duration line's height
 _SHADOW_ALPHA = 0.5
 _PREVIEW_CENTRE = 0.45  # vertical centre of the card text, of the height
 _LINE_GAP = 0.6  # between card lines, in units of the small text height
@@ -193,10 +196,12 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 self._fill((0, 0, *self._logical), BLACK, view.dim)
             if view.preview is not None and view.preview.alpha > 0:
                 self._draw_preview(view.preview)
-            if view.overlay is not None and view.overlay.alpha > 0:
-                self._draw_overlay(view.overlay)
-        if view.paused and view.service is None:
-            self._draw_pause_corner()
+            if view.overlay is not None and (
+                view.overlay.alpha > 0 or view.paused
+            ):
+                self._draw_overlay(view.overlay, view.paused)
+        if view.live_dot and view.service is None:
+            self._draw_live_dot()
         if view.service_opening is not None:
             self._draw_opening(view.service_opening)
         renderer.target = None
@@ -324,29 +329,41 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         total = sum(texture.height for texture in textures)
         top = height * _PREVIEW_CENTRE - (total + gap * len(lines)) / 2
         for texture in textures:
-            self._blit(texture, card.alpha, midtop=(width / 2, top))
+            rect = self._blit(texture, card.alpha, midtop=(width / 2, top))
             top += texture.height + gap
+        if card.live_dot and card.duration_text:
+            # After "live", the last line: centred text keeps its place.
+            radius = rect.height * _CARD_DOT_SIZE / 2
+            centre = (rect.right + 2 * radius, rect.centery)
+            self._disc(centre, radius, RED, card.alpha)
 
-    def _draw_overlay(self, overlay: Overlay) -> None:
+    def _draw_overlay(self, overlay: Overlay, paused: bool) -> None:
         width, height = self._logical
         alpha = overlay.alpha
         band = height * _BAND_HEIGHT
         self._backdrop.alpha = round(255 * alpha)
         self._backdrop.draw(dstrect=(0, height - band, width, band))
-        bar_h = max(2.0, height * _BAR_HEIGHT)
         margin = width * _MARGIN
-        bar_y = height - margin - bar_h
-        self._fill(
-            (0, bar_y, width, bar_h), OFF_WHITE, alpha * _BAR_TRACK_ALPHA
-        )
-        progress = min(max(overlay.progress, 0.0), 1.0)
-        self._fill((0, bar_y, width * progress, bar_h), OFF_WHITE, alpha)
-        if overlay.bump > 0:
-            glow = (0, bar_y - bar_h, width, bar_h * 3)
-            self._fill(glow, AMBER, alpha * min(overlay.bump, 1.0))
+        if overlay.progress is None:
+            # Without the bar the row moves down to where the bar was.
+            row_bottom = height - margin
+        else:
+            bar_h = max(2.0, height * _BAR_HEIGHT)
+            bar_y = height - margin - bar_h
+            self._draw_bar(overlay, bar_y, bar_h)
+            row_bottom = bar_y - margin / 2
         size = height * _SYMBOL_SIZE
-        row_bottom = bar_y - margin / 2
-        self._symbol(overlay.symbol, margin, row_bottom - size, size, alpha)
+        top = row_bottom - size
+        if paused and overlay.symbol is Symbol.PAUSE:
+            # O4: it stays when the band has faded; a shadow keeps it
+            # readable over a bright frame.
+            shadow = max(1.0, size / 12)
+            self._pause(
+                margin + shadow, top + shadow, size, BLACK, _SHADOW_ALPHA
+            )
+            self._pause(margin, top, size, OFF_WHITE, 1.0)
+        else:
+            self._symbol(overlay.symbol, margin, top, size, alpha)
         if overlay.time_label:
             self._text(
                 "time",
@@ -355,15 +372,26 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 midright=(width - margin, row_bottom - size / 2),
             )
 
-    def _draw_pause_corner(self) -> None:
+    def _draw_bar(self, overlay: Overlay, bar_y: float, bar_h: float) -> None:
+        width, alpha = self._logical[0], overlay.alpha
+        self._fill(
+            (0, bar_y, width, bar_h), OFF_WHITE, alpha * _BAR_TRACK_ALPHA
+        )
+        progress = min(max(overlay.progress, 0.0), 1.0)
+        self._fill((0, bar_y, width * progress, bar_h), OFF_WHITE, alpha)
+        if overlay.bump > 0:
+            glow = (0, bar_y - bar_h, width, bar_h * 3)
+            self._fill(glow, AMBER, alpha * min(overlay.bump, 1.0))
+
+    def _draw_live_dot(self) -> None:
+        """O8: top left, across from the pause symbol."""
         width, height = self._logical
-        size = height * _PAUSE_CORNER_SIZE
+        radius = height * _LIVE_DOT_SIZE / 2
         margin = width * _MARGIN
-        x, y = width - margin - size, margin
-        # A shadow keeps the symbol readable over a bright frame.
-        shadow = max(1.0, size / 12)
-        self._pause(x + shadow, y + shadow, size, BLACK, _SHADOW_ALPHA)
-        self._pause(x, y, size, OFF_WHITE, 1.0)
+        x, y = margin + radius, margin + radius
+        shadow = max(1.0, radius / 6)
+        self._disc((x + shadow, y + shadow), radius, BLACK, _SHADOW_ALPHA)
+        self._disc((x, y), radius, RED, 1.0)
 
     def _draw_service(
         self,
@@ -710,6 +738,26 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         right = symbol is Symbol.FORWARD
         self._triangle(x, y, half, size, pointing_right=right)
         self._triangle(x + half, y, half, size, pointing_right=right)
+
+    def _disc(
+        self,
+        centre: tuple[float, float],
+        radius: float,
+        colour: tuple[int, int, int],
+        alpha: float,
+    ) -> None:
+        """A filled circle, as a fan of triangles."""
+        self._set_colour(colour, alpha)
+        x, y = centre
+        points = [
+            (
+                x + radius * math.cos(2 * math.pi * step / _DISC_STEPS),
+                y + radius * math.sin(2 * math.pi * step / _DISC_STEPS),
+            )
+            for step in range(_DISC_STEPS + 1)
+        ]
+        for start, end in zip(points, points[1:]):
+            self._renderer.fill_triangle(centre, start, end)
 
     def _triangle(
         self, x: float, y: float, w: float, h: float, pointing_right: bool

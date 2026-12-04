@@ -36,26 +36,32 @@ class Symbol(enum.Enum):
 
 @dataclass(frozen=True)
 class PreviewCard:
-    """Title card over the dimmed first frame of a scene (S6)."""
+    """Title card over the dimmed first frame of a scene (S6).
+
+    live_dot: show the red dot after the live duration line (O8), in its
+    blink.
+    """
 
     alpha: float
     position_text: str
     title: str
     description: str | None
     duration_text: str | None
+    live_dot: bool = False
 
 
 @dataclass(frozen=True)
 class Overlay:
     """Overlay at the bottom edge after a press (O2, O3, O5).
 
-    progress runs from 0 to 1 over the scene, bump is the flash of the
-    progress bar at a bound (Z12), from 1 down to 0.
+    progress runs from 0 to 1 over the scene, None without a progress bar
+    ([display] progress_bar); bump is the flash of the progress bar at a
+    bound (Z12), from 1 down to 0.
     """
 
     alpha: float
     symbol: Symbol
-    progress: float
+    progress: float | None
     time_label: str | None
     bump: float
 
@@ -109,7 +115,9 @@ class View:  # pylint: disable=too-many-instance-attributes
     0..1, shown over everything else; None while nothing is shown (E6).
     dim: how much to darken the frame, 0..1, under the preview card.
     speed: signed frames per second, for prefetching only.
-    paused: show the small pause symbol (O4).
+    paused: keep the overlay's pause symbol visible, also once the overlay
+    has faded out (O4).
+    live_dot: show the red dot of the live picture (O8), in its blink.
     """
 
     scene_id: str | None = None
@@ -119,6 +127,7 @@ class View:  # pylint: disable=too-many-instance-attributes
     preview: PreviewCard | None = None
     overlay: Overlay | None = None
     paused: bool = False
+    live_dot: bool = False
     service: ServiceView | None = None
     service_opening: float | None = None
     empty: bool = False

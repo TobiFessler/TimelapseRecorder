@@ -245,11 +245,51 @@ def test_o3_time_label_is_drawn_in_the_band(make_renderer):
     assert changed.min() > HEIGHT * 3 // 4
 
 
-def test_o4_paused_draws_the_corner_symbol(make_renderer):
-    screen = shot(make_renderer(), View(scene_id="s", paused=True))
+def test_o3_without_the_progress_bar_the_symbol_moves_down(make_renderer):
+    def lit_rows(view):
+        brightness = shot(make_renderer(), view).mean(axis=-1)
+        return brightness > BRIGHT
+
+    with_bar = lit_rows(View(scene_id="s", overlay=overlay()))
+    without = lit_rows(View(scene_id="s", overlay=overlay(progress=None)))
+
+    # No row is lit across the screen, and the symbol sits lower.
+    assert not without.all(axis=1).any()
+    symbol = with_bar[:, : WIDTH // 4] & ~with_bar.all(axis=1)[:, None]
+    assert (
+        np.flatnonzero(without.any(axis=1)).max()
+        > np.flatnonzero(symbol.any(axis=1)).max()
+    )
+
+
+def test_o8_live_dot_is_red_in_the_top_left_corner(make_renderer):
+    screen = shot(make_renderer(), View(scene_id="s", live_dot=True))
+    red = is_red(screen)
+    corner = red[: HEIGHT // 8, : WIDTH // 4]
+    assert corner.sum() > 10
+    assert red.sum() == corner.sum()
+
+
+def test_o8_live_card_draws_a_red_dot_after_the_duration_line(make_renderer):
+    live = dataclasses.replace(card(), live_dot=True)
+    screen = shot(make_renderer(), View(scene_id="s", preview=live))
+    red = np.argwhere(is_red(screen))
+    assert red.size > 0
+    # Right of the centre, below the title: after the last card line.
+    assert red[:, 1].min() > WIDTH // 2
+    assert red[:, 0].min() > HEIGHT // 4
+
+
+@pytest.mark.parametrize("progress", [1.0, None], ids=["bar", "no-bar"])
+def test_o4_paused_keeps_the_pause_symbol_bottom_left(make_renderer, progress):
+    faded = overlay(alpha=0.0, symbol=Symbol.PAUSE, progress=progress)
+    screen = shot(
+        make_renderer(), View(scene_id="s", overlay=faded, paused=True)
+    )
     lit = screen.mean(axis=-1) > BRIGHT
-    assert lit[: HEIGHT // 8, -WIDTH // 4 :].sum() > 20
-    assert lit.sum() == lit[: HEIGHT // 8, -WIDTH // 4 :].sum()
+    corner = lit[-HEIGHT // 6 :, : WIDTH // 4]
+    assert corner.sum() > 20
+    assert lit.sum() == corner.sum()
 
 
 def test_s6_preview_text_appears_over_the_dimmed_frame(make_renderer):

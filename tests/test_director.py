@@ -16,6 +16,7 @@ from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
 from zeitmaschine.inputs.input_gate import InputGate
 from zeitmaschine.player.director import (
     BUMP_FLASH,
+    LIVE_DOT_ON,
     OVERLAY_FADE,
     PREVIEW_DIM,
     PREVIEW_FADE,
@@ -122,10 +123,10 @@ class FakeCatalog:
         return self.times.get((scene_id, index))
 
 
-def make(*scenes, times=None):
+def make(*scenes, times=None, progress_bar=True):
     """A director over the scenes, started at t=0."""
     catalog = FakeCatalog(scenes, times)
-    director = Director(catalog, P, InputGate(P))
+    director = Director(catalog, P, InputGate(P), progress_bar=progress_bar)
     director.update(0.0)
     return director, catalog
 
@@ -436,6 +437,44 @@ def test_l3_forward_to_the_stop_reaches_jetzt():
     view = director.view(9.0)
 
     assert (view.frame, view.overlay.time_label) == (299, "JETZT")
+
+
+@pytest.mark.parametrize(
+    ("fresh", "to_the_end", "lit"),
+    [
+        pytest.param(True, True, [True, False], id="live-picture-blinks"),
+        pytest.param(True, False, [False, False], id="older-frame"),
+        pytest.param(False, True, [False, False], id="live-scene-not-fresh"),
+    ],
+)
+def test_o8_red_dot_blinks_on_the_live_picture_only(fresh, to_the_end, lit):
+    director, _ = make(scene("live", 300, live=True, fresh=fresh))
+    if to_the_end:
+        press(director, FORWARD, 1.0)
+
+    # 9.0 s and 9.3 s are 0.6 s and 0.9 s into a blink period: one before
+    # LIVE_DOT_ON, one after.
+    assert 0.6 < LIVE_DOT_ON < 0.9
+    views = [director.view(9.0), director.view(9.3)]
+
+    assert [view.live_dot for view in views] == lit
+
+
+@pytest.mark.parametrize(
+    ("fresh", "lit"),
+    [
+        pytest.param(True, [True, False], id="fresh-live-scene-blinks"),
+        pytest.param(False, [False, False], id="live-scene-not-fresh"),
+    ],
+)
+def test_o8_red_dot_blinks_on_the_live_scene_card(fresh, lit):
+    live = scene("live", 300, live=True, fresh=fresh, real=3600.0)
+    director, _ = make(live)
+
+    # 0.6 s and 0.9 s into a blink period: one before LIVE_DOT_ON, one after.
+    cards = [director.view(0.6).preview, director.view(0.9).preview]
+
+    assert [card.live_dot for card in cards] == lit
 
 
 def test_l4_visitor_mode_stays_at_the_newest_frame_of_a_fresh_live_scene():
@@ -1154,22 +1193,19 @@ def test_o1_plain_playback_shows_nothing_over_the_frame():
     [
         (NACHLAUF, 1.0),
         (NACHLAUF + OVERLAY_FADE / 2, 0.5),
-        (NACHLAUF + OVERLAY_FADE, None),
+        (NACHLAUF + OVERLAY_FADE, 0.0),
     ],
 )
 def test_o2_overlay_fades_overlay_nachlauf_after_the_last_activity(
     after, alpha
 ):
     director, _ = make(scene("a"))
-    press(director, PLAY, 5.0)
+    press(director, PLAY, 5.0)  # pauses: the faded overlay keeps its symbol
     release(director, PLAY, 6.0)
 
     overlay = director.view(6.0 + after).overlay
 
-    if alpha is None:
-        assert overlay is None
-    else:
-        assert overlay.alpha == pytest.approx(alpha)
+    assert overlay.alpha == pytest.approx(alpha)
 
 
 def test_o2_overlay_stays_while_a_ride_runs():
@@ -1241,6 +1277,13 @@ def test_o3_progress_runs_over_the_whole_scene(frames, progress):
     assert director.view(7.0).overlay.progress == pytest.approx(progress)
 
 
+def test_o3_without_the_progress_bar_the_overlay_has_no_progress():
+    director, _ = make(scene("a"), progress_bar=False)
+    tap(director, PLAY, 1.0)
+
+    assert director.view(1.5).overlay.progress is None
+
+
 @pytest.mark.parametrize(
     ("after", "bump"),
     [(0.0, 1.0), (BUMP_FLASH / 2, 0.5), (BUMP_FLASH, 0.0)],
@@ -1257,7 +1300,12 @@ def test_o4_pause_symbol_stays_while_paused():
     tap(director, PLAY, 5.0)
     view = director.view(5.0 + TIMEOUT - 1.0)
 
-    assert (view.paused, view.overlay) == (True, None)
+    # The overlay has faded, its pause symbol stays.
+    assert (view.paused, view.overlay.alpha, view.overlay.symbol) == (
+        True,
+        0.0,
+        Symbol.PAUSE,
+    )
 
 
 def test_o4_pause_symbol_follows_play_at_once_during_a_ride():

@@ -165,7 +165,12 @@ class Player:  # pylint: disable=too-many-instance-attributes
             display_hz=hz,
         )
         self._gate = InputGate(config.params, source.initially_down())
-        self._director = Director(catalog, config.params, self._gate)
+        self._director = Director(
+            catalog,
+            config.params,
+            self._gate,
+            progress_bar=config.display.progress_bar,
+        )
         self._version = _version()
         # zm update checks that the player it started runs the new commit.
         self._commit = running_commit()

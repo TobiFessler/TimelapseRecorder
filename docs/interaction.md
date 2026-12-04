@@ -297,8 +297,8 @@ einem Neustart die Uhrzeit nicht.
 ### Normale Wiedergabe
 
 - **O1** Das Bild füllt das Display. Keine dauerhaft sichtbaren Elemente,
-  außer dem Pause-Symbol (O4). Kein Mauszeiger, auch wenn eine Maus
-  angeschlossen ist.
+  außer dem Pause-Symbol (O4) und dem Live-Punkt (O8). Kein Mauszeiger, auch
+  wenn eine Maus angeschlossen ist.
 
 ### Overlay
 
@@ -307,9 +307,13 @@ einem Neustart die Uhrzeit nicht.
   letzten Aktivität aus.
 - **O3** Elemente des Overlays:
   - Symbol für den Zustand: ◀◀, ▶▶, ▶ oder ❚❚
-  - dünner Fortschrittsbalken über die ganze Szene
+  - dünner Fortschrittsbalken über die ganze Szene; abschaltbar mit
+    `progress_bar = false` in `[display]` der `config.toml`. Ohne Balken
+    rücken Symbol und Zeit an seinen Platz nach unten, und das Aufleuchten
+    am Anschlag (Z12) entfällt.
   - reale Zeit an der aktuellen Position (O6), sofern Zeitstempel vorhanden
-- **O4** Bei `Pause` bleibt ein kleines Pause-Symbol dauerhaft sichtbar.
+- **O4** Bei `Pause` bleibt das Pause-Symbol des Overlays unten dauerhaft
+  sichtbar, auch wenn das Overlay ausgeblendet ist.
 - **O5** Das Overlay sitzt am unteren Rand, also nahe bei den Tasten, damit
   Druck und Reaktion zusammengehören.
 
@@ -323,6 +327,11 @@ einem Neustart die Uhrzeit nicht.
     Tages 03 der Aufnahme)
   - keine Zeitinformation: nur der Fortschrittsbalken
 - **O7** In der Live-Szene steht am neuesten Bild `JETZT` statt der Zeit (L4).
+- **O8** Ein roter Punkt blinkt wie die Aufnahmeleuchte einer Kamera
+  (0,8 s an, 0,4 s aus), damit das Live-Bild auf einen Blick erkennbar ist:
+  oben links, solange das neueste Bild einer frischen Live-Szene zu sehen ist
+  (wie `JETZT`, auch ohne Overlay), und auf der Vorschau der Live-Szene
+  hinter `· live` (L5). Im Servicemodus nicht.
 
 ### Gestaltung
 

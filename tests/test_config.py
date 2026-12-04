@@ -43,6 +43,7 @@ size = [1080, 1920]
 fullscreen = false
 rotation = 90
 frame_rotation = 270
+progress_bar = false
 
 [params]
 grund_fps = 25
@@ -73,7 +74,9 @@ port = 8000
 
     config = load_config(tmp_path)
 
-    assert config.display == DisplaySettings((1080, 1920), False, 90, 270)
+    assert config.display == DisplaySettings(
+        (1080, 1920), False, 90, 270, False
+    )
     assert config.params == Params(grund_fps=25, rampe=2.0)
     assert (config.workers, config.cache_mb) == (4, 256)
     assert config.keys[pygame.K_SPACE] is Button.PLAY
@@ -96,6 +99,7 @@ port = 8000
         ("[display]\nsize = [1080]", "display.size"),
         ("[display]\nsize = [0, 1920]", "display.size"),
         ("[display]\nfullscreen = 1", "display.fullscreen"),
+        ('[display]\nprogress_bar = "no"', "display.progress_bar"),
         ("[params]\ngrund_fsp = 25", "grund_fsp"),
         ("[params]\nrampe = -1", "rampe"),
         ("[loader]\nworkers = 0", "loader.workers"),
