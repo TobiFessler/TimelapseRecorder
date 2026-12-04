@@ -816,6 +816,13 @@ DONE_BY_MENU = {
     "install": "no",
     "by": "service-mode",
 }
+FAILED_BY_MENU = {
+    "state": "failed",
+    "commit": "aaaaaaa",
+    "code": "player",
+    "back": "yes",
+    "by": "service-mode",
+}
 
 
 def test_the_restarted_player_opens_the_service_mode_for_the_outcome(
@@ -829,6 +836,23 @@ def test_the_restarted_player_opens_the_service_mode_for_the_outcome(
     lines = service_lines(player, last_action)
 
     assert last_action(lines) == "Letzte Aktion: Update: jetzt auf bbbbbbb"
+    assert (data_dir / UPDATE_SHOWN_FILE).exists()
+
+
+@pytest.mark.parametrize("fields", [DONE_BY_MENU, FAILED_BY_MENU])
+def test_an_outcome_read_before_the_first_step_still_opens_the_service_mode(
+    make_player, data_dir, fast_upkeep, fields
+):  # pylint: disable=unused-argument
+    """The upkeep thread starts with the player and may read the outcome
+    before the director has a time to open the service mode at: it counts
+    as shown only once it opened."""
+    write_update_status(data_dir, fields, age_s=20.0)
+    player = make_player(ScriptedSource({}))
+    # pylint: disable-next=protected-access
+    wait_until(lambda: player._update_to_open is not None)
+
+    assert not (data_dir / UPDATE_SHOWN_FILE).exists()
+    assert any(player.step().view.service is not None for _ in range(3))
     assert (data_dir / UPDATE_SHOWN_FILE).exists()
 
 

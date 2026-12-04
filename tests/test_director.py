@@ -1378,15 +1378,26 @@ def test_open_service_opens_the_menu_once_for_an_update_outcome():
     director, _ = make(scene("a"))
     director.update(10.0)
 
-    director.open_service()
+    assert director.open_service()
     opened = director.view(10.0).service
     director.update(12.0)
-    director.open_service()  # open already: nothing changes
+    assert director.open_service()  # open already: nothing changes
 
     assert opened is not None
     assert opened.selected == 0
     assert director.view(12.0).service is not None
     assert director.view(10.0 + SERVICE_TIMEOUT).service is None
+
+
+def test_open_service_before_the_first_time_asks_to_be_asked_again():
+    """Before the first update() there is no time to open it at."""
+    catalog = FakeCatalog((scene("a"),), None)
+    director = Director(catalog, P, InputGate(P), settings=PlayerSettings())
+
+    assert not director.open_service()
+    assert director.view(10.0).service is None
+    assert director.open_service()
+    assert director.view(10.0).service is not None
 
 
 def test_e6_the_timeout_cancels_an_open_dialog():

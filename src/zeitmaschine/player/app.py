@@ -228,7 +228,9 @@ class Player:  # pylint: disable=too-many-instance-attributes
         # The outcome the service mode last opened for, kept across a
         # restart, which every update makes; set: open it now.
         self._update_shown = self._read_update_shown()
-        self._open_for_update = threading.Event()
+        # An outcome's key to open the service mode for, set by the
+        # upkeep thread; the render loop clears it once it opened.
+        self._update_to_open: str | None = None
         # Background thread only.
         self._aim = Aim(config.data_dir, decode)
         self._network: NetworkState | None = None
@@ -281,9 +283,11 @@ class Player:  # pylint: disable=too-many-instance-attributes
             network is not None and network.mode is NetworkMode.HOTSPOT
         )
         self._director.set_update_running(self._update_running)
-        if self._open_for_update.is_set():
-            self._open_for_update.clear()
-            self._director.open_service()
+        key = self._update_to_open
+        if key is not None:
+            # Before the first view() the director cannot open yet; then
+            # the next step does.
+            self._open_for_update(key)
         view = self._director.view(t)
         self._note_service(view)
         requests = self._director.take_actions()
@@ -497,17 +501,24 @@ class Player:  # pylint: disable=too-many-instance-attributes
         self._update = update
         if update is None or not update.outcome_to_open():
             return
-        if update.key == self._update_shown:
+        if update.key in (self._update_shown, self._update_to_open):
             return
-        self._update_shown = update.key
+        logger.info("opening the service mode for the update's outcome")
+        self._update_to_open = update.key
+
+    def _open_for_update(self, key: str) -> None:
+        """Open the service mode for the outcome KEY; only once it is open
+        does it count as shown, here and across a restart."""
+        if not self._director.open_service():
+            return
+        self._update_shown = key
+        self._update_to_open = None
         try:
             (self._data_dir / UPDATE_SHOWN_FILE).write_text(
-                update.key + "\n", encoding="utf-8"
+                key + "\n", encoding="utf-8"
             )
         except OSError as error:
             logger.warning("update outcome shown: %s", error)
-        logger.info("opening the service mode for the update's outcome")
-        self._open_for_update.set()
 
     def _read_update_shown(self) -> str | None:
         try:

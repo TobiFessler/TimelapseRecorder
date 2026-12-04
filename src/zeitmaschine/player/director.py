@@ -208,11 +208,18 @@ class Director:  # pylint: disable=too-many-instance-attributes
                 )
         self._update_running = running
 
-    def open_service(self) -> None:
+    def open_service(self) -> bool:
         """Open the service mode as holding |◀ and ▶| does (E6), for the
-        outcome of an update it started before the player restarted."""
-        if self._t is not None and self._service_last_press is None:
+        outcome of an update it started before the player restarted.
+
+        Returns whether it is open now; False before the first view(),
+        when there is no time to open it at yet: ask again later.
+        """
+        if self._t is None:
+            return False
+        if self._service_last_press is None:
             self._open_service(self._t)
+        return True
 
     def set_settings(self, settings: PlayerSettings) -> None:
         """Title card and overlay (S6, O10), as the app last read them.
