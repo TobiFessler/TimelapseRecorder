@@ -187,16 +187,40 @@ describe("player card", () => {
     expect(screen.getByText(/damit Besucher den Weg nicht/)).not.toBeNull();
 
     await user.click(ring);
-
     await waitFor(async () =>
       expect((await sent()).at(-1)).toEqual({
         ...DEFAULTS,
         service_ring: false,
       }),
     );
-    await waitFor(() =>
-      expect(ring.getAttribute("aria-checked")).toBe("false"),
+    expect(ring.getAttribute("aria-checked")).toBe("false");
+
+    await user.click(ring);
+    await waitFor(async () =>
+      expect((await sent()).at(-1)).toEqual({
+        ...DEFAULTS,
+        service_ring: true,
+      }),
     );
+    expect(ring.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("puts the service ring back when saving fails", async () => {
+    const { user, open } = renderCard(() =>
+      json({ detail: "Speichern fehlgeschlagen: keine Schreibrechte." }, 500),
+    );
+    await open();
+    const ring = await screen.findByRole("switch", {
+      name: /^Ring beim Öffnen des Service-Modus zeigen/,
+    });
+
+    await user.click(ring);
+
+    // AllBy: sonner keeps the toast of an earlier test in its store.
+    expect(
+      await screen.findAllByText(/Speichern fehlgeschlagen/),
+    ).not.toHaveLength(0);
+    await waitFor(() => expect(ring.getAttribute("aria-checked")).toBe("true"));
   });
 
   it("goes back to the defaults", async () => {
