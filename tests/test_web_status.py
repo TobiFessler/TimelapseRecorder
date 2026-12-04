@@ -9,8 +9,8 @@ import pytest
 import web_helpers
 from web_helpers import EVENT_WAIT_S, read_events
 
-from zeitmaschine.app import HEARTBEAT_FILE
 from zeitmaschine.scenes import (
+    HEARTBEAT_FILE,
     SCENES_DIR,
     STATUS_FILE,
     FrameEntry,

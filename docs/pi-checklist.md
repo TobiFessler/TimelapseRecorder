@@ -250,9 +250,13 @@ allem: [README](../README.md).
 - [ ] Speicher gegen `MemoryMax=200M`: nach ein paar Minuten mit offener
       Statusseite und Szenenliste (Vorschaubilder) RSS aus `ps` und
       `systemctl show -p MemoryCurrent,MemoryPeak zeitmaschine-web`
-      notieren. Am Mac (arm64 macOS) waren es 84 MiB, davon etwa 12 MiB
-      für pygame, das `config.py` lädt. Pi 3: _offen_,
+      notieren. Am Mac (arm64 macOS) waren es 84 MiB mit pygame; der
+      Dienst lädt pygame nicht mehr, das spart etwa 12 MiB. Pi 3: _offen_,
       Pi 4: _offen_
+- [ ] Tippfehler in `config.toml` (etwa `port = 0` unter `[web]`): Das
+      Webinterface ist weg, `./zm logs` zeigt „config.toml: web.port …“.
+      Fehler beheben, ohne den Dienst anzufassen: spätestens nach 30 s
+      ist es wieder da.
 - [ ] Spannungswarnung aus dem Dienst heraus (Gruppe `video` für
       `/dev/vcio`): `curl -s http://127.0.0.1/api/status` enthält
       `"throttled":{`, nicht `"throttled":null`.

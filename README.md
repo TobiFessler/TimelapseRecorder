@@ -502,8 +502,8 @@ alte Stempel die Tage falsch.
   `curl -s http://127.0.0.1/api/health` `{"ok":true}` geben. Ist das Handy
   im selben WLAN wie der Pi? Fehlt der Dienst ganz: `./zm install`.
 - **Webinterface kommt nach einer Änderung an `config.toml` nicht
-  wieder:** `./zm logs` zeigt „config.toml: …“. Fehler beheben, dann
-  `sudo systemctl restart zeitmaschine-web`.
+  wieder:** `./zm logs` zeigt „config.toml: …“. Fehler beheben; der Dienst
+  versucht es alle 30 Sekunden neu und ist dann von selbst wieder da.
 - **Uhrzeit fehlt im Overlay:** Ohne Netz kennt der Pi die Uhrzeit nach
   einem Neustart nicht; die Zeit seit Aufnahmebeginn läuft trotzdem
   richtig weiter.

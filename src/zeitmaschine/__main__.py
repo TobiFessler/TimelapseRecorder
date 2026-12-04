@@ -6,13 +6,9 @@ import logging
 import sys
 from pathlib import Path
 
-from zeitmaschine import watcher
-from zeitmaschine.app import Player, display_config, log_only_actions
-from zeitmaschine.bench import bench
 from zeitmaschine.config import DEFAULT_DATA_DIR, Config, load_config
 from zeitmaschine.import_frames import import_frames
 from zeitmaschine.import_legacy import DEFAULT_LEGACY_DIR, import_legacy
-from zeitmaschine.inputs import play_source
 from zeitmaschine.migrations import MigrationError, migrate
 from zeitmaschine.scenes import (
     DEFAULT_INTERVAL_S,
@@ -23,9 +19,12 @@ from zeitmaschine.scenes import (
     Catalog,
     SceneError,
 )
-from zeitmaschine.system import linux_actions
 
 _WEB_SHUTDOWN_S = 3.0
+# sysexits' EX_CONFIG. Not argparse's 2, after which systemd gives up on
+# the web service: after this one it keeps restarting it, so the web
+# interface comes back on its own once config.toml is fixed.
+CONFIG_ERROR = 78
 
 
 # pylint: disable-next=too-many-return-statements
@@ -39,9 +38,12 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     try:
-        config = load_config(args.data_dir.expanduser())
+        config = load_config(
+            args.data_dir.expanduser(), check_keys=args.command != "web"
+        )
     except ValueError as error:
-        parser.error(str(error))
+        print(f"{parser.prog}: error: {error}", file=sys.stderr)
+        return CONFIG_ERROR
     if args.command == "record":
         # Here, not at the top: the recorder loads OpenCV, which the player
         # need not pay for at startup.
@@ -57,9 +59,28 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "migrate":
         return _migrate(args, config.data_dir)
     if args.command == "watch-desktop":
+        # pylint: disable-next=import-outside-toplevel
+        from zeitmaschine import watcher
+
         return watcher.run(config)
     if args.command == "web":
         return _web(args, config)
+    return _play_or_bench(args, config, parser)
+
+
+# The imports below count as locals.
+# pylint: disable-next=too-many-locals
+def _play_or_bench(
+    args: argparse.Namespace, config: Config, parser: argparse.ArgumentParser
+) -> int:
+    # Here, not at the top: these load pygame, which the web service and the
+    # recorder need not pay for.
+    # pylint: disable=import-outside-toplevel
+    from zeitmaschine.app import Player, display_config, log_only_actions
+    from zeitmaschine.bench import bench
+    from zeitmaschine.inputs import play_source
+    from zeitmaschine.system import linux_actions
+
     display = display_config(config.display, args.windowed)
     catalog = Catalog(
         config.data_dir,

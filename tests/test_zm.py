@@ -502,6 +502,8 @@ def test_web_unit_runs_as_the_user_on_port_80_with_low_priority(pi):
         f" --data-dir {pi.data_dir}",
         "Restart=always",
         "RestartSec=2",
+        "RestartSteps=5",
+        "RestartMaxDelaySec=30",
         # Code from before the web service: its usage error, for good.
         "RestartPreventExitStatus=2",
         "Nice=10",

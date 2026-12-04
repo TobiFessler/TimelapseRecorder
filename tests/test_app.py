@@ -970,7 +970,7 @@ _PLAYER_RUN = """
 import json, sys, time
 from pathlib import Path
 
-from zeitmaschine import __main__ as cli
+from zeitmaschine import __main__ as cli, inputs, system
 from zeitmaschine.app import log_only_actions
 from zeitmaschine.events import Button, RawEvent
 from zeitmaschine.scenes import live_scenes, write_data_version
@@ -1008,8 +1008,9 @@ class Source:
         pass
 
 
-cli.play_source = Source
-cli.linux_actions = log_only_actions
+# The command line imports these when it plays, so patch them at home.
+inputs.play_source = Source
+system.linux_actions = log_only_actions
 code = cli.main(["play", "--windowed", "--data-dir", str(data_dir)])
 print(json.dumps({
     "code": code,

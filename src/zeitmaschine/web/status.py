@@ -15,9 +15,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from zeitmaschine.app import HEARTBEAT_FILE
 from zeitmaschine.config import Config
 from zeitmaschine.scenes import (
+    HEARTBEAT_FILE,
     STATUS_FILE,
     STATUS_REWRITE_S,
     Catalog,

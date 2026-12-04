@@ -19,11 +19,14 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 # 80, and with another port every zm update rolls back.
 ExecStart=@VENV@/bin/python -m zeitmaschine web --data-dir @DATA_DIR@
 Restart=always
+# 2 s, growing to 30 s while it keeps failing: an error in config.toml
+# (exit 78) retries every 30 s, and the web interface comes back on its
+# own within that once the file is fixed.
 RestartSec=2
+RestartSteps=5
+RestartMaxDelaySec=30
 # argparse's usage error: code from before the web service (a zm rollback
-# past it) has no web subcommand, and restarting cannot help. A wrong
-# [web] value in config.toml exits 2 too and stops the restarts as well;
-# after fixing it: sudo systemctl restart zeitmaschine-web (or reboot).
+# past it) has no web subcommand, and restarting cannot help.
 RestartPreventExitStatus=2
 # P1, P5: the player and the recorder come first. The web service yields
 # CPU and disk to them and cannot take the player's memory. Nice=10 surely

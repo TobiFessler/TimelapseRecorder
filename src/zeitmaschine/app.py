@@ -38,6 +38,7 @@ from zeitmaschine.input_gate import InputGate
 from zeitmaschine.renderer import DisplayConfig, Renderer
 from zeitmaschine.scenes import (
     DEFAULT_INTERVAL_S,
+    HEARTBEAT_FILE,
     STATUS_FILE,
     STATUS_REWRITE_S,
     Crop,
@@ -62,7 +63,6 @@ from zeitmaschine.view import View, ago_text
 logger = logging.getLogger(__name__)
 
 WINDOW_SIZE = (540, 960)
-HEARTBEAT_FILE = "player-heartbeat.json"
 HEARTBEAT_S = 5.0
 CATALOG_REFRESH_S = 2.0
 STATS_PERIOD_S = 60.0

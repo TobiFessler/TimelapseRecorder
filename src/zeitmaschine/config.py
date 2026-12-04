@@ -13,8 +13,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import pygame
-
 from zeitmaschine.events import Button
 from zeitmaschine.params import Params
 
@@ -92,8 +90,12 @@ class Config:  # pylint: disable=too-many-instance-attributes
         return _key_codes(self.key_names)
 
 
-def load_config(data_dir: Path) -> Config:
-    """Read config.toml in data_dir, if there is one."""
+def load_config(data_dir: Path, *, check_keys: bool = True) -> Config:
+    """Read config.toml in data_dir, if there is one.
+
+    check_keys=False skips the check of the [keys] names, which loads
+    pygame: the web service reads no keys and need not pay its memory.
+    """
     path = data_dir / CONFIG_FILE
     try:
         with path.open("rb") as file:
@@ -103,12 +105,14 @@ def load_config(data_dir: Path) -> Config:
     except tomllib.TOMLDecodeError as error:
         raise ValueError(f"{path}: {error}") from error
     try:
-        return _config(data_dir, document)
+        return _config(data_dir, document, check_keys)
     except ValueError as error:
         raise ValueError(f"{path}: {error}") from error
 
 
-def _config(data_dir: Path, document: dict[str, Any]) -> Config:
+def _config(
+    data_dir: Path, document: dict[str, Any], check_keys: bool
+) -> Config:
     sections = {
         "display",
         "params",
@@ -135,7 +139,8 @@ def _config(data_dir: Path, document: dict[str, Any]) -> Config:
     except ValueError as error:
         raise ValueError(f"params: {error}") from error
     key_names = DEFAULT_KEYS | _buttons(document.get("keys", {}))
-    _key_codes(key_names)  # refuses unknown names and keys taken twice
+    if check_keys:
+        _key_codes(key_names)  # refuses unknown names and keys taken twice
     return Config(
         data_dir=data_dir,
         display=_display(display),
@@ -233,6 +238,9 @@ def _buttons(table: dict[str, Any]) -> dict[Button, str]:
 
 
 def _key_codes(names: Mapping[Button, str]) -> dict[int, Button]:
+    # Here, not at the top: the web service loads this module but no pygame.
+    import pygame  # pylint: disable=import-outside-toplevel
+
     codes: dict[int, Button] = {}
     for button, name in names.items():
         # key_code only looks the name up in SDL's table, which needs no

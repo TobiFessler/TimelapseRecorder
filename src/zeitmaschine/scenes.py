@@ -51,6 +51,9 @@ _JPEG_NAME = re.compile(r"([0-9]+)\.jpg")
 _MAX_INDEX = 999_999_999
 # Written by the recorder, read by the player (docs/data-format.md).
 STATUS_FILE = "recorder-status.json"
+# Written by the player, read by the web service. Here, not in app.py, so
+# the web service need not load the player and pygame for it.
+HEARTBEAT_FILE = "player-heartbeat.json"
 # Touched by the web service to ask the recorder, the only process that
 # opens the camera, for a preview; the recorder answers in PREVIEW_FILE.
 PREVIEW_REQUEST_FILE = "preview-request"
