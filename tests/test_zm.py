@@ -1320,6 +1320,7 @@ def test_e8_install_sets_up_the_hotspot_off_for_the_player_to_find(pi):
         "wifi-security.proto": "rsn;",
         "wifi-security.pairwise": "ccmp;",
         "wifi-security.group": "ccmp;",
+        "wifi-security.pmf": "1",
         "ipv4.method": "shared",
         "ipv4.address1": "10.42.0.1/24",
         "ipv6.method": "disabled",
