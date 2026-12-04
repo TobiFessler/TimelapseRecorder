@@ -232,8 +232,8 @@ allem: [README](../README.md).
 ### Webinterface als Dienst
 
 - [ ] Nach dem Neustart im Festivalmodus und nach `./zm mode desktop` plus
-      Neustart im Desktopmodus: `./zm status` zeigt
-      `zeitmaschine-web.service active`, ohne Anmeldung am Desktop.
+      Neustart im Desktopmodus: `./zm status` zeigt in der Zeile von
+      `zeitmaschine-web.service` „active“, ohne Anmeldung am Desktop.
 - [ ] `curl -s http://127.0.0.1/api/health` gibt `{"ok":true}`; vom Laptop
       im selben WLAN öffnet `http://<Pi-Adresse>/` die Seite.
 - [ ] Läuft als `xstage` mit Nice 10, nicht als root: PID aus
@@ -244,6 +244,9 @@ allem: [README](../README.md).
       `cat /sys/fs/cgroup/cgroup.controllers` enthält `memory`. Ergebnis:
       _offen_ (fehlt er, wirkt `MemoryMax=200M` nicht; dann
       `cgroup_enable=memory` in `/boot/firmware/cmdline.txt` erwägen)
+- [ ] IOWeight greift nur mit dem bfq-Scheduler:
+      `cat /sys/block/mmcblk0/queue/scheduler` zeigt `[bfq]`. Ergebnis:
+      _offen_ (sonst wirkt `IOWeight=20` nicht; sicher wirkt nur `Nice=10`)
 - [ ] Speicher gegen `MemoryMax=200M`: nach ein paar Minuten mit offener
       Statusseite und Szenenliste (Vorschaubilder) RSS aus `ps` und
       `systemctl show -p MemoryCurrent,MemoryPeak zeitmaschine-web`
@@ -255,7 +258,75 @@ allem: [README](../README.md).
       `"throttled":{`, nicht `"throttled":null`.
 - [ ] Ein Pi, der vor dem Webinterface installiert wurde: `./zm update`
       warnt „no zeitmaschine-web.service yet“; `./zm install` richtet es
-      ein, ein zweites `./zm install` ändert nichts.
+      nur ein (enable), dann `sudo reboot`, `./zm status`: der Dienst
+      läuft. Ein zweites `./zm install` ändert nichts.
+
+### Webinterface am Handy
+
+Mit einem iPhone (Safari) und einem Android-Handy (Chrome). Was die Seiten
+tun: README, „Webinterface“. Ohne Kamera am Pi 3 nimmt der Recorder
+nichts auf; was Bilder braucht, steht in Teil B.
+
+- [ ] Client-Modus: Handy im selben WLAN wie der Pi, `http://<Pi-Adresse>/`
+      (Adresse aus Servicemodus „WLAN“ oder System-Seite) öffnet die
+      Statusseite, oben rechts „Verbunden“. iPhone: _offen_, Android:
+      _offen_
+- [ ] Hotspot: Handy per QR-Code „WLAN verbinden“ in den Hotspot, dann
+      QR-Code „Webinterface öffnen“ oder `http://10.42.0.1/`: Statusseite.
+      iPhone: _offen_, Android: _offen_
+- [ ] Captive Portal im Hotspot: Nach dem Beitreten öffnet das Handy das
+      Webinterface von selbst (Anmeldefenster bzw. Benachrichtigung „Im
+      Netzwerk anmelden“), und es lässt sich darin bedienen (Tab wechseln,
+      Szene öffnen). Sonst ist nichts erreichbar: `http://example.com` im
+      Browser landet auf `http://10.42.0.1/`, `https://example.com` lädt
+      nicht. Android: Bleibt das Handy im Hotspot, oder wechselt es wegen
+      „kein Internet“ ins Mobilnetz? iPhone: _offen_, Android: _offen_
+- [ ] Live-Aktualisierung: zwei Handys auf „Szenen“. Auf dem einen
+      Aufnahme starten, pausieren, fortsetzen, beenden; das andere zeigt
+      jeden Schritt nach höchstens etwa 3 s, ohne Neuladen. Ebenso eine
+      Titeländerung und ein Umsortieren. Dauer: _offen_
+- [ ] Verbindung weg und zurück: Handy kurz aus dem WLAN (Flugmodus) und
+      wieder rein, oder den Dienst neu starten
+      (`sudo systemctl restart zeitmaschine-web`): oben „Verbinde …“, danach
+      von selbst wieder „Verbunden“ mit aktuellen Daten.
+- [ ] Aufnahme starten: „Neue Aufnahme“ mit Titel, Beschreibung und
+      Intervall. Die Karte zeigt die Szene live, `./zm status` den Recorder
+      mit dieser Szene, das Display die Live-Szene an erster Stelle (mit
+      Kamera, sonst übersprungen, L7).
+- [ ] Pausieren: Die Karte zeigt „Pausiert“, die Statusseite auch,
+      `./zm status` `recorder: paused`. „Fortsetzen“ macht es rückgängig.
+- [ ] Beenden: Das Blatt zeigt Titel und Beschreibung der Szene und „In
+      der Wiedergabe zeigen“ an, „Abbrechen“ ändert nichts. „Beenden und
+      speichern“: keine Aufnahme mehr, die Karte zeigt „Keine Aufnahme
+      läuft“, `./zm status` `no_live_scene`. Ohne Kamera hat die Szene
+      keine Bilder: Meldung „… ist ohne Bilder beendet.“, sie erscheint in
+      keiner Liste. Mit Bildern: Teil B.
+- [ ] Szene bearbeiten (eine Szene mit Bildern, z. B. aus dem Import):
+      Titel, Beschreibung, „In der Wiedergabe zeigen“ ändern und speichern; das
+      Display übernimmt es nach ein paar Sekunden, eine ausgeblendete Szene
+      kommt beim Blättern nicht mehr vor.
+- [ ] Formulare mit der Bildschirmtastatur am iPhone („Neue Aufnahme“,
+      „Aufnahme beenden“, „Szene bearbeiten“): Beim Tippen in ein Feld
+      zoomt Safari nicht hinein. Mit offener Tastatur bleiben das Feld
+      „Beschreibung“ und die Knöpfe unten erreichbar (scrollen genügt),
+      nichts liegt unter der Tastatur fest. Dasselbe auf Android: _offen_
+- [ ] Umsortieren per Finger: Szene am Griff rechts ziehen, loslassen. Die
+      Liste bleibt so, das Display zeigt die neue Reihenfolge. Wischen
+      außerhalb des Griffs scrollt die Liste und zieht nichts. Die
+      Live-Szene oben lässt sich nicht verschieben. iPhone: _offen_,
+      Android: _offen_
+- [ ] Anleitung (System → Anleitung): Die Pins in der Tabelle stimmen mit
+      den Tasten überein, die dieser Pi tatsächlich nutzt (`./zm install`,
+      Block in `/boot/firmware/config.txt`); ▶| zeigt den Pin, an dem die
+      Taste wirklich hängt (siehe „GPIO 18 oder 27“). Ergebnis: _offen_
+- [ ] System → „Neu starten“ → „Jetzt neu starten“: Das Handy meldet
+      „Neustart gesendet“, dann „Verbinde …“; nach dem Neustart ohne
+      Zutun wieder „Verbunden“ (im Hotspot erst, wenn das Handy wieder im
+      Hotspot ist). Dauer: _offen_
+- [ ] System → „Herunterfahren“ → „Jetzt herunterfahren“: Das Handy meldet
+      „Herunterfahren gesendet“, dann „Verbinde …“ ohne Ende; der Pi ist
+      aus (grüne LED aus), das Display dunkel. Einschalten nur durch kurzes
+      Trennen vom Strom.
 
 ### Stromausfall (P7)
 
@@ -313,6 +384,37 @@ filmen, Frames zwischen Druck und sichtbarer Änderung zählen.
 - [ ] Recorder läuft mit Nice 10 und IO best-effort 7: PID aus
       `systemctl show -p MainPID zeitmaschine-recorder`, dann
       `ps -o ni -p <pid>` und `ionice -p <pid>`.
+
+### Webinterface mit Kamera
+
+Am Handy wie in Teil A, „Webinterface am Handy“, jetzt mit Kamera.
+
+- [ ] Kamera-Seite: Das Bild kommt nach wenigen Sekunden und erneuert sich
+      etwa einmal pro Sekunde, auch ohne Live-Szene und in einer Pause.
+      Kamera abziehen: Hinweis „Kamerafehler …“; Recorder gestoppt
+      (`sudo systemctl stop zeitmaschine-recorder`): „Der Recorder läuft
+      nicht …“. Danach Recorder wieder starten.
+- [ ] Das Kamerabild im Blatt „Neue Aufnahme“ (klein, unter den Feldern)
+      erscheint ebenso. Nach dem Verlassen der Seite bzw. Schließen des
+      Blatts endet die Vorschau binnen 10 s (`preview_active` in
+      `~/zeitmaschine-data/recorder-status.json`), die Aufnahme läuft im
+      Takt weiter.
+- [ ] Pause (L10, Intervall z. B. 10 s): „Pausieren“, dann kommen keine
+      Bilder mehr (`frames.csv` der Szene wächst nicht, die Statusseite
+      zählt das Alter der letzten Aufnahme hoch). Am Display bleibt die
+      Szene vorn; nach etwa 3 Intervallen verschwindet `JETZT` wie bei
+      einer ausgefallenen Kamera (L6), sonst zeigt das Display keine Pause.
+      „Fortsetzen“: Bilder kommen wieder in derselben Szene, `JETZT` ist
+      zurück; eine Pause über zwei Intervalle ist als Lücke markiert.
+- [ ] Beenden mit Bildern (L11): Titel ändern, „Beenden und speichern“.
+      Die Meldung sagt „… ist jetzt Szene 1.“ mit „Öffnen“; die Szene
+      steht in der Liste ganz oben und am Display als erste Szene, die
+      übrigen in ihrer alten Reihenfolge. Danach lässt sie sich woandershin
+      ziehen. Dasselbe mit „In der Wiedergabe zeigen“ aus: Meldung „… ist
+      gespeichert und ausgeblendet.“, am Display nicht zu finden.
+- [ ] Neue Live-Szene im Servicemodus, während im Webinterface eine
+      Aufnahme läuft: Die Karte am Handy wechselt binnen weniger Sekunden
+      zur neuen Szene, die alte steht als erste Szene darunter (L11).
 
 ### 24 h Dauerlauf (P6)
 

@@ -296,6 +296,75 @@ wird von den Diensten `zeitmaschine-wlan@hotspot`, `@client` und
 ausführen; der Player darf genau diese drei starten (polkit-Regel).
 Schlägt eine Umschaltung fehl, steht der Grund in `./zm logs -n 30`.
 
+## Webinterface
+
+Mit dem Handy die Zeitmaschine im Blick behalten und bedienen: Aufnahme
+starten, pausieren und beenden, Szenen ordnen und benennen, die Kamera
+ausrichten, den Pi neu starten oder herunterfahren.
+
+**Öffnen:** im Browser des Handys `http://<Pi-Adresse>/`, Port 80; im
+Hotspot also `http://10.42.0.1/`. Die Adresse steht im Servicemodus unter
+„WLAN“, im Hotspot dort auch der QR-Code „Webinterface öffnen“. Im Hotspot
+öffnet das Handy das Webinterface nach dem Beitreten meist von selbst
+(Captive Portal). Beides steht unter „WLAN und Hotspot“.
+
+**Kein Login:** Wer im selben WLAN ist, kann alles bedienen, auch Aufnahme
+beenden und Herunterfahren. Im Hotspot schützt nur das WLAN-Passwort.
+
+Die Seiten halten sich selbst aktuell: Was ein anderes Handy ändert, steht
+nach wenigen Sekunden auch hier. Oben rechts steht „Verbunden“; pulsiert
+dort „Verbinde …“, ist der Pi gerade nicht erreichbar, die Seite verbindet
+sich von selbst wieder.
+
+Die vier Seiten (Leiste unten):
+
+- **Status:** Recorder (nimmt auf, pausiert, Fehler) mit der letzten
+  Aufnahme, freier Speicher und wie lange er noch reicht, Temperatur,
+  Spannungswarnung, Player, Version. Ein Tipp auf den Recorder führt zu
+  „Szenen“.
+- **Szenen:** Oben die Karte der laufenden Aufnahme: Bilder, Intervall (der
+  Stift ändert es), „Pausieren“ bzw. „Fortsetzen“ und „Beenden“. Läuft keine
+  Aufnahme, startet „Neue Aufnahme“ eine neue Live-Szene mit Titel,
+  Beschreibung und Intervall; das Blatt zeigt dabei das Kamerabild.
+  Darunter die übrigen Szenen in der Reihenfolge des Displays. Am Griff
+  rechts lassen sie sich ziehen; die Live-Szene steht immer vorn und lässt
+  sich nicht verschieben. Ausgeblendete Szenen tragen „ausgeblendet“.
+- **Szene bearbeiten** (Tipp auf eine Szene): Titel, Beschreibung und „In
+  der Wiedergabe zeigen“. Eine ausgeblendete Szene überspringt das Display beim
+  Blättern und im Ablauf; ihre Bilder bleiben. Eine ausgeblendete
+  Live-Szene nimmt weiter auf.
+- **Kamera:** das Kamerabild, etwa einmal pro Sekunde neu, zum Ausrichten;
+  wie „Kamera ausrichten“ im Servicemodus. Geht auch ohne Live-Szene und in
+  einer Pause, gespeichert wird davon nichts.
+- **System:** Version, Rechnername und Adressen des Pi, „Neu starten“ und
+  „Herunterfahren“ (beide fragen vorher). Ein heruntergefahrener Pi startet
+  erst wieder, wenn er kurz vom Strom getrennt war. Ganz oben die
+  **Anleitung**: Board, Pinbelegung der Tasten (so, wie dieser Pi sie in
+  `config.txt` hat), was die Tasten tun und wie der Servicemodus geht.
+
+**Pausieren:** Die Szene bleibt die Live-Szene und steht weiter vorn, die
+Kamera nimmt aber keine Bilder auf. Besucher sehen am Display keine Pause:
+Nach dem Dreifachen des Intervalls verschwindet `JETZT`, wie bei einer
+ausgefallenen Kamera. „Fortsetzen“ nimmt in derselben Szene weiter auf;
+war die Pause länger als zwei Intervalle, ist sie eine markierte Lücke.
+
+**Beenden:** fragt nach und ist die letzte Gelegenheit, Titel,
+Beschreibung und „In der Wiedergabe zeigen“ festzulegen. Danach ist
+keine Szene mehr live. Die beendete Szene steht auf dem Display und in der Liste ganz
+vorn und lässt sich danach woandershin ziehen. Genauso endet eine
+Aufnahme, wenn im Servicemodus oder mit `./zm scene new` eine neue
+Live-Szene beginnt; die beendete steht dann direkt hinter der neuen.
+
+**Dienst:** Das Webinterface ist der Dienst `zeitmaschine-web.service`,
+eingerichtet von `./zm install`. Er läuft im Festival- und im
+Desktopmodus, als `xstage` (nicht als root) und hinter Player und
+Recorder zurückgestellt. `./zm status` zeigt ihn, `./zm logs` enthält
+seine Meldungen. `./zm update` prüft nach dem Player auch, ob das
+Webinterface antwortet, und rollt sonst zurück (siehe „Update und
+Rollback“). Ein Pi, der vor dem Webinterface installiert wurde, bekommt
+den Dienst mit dem nächsten `./zm install`; bis dahin erinnert
+`./zm update` daran.
+
 ## Update und Rollback
 
 ```bash
@@ -307,15 +376,16 @@ cd ~/TimelapseRecorder
 `./zm update` braucht: einen Branch mit Upstream (kein „detached HEAD“),
 keine lokalen Änderungen im Checkout, den Festivalmodus (der Player muss
 laufen) und Internet. Es holt per `git pull --ff-only` vom `origin`, baut
-bei geänderten Abhängigkeiten eine neue Python-Umgebung, hält Recorder und
-Player an, schaltet die Umgebung um, bringt die Daten auf das aktuelle
-Format und startet beide wieder.
+bei geänderten Abhängigkeiten eine neue Python-Umgebung, hält Recorder,
+Player und Webinterface an, schaltet die Umgebung um, bringt die Daten auf
+das aktuelle Format und startet alle wieder.
 
 Danach prüft es 30 s lang: Der Player muss den neuen Commit laufen lassen,
 nach dem Update gestartet sein und weiter schlagen (drei Herzschläge im
 Abstand von etwa 5 s in `~/zeitmaschine-data/player-heartbeat.json`; der
-erste kommt nach dem ersten Bild). Sonst rollt `zm` von selbst auf den
-Commit davor zurück und sagt, was gefehlt hat.
+erste kommt nach dem ersten Bild). Danach muss das Webinterface innerhalb
+von 30 s auf `http://127.0.0.1/api/health` antworten. Sonst rollt `zm` von
+selbst auf den Commit davor zurück und sagt, was gefehlt hat.
 
 Von Hand zurück auf den Stand vor dem letzten Update:
 
@@ -403,7 +473,7 @@ alte Stempel die Tage falsch.
 
 ```bash
 ./zm status          # Version, origin, Modus, Dienste, letzte Aufnahme, freier Speicher
-./zm logs -f         # Logs von Player, Recorder und Watcher, laufend
+./zm logs -f         # Logs von Player, Recorder, Watcher, Webinterface und WLAN, laufend
 ./zm logs -b         # alles seit dem letzten Start
 ```
 
@@ -425,7 +495,15 @@ alte Stempel die Tage falsch.
   zeigen.
 - **Recorder nimmt nicht auf:** `./zm status`. Steht dort
   `no_live_scene`: erst `./zm scene new`. Kamera im USB-2.0-Port? Unter 500 MB freiem Speicher
-  hört er auf (`[recorder] min_free_mb`).
+  hört er auf (`[recorder] min_free_mb`). Steht dort `paused`: Die
+  Aufnahme ist im Webinterface pausiert, dort „Fortsetzen“.
+- **Webinterface öffnet sich nicht:** `./zm status` muss
+  `zeitmaschine-web.service active` zeigen, und auf dem Pi muss
+  `curl -s http://127.0.0.1/api/health` `{"ok":true}` geben. Ist das Handy
+  im selben WLAN wie der Pi? Fehlt der Dienst ganz: `./zm install`.
+- **Webinterface kommt nach einer Änderung an `config.toml` nicht
+  wieder:** `./zm logs` zeigt „config.toml: …“. Fehler beheben, dann
+  `sudo systemctl restart zeitmaschine-web`.
 - **Uhrzeit fehlt im Overlay:** Ohne Netz kennt der Pi die Uhrzeit nach
   einem Neustart nicht; die Zeit seit Aufnahmebeginn läuft trotzdem
   richtig weiter.
@@ -435,7 +513,7 @@ alte Stempel die Tage falsch.
 ```bash
 ./tool.sh init                                 # Abhängigkeiten, pre-commit
 ./tool.sh test                                 # Tests
-./tool.sh lint                                 # black, isort, pylint
+./tool.sh lint                                 # black, isort, pylint, Frontend; prüft, ob die gebauten Dateien aktuell sind
 ./tool.sh run scene new "Test" --interval 2    # Live-Szene, alle 2 s ein Bild
 ./tool.sh run record                           # Fenster 1: Recorder
 ./tool.sh run play --windowed                  # Fenster 2: Player
@@ -457,3 +535,52 @@ nicht live ist:
 Die Bilder werden nach Dateinamen sortiert und hart verlinkt (auf einem
 anderen Laufwerk kopiert); die Quelle bleibt unverändert. Ein zweiter Lauf
 mit demselben Titel übernimmt nur neu hinzugekommene Bilder.
+
+### Webinterface
+
+Das Frontend liegt in `web/` (React, Vite). Einmal vorher, braucht Node
+und Internet:
+
+```bash
+./tool.sh web-init                             # npm-Pakete nach web/node_modules
+```
+
+Backend und Frontend getrennt starten, jedes in einem eigenen Terminal:
+
+```bash
+./tool.sh run web --port 8000                  # Backend auf http://localhost:8000/
+./tool.sh web-dev                              # Frontend mit Live-Reload auf http://localhost:5173/
+```
+
+`./tool.sh run web` liest denselben Datenordner wie Recorder und Player
+(`~/zeitmaschine-data`); ein anderer geht mit `--data-dir <Ordner>`.
+Ohne `--port` nimmt es Port 80 wie auf dem Pi; `web-dev` leitet `/api`
+aber an Port 8000 weiter (`web/vite.config.ts`). Ist 5173 belegt, nimmt
+Vite den nächsten freien Port und sagt es. „Neu starten“ und
+„Herunterfahren“ tun am Mac nichts.
+
+Das Backend allein liefert das zuletzt gebaute Frontend aus
+`src/zeitmaschine/web/static/` aus. Nach einer Änderung am Frontend oder
+an der API:
+
+```bash
+./tool.sh web-build                            # openapi.json, API-Client und static/ neu
+```
+
+Der Pi hat kein Node: `web/openapi.json`, der erzeugte API-Client
+(`web/src/shared/api/generated.ts`) und `static/` sind eingecheckt und
+kommen mit `./zm update` auf den Pi. `./tool.sh lint` schlägt fehl, wenn
+eins davon nicht zum Code passt; dann `./tool.sh web-build` und das
+Ergebnis mit committen. Die Tests des Frontends: `npm --prefix web test`.
+
+Am Handy gegen den Mac ausprobieren: Mac und Handy im selben WLAN, das
+Backend auf allen Adressen (das ist schon der Standard, ausgeschrieben):
+
+```bash
+./tool.sh run web --port 8000 --host 0.0.0.0
+ipconfig getifaddr en0                         # Adresse des Macs im WLAN
+```
+
+und am Handy `http://<Adresse des Macs>:8000/` öffnen. Das zeigt das
+gebaute Frontend, also vorher `./tool.sh web-build`. Beim ersten Mal fragt
+macOS eventuell, ob Python eingehende Verbindungen annehmen darf.
