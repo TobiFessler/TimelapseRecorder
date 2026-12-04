@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 HOTSPOT_UUID = "9c5aa21e-ac8e-4bfb-9294-cdab87a7563e"
 # Readable by root and the installation's group only.
 PASSWORD_FILE = Path("/etc/zeitmaschine/wlan-password")
+# There while the hotspot runs because zeitmaschine-wlan boot started it,
+# for this boot only, with the reason; a switch by hand removes it.
+FALLBACK_FILE = Path("/run/zeitmaschine/wlan-auto")
 DEVICE = "wlan0"
 HOTSPOT_UNIT = "zeitmaschine-wlan@hotspot.service"
 CLIENT_UNIT = "zeitmaschine-wlan@client.service"
@@ -44,25 +47,43 @@ class NetworkMode(enum.Enum):
     UNKNOWN = "unbekannt"
 
 
+class Fallback(enum.Enum):
+    """Why the hotspot came up by itself at boot, in client mode
+    (zeitmaschine-wlan boot), worded as the screens show it."""
+
+    NO_NETWORK = "kein bekanntes WLAN gefunden"
+    NOT_CONNECTED = "WLAN nicht erreichbar"
+
+
+# The reasons as zeitmaschine-wlan writes them into FALLBACK_FILE.
+_FALLBACKS = {
+    "no-network": Fallback.NO_NETWORK,
+    "not-connected": Fallback.NOT_CONNECTED,
+}
+
+
 @dataclass(frozen=True)
 class NetworkState:
     """What the WLAN does now (E8); None where it is not known.
 
     ssid is the hotspot's name or the network joined, address the Pi's
     IPv4 address in it, password the hotspot's, set in hotspot mode only.
+    fallback is set while a hotspot runs that came up by itself at boot.
     """
 
     mode: NetworkMode = NetworkMode.UNKNOWN
     ssid: str | None = None
     address: str | None = None
     password: str | None = None
+    fallback: Fallback | None = None
 
 
-def read_state() -> NetworkState:
+def read_state(password: bool = True) -> NetworkState:
     """What the WLAN does now; never raises, UNKNOWN when nmcli fails.
 
     Hotspot mode is the hotspot profile active on wlan0, client mode any
-    other or none. The password is read in hotspot mode only.
+    other or none. The password and the fallback are read in hotspot mode
+    only; the password not at all with password=False.
     """
     device = _nmcli(
         "-t", "-f", "GENERAL.CON-UUID,IP4.ADDRESS", "device", "show", DEVICE
@@ -94,7 +115,13 @@ def read_state() -> NetworkState:
     ssid = ssid.rstrip("\n") or None
     if uuid != HOTSPOT_UUID:
         return NetworkState(NetworkMode.CLIENT, ssid, address)
-    return NetworkState(NetworkMode.HOTSPOT, ssid, address, _read_password())
+    return NetworkState(
+        NetworkMode.HOTSPOT,
+        ssid,
+        address,
+        _read_password() if password else None,
+        _read_fallback(),
+    )
 
 
 class Wlan:
@@ -122,10 +149,15 @@ class Wlan:
             if fresh != state:
                 # Fields by name: the state's repr holds the password.
                 logger.info(
-                    "WLAN: %s, %s, %s",
+                    "WLAN: %s, %s, %s%s",
                     fresh.mode.value,
                     fresh.ssid,
                     fresh.address,
+                    (
+                        f", automatisch: {fresh.fallback.value}"
+                        if fresh.fallback
+                        else ""
+                    ),
                 )
             self._state, self._read_at, state = fresh, now, fresh
         return state
@@ -182,6 +214,17 @@ def _read_password() -> str | None:
     except (OSError, UnicodeDecodeError) as error:
         logger.debug("cannot read the hotspot password: %s", error)
         return None
+
+
+def _read_fallback() -> Fallback | None:
+    try:
+        reason = FALLBACK_FILE.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as error:
+        logger.debug("cannot read %s: %s", FALLBACK_FILE, error)
+        return None
+    return _FALLBACKS.get(reason)
 
 
 def network_address() -> str | None:

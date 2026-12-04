@@ -9,7 +9,7 @@ import pygame
 import pytest
 
 from zeitmaschine.core.scenes.format import Crop
-from zeitmaschine.pi.network import NetworkMode, NetworkState
+from zeitmaschine.pi.network import Fallback, NetworkMode, NetworkState
 from zeitmaschine.player.frames import Frame
 from zeitmaschine.player.renderer import (
     AMBER,
@@ -681,9 +681,14 @@ MAX_STATUS = (
     LONG_ERROR,
     "Letzte Aktion: Neue Live-Szene „Live 04.12.2026“ gestartet " * 3,
 )
-# The largest join code: a 32 byte name and a 63 character password.
+# The largest join code: a 32 byte name and a 63 character password; the
+# longest mode: a hotspot that came up by itself, and why.
 LONGEST = NetworkState(
-    NetworkMode.HOTSPOT, "Z" * 32, "192.168.100.100", "p;" * 31 + "p"
+    NetworkMode.HOTSPOT,
+    "Z" * 32,
+    "192.168.100.100",
+    "p;" * 31 + "p",
+    Fallback.NO_NETWORK,
 )
 # With a .local name the IP address takes one more, smaller line.
 LONGEST_PAGE = wlan_page(LONGEST, "zeitmaschine-festival.local")

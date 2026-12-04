@@ -6,7 +6,12 @@ import subprocess
 import pytest
 
 from zeitmaschine.pi import network, system
-from zeitmaschine.pi.network import HOTSPOT_UUID, NetworkMode, NetworkState
+from zeitmaschine.pi.network import (
+    HOTSPOT_UUID,
+    Fallback,
+    NetworkMode,
+    NetworkState,
+)
 
 CLIENT_UUID = "0b3e5d1c-1111-4222-8333-944455556666"
 PASSWORD = "abcd-efgh-2345"
@@ -37,7 +42,8 @@ DISCONNECTED = {"device": done("GENERAL.CON-UUID:\n")}
 @pytest.fixture(name="pi")
 def fixture_pi(monkeypatch, tmp_path):
     """subprocess.run answers nmcli as in nmcli and records systemctl;
-    the password file is in tmp_path."""
+    the password file is in tmp_path, the fallback file there too, but
+    missing."""
 
     class Fake:  # pylint: disable=too-few-public-methods
         """nmcli's answers, by "device" and "ssid"; the systemctl run."""
@@ -63,6 +69,7 @@ def fixture_pi(monkeypatch, tmp_path):
     password = tmp_path / "wlan-password"
     password.write_text(PASSWORD + "\n")
     monkeypatch.setattr(network, "PASSWORD_FILE", password)
+    monkeypatch.setattr(network, "FALLBACK_FILE", tmp_path / "wlan-auto")
     fake = Fake()
     monkeypatch.setattr(subprocess, "run", fake.run)
     return fake
@@ -131,6 +138,65 @@ def test_e8_hotspot_without_a_readable_password_shows_none(pi):
     network.PASSWORD_FILE.chmod(0)
 
     assert network.read_state().password is None
+
+
+@pytest.mark.parametrize(
+    "answers, text, fallback",
+    [
+        pytest.param(
+            HOTSPOT, "no-network\n", Fallback.NO_NETWORK, id="no-network"
+        ),
+        pytest.param(
+            HOTSPOT,
+            "not-connected\n",
+            Fallback.NOT_CONNECTED,
+            id="not-connected",
+        ),
+        pytest.param(HOTSPOT, None, None, id="by-hand"),
+        pytest.param(HOTSPOT, "bogus\n", None, id="unknown-reason"),
+        # Only a hotspot came up by itself; never a client network.
+        pytest.param(CLIENT, "no-network\n", None, id="client"),
+    ],
+)
+def test_e8_network_state_says_why_the_hotspot_came_up_by_itself(
+    pi, answers, text, fallback
+):
+    pi.nmcli = answers
+    if text is not None:
+        network.FALLBACK_FILE.write_text(text, encoding="utf-8")
+
+    assert network.read_state().fallback is fallback
+
+
+def test_e8_an_unreadable_fallback_file_is_no_fallback(pi):
+    pi.nmcli = HOTSPOT
+    network.FALLBACK_FILE.write_text("no-network\n", encoding="utf-8")
+    network.FALLBACK_FILE.chmod(0)
+
+    assert network.read_state().fallback is None
+
+
+def test_e8_network_state_without_the_password_when_asked(pi):
+    pi.nmcli = HOTSPOT
+
+    state = network.read_state(password=False)
+
+    assert state == NetworkState(
+        NetworkMode.HOTSPOT, "Zeitmaschine", "10.42.0.1"
+    )
+
+
+def test_e8_the_log_says_when_the_hotspot_came_up_by_itself(pi, caplog):
+    pi.nmcli = HOTSPOT
+    network.FALLBACK_FILE.write_text("not-connected\n", encoding="utf-8")
+
+    with caplog.at_level(logging.INFO):
+        system.linux_actions().network_state()
+
+    assert (
+        "WLAN: Hotspot, Zeitmaschine, 10.42.0.1,"
+        " automatisch: WLAN nicht erreichbar"
+    ) in caplog.text
 
 
 def test_e8_network_state_reads_nmcli_at_most_every_cache_s(pi, monkeypatch):

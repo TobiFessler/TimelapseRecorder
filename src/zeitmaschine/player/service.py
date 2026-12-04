@@ -101,9 +101,12 @@ class AimPicture:
 
 
 def network_line(state: NetworkState) -> str:
-    """The WLAN entry of the status line (E6)."""
+    """The WLAN entry of the status line (E6); the WLAN view says why a
+    hotspot came up by itself."""
+    automatic = " (automatisch)" if state.fallback else ""
     name = f" „{state.ssid}“" if state.ssid else ""
-    return f"WLAN: {state.mode.value}{name}, {state.address or UNKNOWN}"
+    address = state.address or UNKNOWN
+    return f"WLAN: {state.mode.value}{automatic}{name}, {address}"
 
 
 def wifi_payload(ssid: str, password: str) -> str:
@@ -131,7 +134,8 @@ def qr_code(caption: str, payload: str) -> QrCode:
 def wlan_page(state: NetworkState, name: str | None = None) -> WlanPage:
     """E8: mode, network name and the web interface's address, and a QR
     code to open it; in hotspot mode also the password and a QR code to
-    join the WLAN.
+    join the WLAN. A hotspot that came up by itself at boot says so, and
+    why, in the mode's line: a line more would cost the status one.
 
     name is the Pi's .local name (pi.network.local_name). The address
     line shows it, the same in both modes, so it is the one to remember;
@@ -144,10 +148,10 @@ def wlan_page(state: NetworkState, name: str | None = None) -> WlanPage:
     """
     address_url = web_url(state.address) if state.address else None
     name_url = web_url(name) if name else None
-    lines = [
-        f"Modus: {state.mode.value}",
-        f"Netzname: {state.ssid or UNKNOWN}",
-    ]
+    mode = state.mode.value
+    if state.fallback:
+        mode += f" (automatisch, {state.fallback.value})"
+    lines = [f"Modus: {mode}", f"Netzname: {state.ssid or UNKNOWN}"]
     codes = []
     web_target = None
     if state.mode is NetworkMode.HOTSPOT:

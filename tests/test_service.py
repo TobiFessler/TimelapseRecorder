@@ -14,7 +14,7 @@ from zeitmaschine.core.scenes.format import (
     SceneMeta,
     write_scene_meta,
 )
-from zeitmaschine.pi.network import NetworkMode, NetworkState
+from zeitmaschine.pi.network import Fallback, NetworkMode, NetworkState
 from zeitmaschine.player.service import (
     QR_QUIET_ZONE,
     Aim,
@@ -34,6 +34,13 @@ HOTSPOT = NetworkState(
     NetworkMode.HOTSPOT, "Zeitmaschine", "10.42.0.1", "geheim"
 )
 CLIENT = NetworkState(NetworkMode.CLIENT, "Atelier", "192.168.1.20")
+AUTOMATIC = NetworkState(
+    NetworkMode.HOTSPOT,
+    "Zeitmaschine",
+    "10.42.0.1",
+    "geheim",
+    Fallback.NO_NETWORK,
+)
 
 
 # --- WLAN (E8) -------------------------------------------------------------
@@ -78,6 +85,21 @@ def test_e8_the_web_interface_url_is_the_address_on_port_80():
                 ("Webinterface öffnen", "http://10.42.0.1/"),
             ),
             id="hotspot",
+        ),
+        pytest.param(
+            AUTOMATIC,
+            (
+                "Modus: Hotspot (automatisch, kein bekanntes WLAN gefunden)",
+                "Netzname: Zeitmaschine",
+                "Passwort: geheim",
+                "Adresse: http://zeitmaschine.local/",
+            ),
+            "oder http://10.42.0.1/",
+            (
+                ("WLAN verbinden", "WIFI:T:WPA;S:Zeitmaschine;P:geheim;;"),
+                ("Webinterface öffnen", "http://10.42.0.1/"),
+            ),
+            id="hotspot-automatic",
         ),
         pytest.param(
             CLIENT,
@@ -146,6 +168,11 @@ def test_e8_a_qr_code_has_dark_modules_inside_a_light_quiet_zone():
     [
         pytest.param(
             HOTSPOT, "WLAN: Hotspot „Zeitmaschine“, 10.42.0.1", id="hotspot"
+        ),
+        pytest.param(
+            AUTOMATIC,
+            "WLAN: Hotspot (automatisch) „Zeitmaschine“, 10.42.0.1",
+            id="hotspot-automatic",
         ),
         pytest.param(
             CLIENT, "WLAN: Client „Atelier“, 192.168.1.20", id="client"
