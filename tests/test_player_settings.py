@@ -26,6 +26,23 @@ def test_settings_survive_writing_and_reading(tmp_path):
     assert read_settings(tmp_path, PlayerSettings()) == settings
 
 
+def test_e6_the_service_ring_is_on_by_default():
+    assert PlayerSettings().service_ring
+    assert default_settings().service_ring
+
+
+def test_e6_a_service_ring_turned_off_survives_writing_and_reading(tmp_path):
+    write_settings(tmp_path, PlayerSettings(service_ring=False))
+
+    assert not read_settings(tmp_path, PlayerSettings()).service_ring
+
+
+def test_e6_a_file_from_before_the_service_ring_keeps_it_on(tmp_path):
+    (tmp_path / PLAYER_FILE).write_text('{"preview_s": 2}', encoding="utf-8")
+
+    assert read_settings(tmp_path, PlayerSettings()).service_ring
+
+
 def test_s6_a_title_card_held_until_a_press_survives_too(tmp_path):
     write_settings(tmp_path, PlayerSettings(preview_s=None))
 
@@ -70,6 +87,7 @@ def test_a_missing_key_keeps_the_default(tmp_path):
         ('{"overlay": []}', "overlay: expected an object"),
         ('{"overlay": {"colour": "red"}}', "overlay.colour: unknown key"),
         ('{"overlay": {"day": "sometimes"}}', "overlay.day: expected one of"),
+        ('{"service_ring": 1}', "service_ring: expected true or false"),
     ],
 )
 def test_a_bad_file_raises_naming_the_problem(tmp_path, text, names):

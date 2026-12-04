@@ -774,8 +774,9 @@ class Director:  # pylint: disable=too-many-instance-attributes
         return tuple(parts)
 
     def _opening_progress(self, now: float | None) -> float | None:
-        """E6: a hold shorter than SERVICE_PROGRESS_DELAY shows nothing."""
-        if self._service_hold_from is None:
+        """E6: a hold shorter than SERVICE_PROGRESS_DELAY shows nothing,
+        nor any hold with the ring turned off."""
+        if self._service_hold_from is None or not self._settings.service_ring:
             return None
         held = now - self._service_hold_from
         if held < SERVICE_PROGRESS_DELAY:
