@@ -68,7 +68,10 @@ through the service mode and the web interface.
 ## Service mode
 
 **Hold |◀ and ▶| together for 5 s.** After 1 s a ring appears with
-„Servicemodus – weiter halten“ (keep holding).
+„Servicemodus – weiter halten“ (keep holding). At a festival, turn the ring
+off in the web interface under System → Player, so visitors watching don't
+learn the way in: the menu then opens after the same 5 s, with nothing
+shown before.
 
 The top shows the status: version, scenes, free space, time, Wi-Fi and
 address, recorder and camera. Below is the menu:

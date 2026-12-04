@@ -32,7 +32,10 @@ Settings for player and recorder, if needed, are in
 message). Without the file, the defaults apply. What the overlay shows
 (title, icon, progress bar, day, hours, minutes) and how long the title
 card stands before each scene is set in the web interface under
-System → Player; that takes effect without a restart.
+System → Player; that takes effect without a restart. So is the ring
+that shows while |◀ and ▶| are held to open the service mode: turn it off
+at a festival, so visitors watching don't learn the way in; the menu
+still opens after the same 5 s.
 
 After changing `config.toml`:
 

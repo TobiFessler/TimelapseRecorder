@@ -308,7 +308,10 @@ einem Neustart die Uhrzeit nicht.
   Regeln S3 und Z9.
 - **E6** Servicemodus. Öffnen: |◀ und ▶| gemeinsam `SERVICE_HALTEN` lang
   halten; nach 1 s erscheint ein Fortschrittsring mit „Servicemodus – weiter
-  halten“, wer vorher loslässt, sieht nichts weiter. Oben steht immer eine
+  halten“, wer vorher loslässt, sieht nichts weiter. Der Ring lässt sich in
+  der Weboberfläche (System → Player) ausschalten, für Festivals, damit
+  Besucher den Weg nicht entdecken: Dann zeigt das Halten nichts, bis nach
+  derselben Zeit das Menü öffnet. Standard: an. Oben steht immer eine
   Statuszeile: Version, Szenenanzahl, freier Speicher, verlorene Frames,
   Uhrzeit (bestätigt/unbestätigt), WLAN-Modus und Adresse, Kamera (Zeit seit
   der letzten Aufnahme, letzter Fehler). Darunter ein Menü: Kamera ausrichten

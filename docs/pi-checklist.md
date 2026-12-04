@@ -104,6 +104,11 @@ allem: [README](../README.md) und [operations.md](operations.md).
 
 - [ ] Nach 1 s Halten erscheint der Ring „Servicemodus – weiter halten“;
       wer vorher loslässt, sieht nichts.
+- [ ] Ring aus (System → Player, „Ring beim Öffnen des Service-Modus
+      zeigen“ aus): Innerhalb von 2 s zeigt das Halten von |◀+▶| nichts,
+      kein Ring, kein Abdunkeln; nach 5 s öffnet das Menü wie sonst. Für
+      Festivals so lassen, wenn Besucher zusehen können; wieder an für
+      neue Betreuer.
 - [ ] Servicemodus zeigt Version, Szenen, freien Speicher, verlorene
       Frames, Uhrzeit (bestätigt/unbestätigt), WLAN-Modus und Adresse,
       Recorder und Kamera; alle Zeilen passen auf den Bildschirm.
