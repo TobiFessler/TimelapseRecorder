@@ -15,6 +15,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
+import { useKeyboardInset } from "@/shared/keyboard";
 import {
   CHOICES,
   type IntervalInput,
@@ -58,8 +59,11 @@ export function FormSheet({
   onSubmit: () => void;
   children: ReactNode;
 }) {
+  const keyboard = useKeyboardInset();
   function submit(event: FormEvent) {
     event.preventDefault();
+    // Sent once: a second tap or Enter while the first is under way.
+    if (busy) return;
     onSubmit();
   }
   return (
@@ -67,17 +71,42 @@ export function FormSheet({
       <SheetTrigger asChild>{trigger}</SheetTrigger>
       <SheetContent
         side="bottom"
-        // Scrolls when the form is taller than a phone's screen.
-        className="mx-auto max-h-[90dvh] max-w-xl overflow-y-auto rounded-t-xl pb-[env(safe-area-inset-bottom)]"
+        ref={keyboard}
+        // The sheet itself, not the first field: on a phone a focused field
+        // brings up the keyboard, which should wait for a tap. A screen
+        // reader still reads the sheet's title and description.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).focus();
+        }}
+        className="mx-auto max-w-xl rounded-t-xl outline-none"
+        // Above the keyboard and no taller than what it leaves; the safe
+        // area at the bottom is under the keyboard while that is up.
+        // Without the variables: the bottom, 90dvh, the safe area.
+        style={{
+          bottom: "var(--keyboard-inset, 0px)",
+          maxHeight: "min(90dvh, var(--visual-height, 100dvh) - 1rem)",
+          paddingBottom:
+            "max(0px, env(safe-area-inset-bottom) - var(--keyboard-inset, 0px))",
+        }}
       >
-        <form onSubmit={submit} noValidate>
-          <SheetHeader>
-            <SheetTitle>{title}</SheetTitle>
-            <SheetDescription>{description}</SheetDescription>
-          </SheetHeader>
-          <div className="space-y-4 px-4">{children}</div>
-          <SheetFooter>
-            <Button type="submit" variant={submitVariant} disabled={busy}>
+        <form
+          onSubmit={submit}
+          noValidate
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          {/* Only this part scrolls; the buttons stay in reach. */}
+          <div className="min-h-0 overflow-y-auto">
+            <SheetHeader>
+              <SheetTitle>{title}</SheetTitle>
+              <SheetDescription>{description}</SheetDescription>
+            </SheetHeader>
+            <div className="space-y-4 px-4">{children}</div>
+          </div>
+          <SheetFooter className="shrink-0">
+            {/* aria-disabled, not disabled: the button keeps the focus
+                while busy and after the server refused. */}
+            <Button type="submit" variant={submitVariant} aria-disabled={busy}>
               <SubmitIcon data-icon="inline-start" />
               {submitLabel}
             </Button>
@@ -126,7 +155,10 @@ export function TitleField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         maxLength={80}
+        // Not a credential, so iOS has less reason for its AutoFill bar.
+        name="scene-title"
         autoComplete="off"
+        enterKeyHint="done"
         required={required}
         aria-invalid={error !== undefined}
         aria-describedby={error === undefined ? undefined : `${id}-error`}
@@ -154,6 +186,8 @@ export function DescriptionField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         maxLength={DESCRIPTION_MAX}
+        name="scene-description"
+        autoComplete="off"
         aria-invalid={error !== undefined}
         aria-describedby={error === undefined ? undefined : `${id}-error`}
       />
@@ -231,7 +265,9 @@ export function IntervalField({
               onChange({ ...value, amount: event.target.value })
             }
             inputMode="decimal"
+            name="interval-amount"
             autoComplete="off"
+            enterKeyHint="done"
             className="font-mono"
             aria-label="Eigenes Intervall"
             aria-invalid={error !== undefined}

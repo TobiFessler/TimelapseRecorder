@@ -121,6 +121,17 @@ function buttons(): string[] {
     .map((button) => button.getAttribute("aria-label") ?? button.textContent!);
 }
 
+/**
+ * The open sheet holds the focus itself, not a field: on a phone a focused
+ * field would bring up the keyboard before anyone tapped it.
+ */
+function expectSheetFocused() {
+  const active = document.activeElement;
+  expect(active).not.toBeInstanceOf(HTMLInputElement);
+  expect(active).not.toBeInstanceOf(HTMLTextAreaElement);
+  expect(active).toBe(screen.getByRole("dialog"));
+}
+
 describe("recording card", () => {
   it("Läuft: scene, live since, frames and interval; pause and end", async () => {
     renderCard();
@@ -203,6 +214,7 @@ describe("recording card", () => {
     );
 
     expect(screen.getByRole("dialog").textContent).toContain("Bisher 30 s.");
+    expectSheetFocused();
   });
 });
 
@@ -213,6 +225,12 @@ describe("ending a recording", () => {
     await page.user.click(screen.getByRole("button", { name: "Beenden" }));
     return page;
   }
+
+  it("opens with the focus on the sheet, not in the title", async () => {
+    await openSheet();
+
+    expectSheetFocused();
+  });
 
   it("asks first, with what was recorded and the fields filled in", async () => {
     const { sent } = await openSheet();
@@ -463,6 +481,12 @@ describe("a new recording", () => {
     await waitFor(() => expect(sent()).toHaveLength(1));
     return sent()[0].json();
   }
+
+  it("opens with the focus on the sheet, not in a field", async () => {
+    await openSheet();
+
+    expectSheetFocused();
+  });
 
   it("sends title, description and the chosen chip's interval", async () => {
     const { user, sent, path } = await openSheet();
