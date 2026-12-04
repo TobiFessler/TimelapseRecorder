@@ -115,6 +115,9 @@ key-mgmt=wpa-psk
 proto=rsn;
 pairwise=ccmp;
 group=ccmp;
+# PMF off: with the default, iPhones and Macs fail to join the access point
+# of the Pi 3's BCM43430 (brcmfmac); nm-settings-nmcli(5): 1 is disable.
+pmf=1
 psk=$2
 
 [ipv4]
