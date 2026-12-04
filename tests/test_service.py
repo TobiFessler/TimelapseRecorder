@@ -1,5 +1,6 @@
 """The service mode's content off the render loop (step 5.2, 5.3): E6, E8."""
 
+import json
 import logging
 import os
 from datetime import date, datetime
@@ -18,6 +19,7 @@ from zeitmaschine.pi.network import Fallback, NetworkMode, NetworkState
 from zeitmaschine.player.service import (
     QR_QUIET_ZONE,
     Aim,
+    UpdateStatus,
     aim_text,
     clock_line,
     live_title,
@@ -224,8 +226,16 @@ def test_e6_status_line_shows_the_time_and_whether_it_is_confirmed(
     assert clock_line(datetime(2026, 12, 4, 9, 5), confirmed) == line
 
 
+BOOT = "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
+
+
+def written(fields, age_s=10.0, this_boot=True):
+    """An update status as read_update_status would give it."""
+    return UpdateStatus(fields, 1000.0, age_s, this_boot)
+
+
 @pytest.mark.parametrize(
-    "status, line",
+    "fields, line",
     [
         pytest.param(
             {"state": "running", "step": "fetch"},
@@ -268,55 +278,144 @@ def test_e6_status_line_shows_the_time_and_whether_it_is_confirmed(
             id="dirty",
         ),
         pytest.param(
-            {"state": "refused", "code": "fetch", "reason": "no host"},
-            "Update fehlgeschlagen, kein Internet? (no host)",
+            {"state": "refused", "code": "fetch", "reason": "could not …"},
+            "Update fehlgeschlagen: kein Internet (Hotspot?)",
             id="no-internet",
         ),
         pytest.param(
-            {"state": "refused", "code": "lost", "reason": "commit c"},
-            "Update abgelehnt: commit c",
-            id="refused-otherwise",
+            {"state": "refused", "code": "lost", "reason": "commit c …"},
+            "Update abgelehnt: Commit nur auf dem Pi",
+            id="lost",
+        ),
+        pytest.param(
+            {"state": "refused", "code": "newer", "reason": "x" * 80},
+            f"Update abgelehnt: {'x' * 49}…",
+            id="code-of-a-newer-zm",
         ),
         pytest.param(
             {
                 "state": "failed",
+                "code": "player",
                 "reason": "no heartbeat",
                 "commit": "aaaaaaa",
                 "back": "yes",
             },
-            "Update fehlgeschlagen, zurück auf aaaaaaa: no heartbeat",
+            "Update fehlgeschlagen (neuer Player lief nicht), zurück auf"
+            " aaaaaaa",
             id="rolled-back",
+        ),
+        pytest.param(
+            {"state": "failed", "code": "pip", "back": "unchanged"},
+            "Update fehlgeschlagen (pip-Installation), nichts geändert",
+            id="nothing-changed",
         ),
         pytest.param(
             {
                 "state": "failed",
-                "reason": "no heartbeat",
+                "code": "start",
                 "commit": "aaaaaaa",
                 "back": "no",
                 "failed": "a service did not start",
             },
-            "Update fehlgeschlagen: no heartbeat; zurück auf aaaaaaa ging"
-            " auch nicht: a service did not start",
+            "Update fehlgeschlagen (Dienste starteten nicht), Zurückgehen"
+            " auch: ./zm logs",
             id="going-back-failed",
         ),
         pytest.param({"state": "newer"}, "", id="state-of-a-newer-zm"),
     ],
 )
-def test_the_status_line_says_how_zm_update_goes(status, line):
-    assert update_line(status, 10.0) == line
+def test_the_status_line_says_how_zm_update_goes(fields, line):
+    assert update_line(written(fields)) == line
 
 
 @pytest.mark.parametrize(
-    "status, age_s",
+    "update",
     [
-        pytest.param(None, None, id="no-update-yet"),
-        pytest.param(
-            {"state": "done", "commit": "b"}, 3601.0, id="an-hour-ago"
-        ),
+        pytest.param(None, id="no-update-yet"),
+        pytest.param(written({"state": "done"}, 3601.0), id="an-hour-ago"),
+        pytest.param(written({"state": "done"}, None), id="age-unknown"),
     ],
 )
-def test_no_update_line_without_a_recent_update(status, age_s):
-    assert update_line(status, age_s) == ""
+def test_no_update_line_without_a_recent_update(update):
+    assert update_line(update) == ""
+
+
+@pytest.mark.parametrize(
+    "state, uptime, line",
+    [
+        pytest.param(
+            "running",
+            60.0,
+            "Update abgebrochen, der Pi startete neu",
+            id="cut-off",
+        ),
+        pytest.param("running", 3700.0, "", id="cut-off-an-hour-into-boot"),
+        pytest.param("done", 60.0, "", id="done-before-the-reboot"),
+    ],
+)
+def test_an_update_status_from_an_earlier_boot(state, uptime, line):
+    """No clock survives a power cut: only a cut-off update is told."""
+    update = written({"state": state, "commit": "b"}, None, this_boot=False)
+
+    assert update_line(update, uptime) == line
+
+
+def write_status(directory, fields, mtime=1000.0):
+    """update-status.json with FIELDS, last written at MTIME."""
+    path = directory / "update-status.json"
+    path.write_text(json.dumps(fields))
+    os.utime(path, (mtime, mtime))
+
+
+@pytest.mark.parametrize(
+    "fields, boot, uptime, now, age_s, this_boot",
+    [
+        pytest.param(
+            {"boot": BOOT, "uptime": "100.00"},
+            BOOT,
+            160.0,
+            9e9,  # the wall clock jumped: the uptime counts
+            60.0,
+            True,
+            id="by-uptime",
+        ),
+        pytest.param(
+            {"boot": "another boot", "uptime": "100.00"},
+            BOOT,
+            160.0,
+            1060.0,
+            None,
+            False,
+            id="earlier-boot",
+        ),
+        pytest.param({}, None, None, 1060.0, 60.0, True, id="by-mtime"),
+        pytest.param({}, None, None, 900.0, None, True, id="clock-set-back"),
+    ],
+)
+def test_reading_the_update_status_ages_it_by_this_boots_clock(
+    tmp_path, fields, boot, uptime, now, age_s, this_boot
+):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    write_status(tmp_path, {"state": "done"} | fields)
+
+    update = read_update_status(tmp_path, boot, uptime, now)
+
+    assert (update.age_s, update.this_boot) == (age_s, this_boot)
+
+
+@pytest.mark.parametrize(
+    "fields, age_s, opens",
+    [
+        pytest.param({"state": "done"}, 60.0, True, id="done"),
+        pytest.param({"state": "failed"}, 60.0, True, id="failed"),
+        pytest.param({"state": "running"}, 60.0, False, id="running"),
+        pytest.param({"state": "done"}, 901.0, False, id="too-old"),
+        pytest.param({"state": "done", "by": None}, 60.0, False, id="by-hand"),
+    ],
+)
+def test_an_outcome_of_the_service_modes_update_opens_it(fields, age_s, opens):
+    update = written({"by": "service-mode"} | fields, age_s)
+
+    assert update.outcome_to_open() is opens
 
 
 @pytest.mark.parametrize(
@@ -325,9 +424,7 @@ def test_no_update_line_without_a_recent_update(status, age_s):
 def test_an_unreadable_update_status_is_none(tmp_path, text):
     (tmp_path / "update-status.json").write_text(text)
 
-    status, _mtime = read_update_status(tmp_path)
-
-    assert status is None
+    assert read_update_status(tmp_path) is None
 
 
 @pytest.mark.parametrize(

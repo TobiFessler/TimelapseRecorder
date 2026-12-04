@@ -339,6 +339,31 @@ def test_update_queues_its_unit_without_waiting_or_a_password_prompt(pi):
     ]
 
 
+@pytest.mark.parametrize(
+    "state, running",
+    [
+        ("activating", True),  # a oneshot unit while it runs
+        ("inactive", False),
+        ("failed", False),
+    ],
+)
+def test_update_running_asks_systemd_for_the_units_state(pi, state, running):
+    pi.systemctl = done(stdout=state + "\n")
+
+    assert system.linux_actions().update_running() is running
+
+    assert pi.started == [
+        [
+            "systemctl",
+            "show",
+            "-p",
+            "ActiveState",
+            "--value",
+            "zeitmaschine-update.service",
+        ]
+    ]
+
+
 def test_an_update_systemd_refuses_returns_false(pi):
     pi.systemctl = done(code=5, stderr="Unit not found")
 

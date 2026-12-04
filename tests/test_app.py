@@ -37,6 +37,7 @@ from zeitmaschine.core.scenes.format import (
     PREVIEW_REQUEST_FILE,
     SCENES_DIR,
     STATUS_FILE,
+    UPDATE_SHOWN_FILE,
     UPDATE_STATUS_FILE,
     FrameEntry,
     SceneMeta,
@@ -256,6 +257,7 @@ def fixture_make_player(data_dir, calls, threads):
             )(),
             new_wlan_password=recorded("password"),
             start_update=recorded("update"),
+            update_running=lambda: False,
             network_state=NetworkState,
         )
         player = Player(
@@ -754,6 +756,106 @@ def test_another_action_of_this_session_comes_before_the_update(
         lambda lines: last_action(lines)
         == "Letzte Aktion: Hotspot einschalten erledigt",
     )
+
+
+def confirm_later(entry):
+    """confirm_script(entry), with presses that change nothing first,
+    so the service status, update included, is read before Ja."""
+    presses = [Button.BACK] * 30 + [Button.FORWARD] * entry
+    return press_script([*presses, Button.PLAY, Button.FORWARD, Button.PLAY])
+
+
+@pytest.mark.parametrize(
+    ("entry", "name", "label"),
+    [
+        pytest.param(REBOOT, "reboot", "Pi neu starten", id="reboot"),
+        pytest.param(SHUTDOWN, "shutdown", "Herunterfahren", id="shutdown"),
+        pytest.param(DESKTOP, "desktop", "Desktop", id="desktop"),
+    ],
+)
+def test_nothing_cuts_off_a_running_update(
+    make_player, calls, fast_upkeep, entry, name, label
+):  # pylint: disable=unused-argument,too-many-arguments
+    # pylint: disable=too-many-positional-arguments
+    player = make_player(
+        ScriptedSource(confirm_later(entry)), update_running=lambda: True
+    )
+    service_lines(player)
+
+    lines = service_lines(player, last_action)
+    play_on(player, 30)
+
+    assert last_action(lines) == (
+        f"Letzte Aktion: Update läuft, „{label}“ erst danach"
+    )
+    assert name not in calls
+    assert not player.done
+
+
+def test_a_second_update_while_one_runs_shows_the_running_ones_progress(
+    make_player, data_dir, calls, fast_upkeep
+):  # pylint: disable=unused-argument
+    running = {"state": "running", "step": "install", "commit": "bbbbbbb"}
+    write_update_status(data_dir, running, age_s=120.0)
+    player = make_player(
+        ScriptedSource(confirm_later(UPDATE)), update_running=lambda: True
+    )
+    service_lines(player)
+
+    for _ in range(80):
+        lines = service_lines(player)
+    play_on(player, 30)
+
+    assert last_action(lines) == "Letzte Aktion: Update: installiert bbbbbbb …"
+    assert "update" not in calls
+
+
+DONE_BY_MENU = {
+    "state": "done",
+    "commit": "bbbbbbb",
+    "install": "no",
+    "by": "service-mode",
+}
+
+
+def test_the_restarted_player_opens_the_service_mode_for_the_outcome(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    """The update restarted the player into playback: whoever pressed
+    Update sees how it went, once."""
+    write_update_status(data_dir, DONE_BY_MENU, age_s=20.0)
+    player = make_player(ScriptedSource({}))
+
+    lines = service_lines(player, last_action)
+
+    assert last_action(lines) == "Letzte Aktion: Update: jetzt auf bbbbbbb"
+    assert (data_dir / UPDATE_SHOWN_FILE).exists()
+
+
+@pytest.mark.parametrize(
+    ("fields", "age_s", "shown"),
+    [
+        pytest.param(DONE_BY_MENU, 20.0, True, id="shown-before-a-restart"),
+        pytest.param(
+            DONE_BY_MENU | {"by": None}, 20.0, False, id="update-by-hand"
+        ),
+        pytest.param(DONE_BY_MENU, 1000.0, False, id="older-than-15-min"),
+    ],
+)
+def test_the_service_mode_opens_for_an_outcome_only_once(
+    make_player, data_dir, fast_upkeep, fields, age_s, shown
+):  # pylint: disable=unused-argument,too-many-arguments
+    # pylint: disable=too-many-positional-arguments
+    write_update_status(data_dir, fields, age_s=age_s)
+    if shown:
+        first = make_player(ScriptedSource({}))
+        wait_until(lambda: first.step().view.service is not None)
+        first.close()
+    player = make_player(ScriptedSource({}))
+
+    for _ in range(60):
+        assert player.step().view.service is None
+        time.sleep(0.01)
 
 
 def test_e8_an_action_confirmed_again_while_it_runs_is_not_queued_again(

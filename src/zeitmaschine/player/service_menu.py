@@ -72,7 +72,10 @@ MENU = (
     Entry(
         "Update",
         action=ServiceAction.UPDATE,
-        question="Wirklich auf den neuesten Stand updaten?",
+        question=(
+            "Wirklich auf den neuesten Stand updaten? Die Aufnahme pausiert"
+            " kurz."
+        ),
     ),
     Entry(
         "Pi neu starten",

@@ -35,6 +35,7 @@ from zeitmaschine.core.scenes.format import (
     DEFAULT_INTERVAL_S,
     HEARTBEAT_FILE,
     STATUS_FILE,
+    UPDATE_SHOWN_FILE,
     Crop,
     capture_interval,
 )
@@ -48,7 +49,9 @@ from zeitmaschine.player.service import (
     UNKNOWN,
     Aim,
     AimPicture,
+    UpdateStatus,
     WlanPage,
+    boot_id,
     clock_line,
     gigabytes,
     live_title,
@@ -58,6 +61,7 @@ from zeitmaschine.player.service import (
     scene_titles,
     status_clock_confirmed,
     update_line,
+    uptime_s,
     wlan_page,
 )
 from zeitmaschine.player.service_menu import ACTION_LABELS, ServiceAction
@@ -212,8 +216,19 @@ class Player:  # pylint: disable=too-many-instance-attributes
         self._actions_pending: set[ServiceAction] = set()
         # The session and outcome of the last one, swapped whole; for an
         # update it started also when, as zm update's own state from then
-        # on says more.
+        # on says more. The render loop writes it too, for an action it
+        # refuses while the update runs.
         self._last_action: tuple[int, str, float | None] | None = None
+        # zm update's status as the background thread last read it, and
+        # whether the update unit runs (read while the service mode is
+        # open, set at once when it starts here).
+        self._boot = boot_id()
+        self._update: UpdateStatus | None = None
+        self._update_running = False
+        # The outcome the service mode last opened for, kept across a
+        # restart, which every update makes; set: open it now.
+        self._update_shown = self._read_update_shown()
+        self._open_for_update = threading.Event()
         # Background thread only.
         self._aim = Aim(config.data_dir, decode)
         self._network: NetworkState | None = None
@@ -265,6 +280,10 @@ class Player:  # pylint: disable=too-many-instance-attributes
         self._director.set_hotspot_on(
             network is not None and network.mode is NetworkMode.HOTSPOT
         )
+        self._director.set_update_running(self._update_running)
+        if self._open_for_update.is_set():
+            self._open_for_update.clear()
+            self._director.open_service()
         view = self._director.view(t)
         self._note_service(view)
         requests = self._director.take_actions()
@@ -361,6 +380,8 @@ class Player:  # pylint: disable=too-many-instance-attributes
         if self._source.desktop_requested:
             return self._actions.switch_to_desktop  # E7: Esc
         for request in requests:
+            if self._refused_while_updating(request):
+                continue
             if request is ServiceAction.DESKTOP:
                 return self._actions.switch_to_desktop  # E7
             if request is ServiceAction.SHUTDOWN:
@@ -377,6 +398,31 @@ class Player:  # pylint: disable=too-many-instance-attributes
                     self._actions_pending.add(request)
                     self._action_jobs.put((request, self._session))
         return None
+
+    def _refused_while_updating(self, request: ServiceAction) -> bool:
+        """While zm update runs, no reboot, shutdown or desktop cuts it
+        off, and no second update starts; the status line says so."""
+        if not self._update_running or request not in (
+            ServiceAction.REBOOT,
+            ServiceAction.SHUTDOWN,
+            ServiceAction.DESKTOP,
+            ServiceAction.UPDATE,
+        ):
+            return False
+        if request is ServiceAction.UPDATE:
+            # From any time on: the progress of the one that runs shows.
+            self._last_action = (self._session, "Update läuft", 0.0)
+        else:
+            what = ACTION_LABELS[request]
+            self._last_action = (
+                self._session,
+                f"Update läuft, „{what}“ erst danach",
+                None,
+            )
+        logger.info("%s refused while the update runs", request.name)
+        self._refresh_now.set()
+        self._wake.set()
+        return True
 
     # Background thread
 
@@ -396,6 +442,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
             try:
                 self._run_jobs()
                 self._aim_picture = self._aim.update()
+                self._check_update()
                 if self._refresh_now.is_set():
                     self._refresh_now.clear()
                     next_refresh = now
@@ -443,8 +490,35 @@ class Player:  # pylint: disable=too-many-instance-attributes
             else:
                 self._aim.stop()
 
+    def _check_update(self) -> None:
+        """Read zm update's status; ask to open the service mode for an
+        outcome of an update it started, once (UpdateStatus)."""
+        update = read_update_status(self._data_dir, self._boot, uptime_s())
+        self._update = update
+        if update is None or not update.outcome_to_open():
+            return
+        if update.key == self._update_shown:
+            return
+        self._update_shown = update.key
+        try:
+            (self._data_dir / UPDATE_SHOWN_FILE).write_text(
+                update.key + "\n", encoding="utf-8"
+            )
+        except OSError as error:
+            logger.warning("update outcome shown: %s", error)
+        logger.info("opening the service mode for the update's outcome")
+        self._open_for_update.set()
+
+    def _read_update_shown(self) -> str | None:
+        try:
+            path = self._data_dir / UPDATE_SHOWN_FILE
+            return path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+
     def _refresh_service(self) -> None:
         session = self._session
+        self._update_running = self._actions.update_running()
         network = self._actions.network_state()
         if network != self._network:
             self._network = network
@@ -508,6 +582,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         if not worked:
             return "Update fehlgeschlagen", None
         logger.info("update to origin's main started from the service mode")
+        self._update_running = True
         return "Update gestartet", since
 
     def _new_live_scene(self) -> str:
@@ -592,15 +667,18 @@ class Player:  # pylint: disable=too-many-instance-attributes
         """The outcome of this session's last action; zm update's state
         instead once the update this session started wrote one, or when
         the session has none (after the restart an update makes)."""
-        last = self._last_action
-        status, mtime = read_update_status(self._data_dir)
-        age_s = None if mtime is None else time.time() - mtime
+        last, update = self._last_action, self._update
+        line = update_line(update, uptime_s())
         if last is None or last[0] != session:
-            return update_line(status, age_s)
+            return line
         _, outcome, since = last
         # A whole second earlier, for file systems that keep only those.
-        if since is not None and mtime is not None and mtime >= since - 1:
-            return update_line(status, age_s) or outcome
+        if (
+            since is not None
+            and update is not None
+            and update.mtime >= since - 1
+        ):
+            return line or outcome
         return outcome
 
     def _status_age_s(self) -> float | None:

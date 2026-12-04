@@ -376,9 +376,15 @@ def status_clock_confirmed(
 
 
 # How long the service screen shows zm update's last state. An update
-# takes minutes, on a Pi 3 more; an older state is history, or from a zm
-# cut off halfway, whose "running" would stay forever.
+# takes minutes, on a Pi 3 more; an older state is history.
 UPDATE_SHOWN_S = 3600.0
+# An outcome of an update the service mode started, this young, opens the
+# service mode once, so whoever pressed Update sees how it went: the
+# player restarts on the way and comes back in playback.
+UPDATE_OPEN_S = 900.0
+# The kernel's, read by zm for update-status.json too.
+BOOT_ID_FILE = Path("/proc/sys/kernel/random/boot_id")
+UPTIME_FILE = Path("/proc/uptime")
 
 _UPDATE_STEPS = {
     "fetch": "lädt den neuesten Stand …",
@@ -386,68 +392,185 @@ _UPDATE_STEPS = {
     "restart": "startet neu mit {commit} …",
     "check": "prüft {commit} …",
 }
+_UPDATE_OUTCOMES = ("current", "done", "refused", "failed")
+# zm update's codes (zm, refuse_update and fail_update), in short German;
+# the reason zm gives is English and long, shown only for a code a newer
+# zm brings.
+_UPDATE_REFUSED = {
+    "dirty": "lokale Änderungen auf dem Pi",
+    "desktop": "Player läuft nicht",
+    "install": "erst ./zm install",
+    "lost": "Commit nur auf dem Pi",
+    "lock": "main ohne requirements.lock",
+    "git": "git-Fehler",
+}
+_UPDATE_FAILED = {
+    "pip": "pip-Installation",
+    "stop": "Dienste hielten nicht an",
+    "checkout": "git checkout",
+    "venv": "Umgebung nicht umgeschaltet",
+    "migrate": "Datenmigration",
+    "start": "Dienste starteten nicht",
+    "player": "neuer Player lief nicht",
+    "web": "Webinterface antwortete nicht",
+    "interrupted": "abgebrochen",
+}
+_REASON_CHARS = 50
+
+
+@dataclass(frozen=True)
+class UpdateStatus:
+    """update-status.json as the player reads it.
+
+    fields is the JSON object zm update wrote (zm, report_update); mtime
+    names this version of it; age_s is how long ago it was written, None
+    where that cannot be told; this_boot is False for a file from a boot
+    before this one. The Pi has no clock that survives a power cut, so
+    within a boot the age comes from the uptime zm wrote, across boots
+    there is none.
+    """
+
+    fields: dict[str, Any]
+    mtime: float
+    age_s: float | None
+    this_boot: bool
+
+    @property
+    def key(self) -> str:
+        """Tells one written status from the next."""
+        return f"{self.fields.get('boot')}:{self.mtime!r}"
+
+    def outcome_to_open(self) -> bool:
+        """Whether this is how an update the service mode started came
+        out, young enough to open the service mode for (UPDATE_OPEN_S)."""
+        return (
+            self.this_boot
+            and self.fields.get("by") == "service-mode"
+            and self.fields.get("state") in _UPDATE_OUTCOMES
+            and self.age_s is not None
+            and self.age_s <= UPDATE_OPEN_S
+        )
+
+
+def _read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        return None
+
+
+def boot_id() -> str | None:
+    """This boot's id, None where there is none (the Mac)."""
+    return _read_text(BOOT_ID_FILE) or None
+
+
+def uptime_s() -> float | None:
+    """Seconds since this boot, None where unknown."""
+    return _seconds((_read_text(UPTIME_FILE) or "").partition(" ")[0])
+
+
+def _seconds(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def read_update_status(
     data_dir: Path,
-) -> tuple[dict[str, Any] | None, float | None]:
-    """update-status.json, which zm update rewrites at each step, and its
-    mtime (epoch seconds); None for what is missing or unreadable."""
+    boot: str | None = None,
+    uptime: float | None = None,
+    now: float | None = None,
+) -> UpdateStatus | None:
+    """update-status.json, which zm update rewrites at each step; None if
+    it is missing or unreadable. boot and uptime are this boot's id and
+    seconds since it (boot_id(), uptime_s()); now is time.time()."""
     path = data_dir / UPDATE_STATUS_FILE
     try:
         mtime = path.stat().st_mtime
-        status = json.loads(path.read_text(encoding="utf-8"))
+        fields = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None, None
-    return (status if isinstance(status, dict) else None), mtime
+        return None
+    if not isinstance(fields, dict):
+        return None
+    written_in = fields.get("boot") or None
+    if boot is not None and written_in is not None and written_in != boot:
+        return UpdateStatus(fields, mtime, None, this_boot=False)
+    written_at = _seconds(fields.get("uptime"))
+    if boot is not None and uptime is not None and written_at is not None:
+        age_s = uptime - written_at
+    else:
+        age_s = (time.time() if now is None else now) - mtime
+    # A clock set back after the file was written tells nothing.
+    return UpdateStatus(fields, mtime, age_s if age_s >= 0 else None, True)
 
 
-def update_line(status: dict[str, Any] | None, age_s: float | None) -> str:
+def update_line(
+    update: UpdateStatus | None, uptime: float | None = None
+) -> str:
     """zm update's state for the "Letzte Aktion" line, in German; empty if
     there is none or it is older than UPDATE_SHOWN_S.
 
-    status is update-status.json (zm, report_update): its state, and the
-    short commit reached, or gone back to after a failure.
+    One from an earlier boot shows only if it was still running: it was
+    cut off, by a power cut or a reboot, and only while this boot is
+    younger than UPDATE_SHOWN_S (uptime, seconds since it).
     """
-    if status is None or age_s is None or age_s > UPDATE_SHOWN_S:
+    if update is None:
         return ""
-    if status.get("state") in ("refused", "failed"):
-        return _update_failure(status)
-    return _update_progress(status)
+    fields = update.fields
+    if not update.this_boot:
+        cut_off = fields.get("state") == "running"
+        young = uptime is None or uptime <= UPDATE_SHOWN_S
+        return (
+            "Update abgebrochen, der Pi startete neu"
+            if cut_off and young
+            else ""
+        )
+    if update.age_s is None or update.age_s > UPDATE_SHOWN_S:
+        return ""
+    if fields.get("state") in ("refused", "failed"):
+        return _update_failure(fields)
+    return _update_progress(fields)
 
 
-def _update_progress(status: dict[str, Any]) -> str:
-    state = status.get("state")
-    commit = str(status.get("commit") or UNKNOWN)
+def _update_progress(fields: dict[str, Any]) -> str:
+    state = fields.get("state")
+    commit = str(fields.get("commit") or UNKNOWN)
     if state == "running":
-        step = _UPDATE_STEPS.get(str(status.get("step")), "läuft …")
+        step = _UPDATE_STEPS.get(str(fields.get("step")), "läuft …")
         return f"Update: {step.format(commit=commit)}"
     if state == "current":
         return f"Update: schon auf dem neuesten Stand ({commit})"
     if state == "done":
         install = (
-            ", ./zm install nötig" if status.get("install") == "yes" else ""
+            ", ./zm install nötig" if fields.get("install") == "yes" else ""
         )
         return f"Update: jetzt auf {commit}{install}"
     return ""
 
 
-def _update_failure(status: dict[str, Any]) -> str:
-    commit = str(status.get("commit") or UNKNOWN)
-    reason = str(status.get("reason") or UNKNOWN)
-    if status.get("state") == "refused":
-        if status.get("code") == "dirty":
-            return "Update abgelehnt: lokale Änderungen auf dem Pi"
-        if status.get("code") == "fetch":
-            return f"Update fehlgeschlagen, kein Internet? ({reason})"
-        return f"Update abgelehnt: {reason}"
-    if status.get("back") == "yes":
-        return f"Update fehlgeschlagen, zurück auf {commit}: {reason}"
-    failed = str(status.get("failed") or UNKNOWN)
-    return (
-        f"Update fehlgeschlagen: {reason}; zurück auf {commit} ging auch"
-        f" nicht: {failed}"
-    )
+def _short_reason(fields: dict[str, Any]) -> str:
+    reason = str(fields.get("reason") or UNKNOWN)
+    if len(reason) <= _REASON_CHARS:
+        return reason
+    return reason[: _REASON_CHARS - 1].rstrip() + "…"
+
+
+def _update_failure(fields: dict[str, Any]) -> str:
+    code = fields.get("code")
+    if fields.get("state") == "refused":
+        if code == "fetch":
+            return "Update fehlgeschlagen: kein Internet (Hotspot?)"
+        what = _UPDATE_REFUSED.get(str(code)) or _short_reason(fields)
+        return f"Update abgelehnt: {what}"
+    what = _UPDATE_FAILED.get(str(code)) or _short_reason(fields)
+    commit = str(fields.get("commit") or UNKNOWN)
+    back = fields.get("back")
+    if back == "yes":
+        return f"Update fehlgeschlagen ({what}), zurück auf {commit}"
+    if back == "unchanged":
+        return f"Update fehlgeschlagen ({what}), nichts geändert"
+    return f"Update fehlgeschlagen ({what}), Zurückgehen auch: ./zm logs"
 
 
 def clock_line(now: datetime, confirmed: bool) -> str:
