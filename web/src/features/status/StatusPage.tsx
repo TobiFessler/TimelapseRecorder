@@ -8,6 +8,7 @@ import {
   useGetStatusQuery,
 } from "@/shared/api/generated";
 import {
+  PAUSED,
   forecastText,
   formatAge,
   formatFree,
@@ -87,6 +88,7 @@ export function StatusView({ status }: { status: Status }) {
  * page, next to the scenes they act on.
  */
 function RecorderRow({ recorder }: { recorder: RecorderStatus }) {
+  const label = recorderLabel(recorder);
   return (
     <Link
       to="/szenen"
@@ -95,10 +97,10 @@ function RecorderRow({ recorder }: { recorder: RecorderStatus }) {
       <span className="min-w-0 flex-1 space-y-1">
         <span className="flex flex-wrap items-center gap-2">
           <span className="font-heading text-base">Recorder</span>
-          <StateBadge label={recorderLabel(recorder)} />
+          <StateBadge label={label} />
         </span>
         <span className="block text-muted-foreground">
-          <CaptureText recorder={recorder} />
+          <CaptureText recorder={recorder} pausedShown={label === PAUSED} />
         </span>
       </span>
       <ChevronRight className="size-5 shrink-0 text-muted-foreground" />
@@ -106,12 +108,23 @@ function RecorderRow({ recorder }: { recorder: RecorderStatus }) {
   );
 }
 
-function CaptureText({ recorder }: { recorder: RecorderStatus }) {
+function CaptureText({
+  recorder,
+  pausedShown,
+}: {
+  recorder: RecorderStatus;
+  /** The badge already says Pausiert. */
+  pausedShown: boolean;
+}) {
   if (recorder.live_scene_id === null) return "keine Live-Szene";
-  if (recorder.last_capture_age_s === null) return "noch keine Aufnahme";
+  // Also while the recorder does not run or reports a problem: the scene
+  // itself says it is paused.
+  const paused = recorder.paused && !pausedShown ? "pausiert · " : "";
+  if (recorder.last_capture_age_s === null)
+    return `${paused}noch keine Aufnahme`;
   return (
     <>
-      letzte Aufnahme{" "}
+      {paused}letzte Aufnahme{" "}
       <span className="font-mono">
         {formatAge(recorder.last_capture_age_s)}
       </span>

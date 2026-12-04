@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import type { Status } from "@/shared/api/generated";
@@ -35,6 +35,8 @@ describe("status page", () => {
     [null, true, "Unbekannt"],
     // A newer recorder's state is shown as it is.
     ["warming_up", true, "warming_up"],
+    // The scene is resumed before the recorder's next step says so.
+    ["paused", true, "Nimmt auf"],
   ])("state %s, reporting %s shows %s", (state, reporting, text) => {
     renderView(makeStatus({ state, reporting }));
 
@@ -61,6 +63,32 @@ describe("status page", () => {
 
     expect(recorderRow().textContent).toContain(text);
   });
+
+  it.each([
+    // The scene is paused before the recorder's next step says so.
+    ["recording", true, "Pausiert", "letzte Aufnahme vor 12 s"],
+    ["paused", true, "Pausiert", "letzte Aufnahme vor 12 s"],
+    // Without the recorder the scene alone tells it.
+    [
+      "recording",
+      false,
+      "Recorder antwortet nicht",
+      "pausiert · letzte Aufnahme vor 12 s",
+    ],
+  ])(
+    "L10: paused, state %s, reporting %s: %s, %s",
+    (state, reporting, badge, text) => {
+      renderView(makeStatus({ state, reporting, paused: true }));
+
+      expect(
+        within(recorderRow()).getByText(badge, {
+          selector: "[data-slot=badge]",
+        }),
+      ).not.toBeNull();
+      expect(recorderRow().textContent).toContain(text);
+      expect(recorderRow().textContent).not.toContain(`pausiert · ${text}`);
+    },
+  );
 
   it("shows the forecast", () => {
     renderView(makeStatus());

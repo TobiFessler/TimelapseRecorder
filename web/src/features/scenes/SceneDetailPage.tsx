@@ -5,9 +5,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { type FieldErrors, submitted } from "@/features/recording/errors";
-import { TitleField } from "@/features/recording/fields";
+import { DescriptionField, TitleField } from "@/features/recording/fields";
 import {
   type SceneChange,
   type SceneSummary,
@@ -15,8 +14,6 @@ import {
   useListScenesQuery,
 } from "@/shared/api/generated";
 import { sceneFacts } from "./format";
-
-const DESCRIPTION_MAX = 300;
 
 export function SceneDetailPage() {
   const { id } = useParams();
@@ -68,7 +65,6 @@ function SceneForm({ scene }: { scene: SceneSummary }) {
   const [shown, setShown] = useState(!live.hidden);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [change, { isLoading }] = useChangeSceneMutation();
-  const descriptionId = useId();
   const switchId = useId();
 
   // Another phone changed the scene: fields not edited here follow it.
@@ -116,26 +112,11 @@ function SceneForm({ scene }: { scene: SceneSummary }) {
         </p>
       </header>
       <TitleField value={title} onChange={setTitle} error={errors.title} />
-      <div className="space-y-2">
-        <Label htmlFor={descriptionId}>Beschreibung</Label>
-        <Textarea
-          id={descriptionId}
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-          maxLength={DESCRIPTION_MAX}
-          aria-invalid={errors.description !== undefined}
-          aria-describedby={
-            errors.description === undefined
-              ? undefined
-              : `${descriptionId}-error`
-          }
-        />
-        {errors.description !== undefined && (
-          <p id={`${descriptionId}-error`} className="text-sm text-destructive">
-            {errors.description}
-          </p>
-        )}
-      </div>
+      <DescriptionField
+        value={description}
+        onChange={setDescription}
+        error={errors.description}
+      />
       {/* The whole row toggles: a 44 px target for the small switch. */}
       <Label
         htmlFor={switchId}

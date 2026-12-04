@@ -36,6 +36,15 @@ describe("scene format", () => {
     expect(formatSpan(seconds)).toBe(text);
   });
 
+  it.each([
+    [0, "1 Sekunde"],
+    [150, "3 Minuten"],
+    [86400, "24 Stunden"],
+    [3 * 86400, "3 Tagen"],
+  ])("L5: says %s s after seit like the display: %s", (seconds, text) => {
+    expect(formatSpan(seconds, true)).toBe(text);
+  });
+
   it("tells a scene recreated under the same id by its thumbnail URL", () => {
     const old = makeScene({ first_wall: "2026-11-01T08:00:00+01:00" });
     const recreated = makeScene({ first_wall: "2026-12-01T08:00:00+01:00" });

@@ -6,6 +6,7 @@ import {
   formatFree,
   formatTemperature,
   playerLabel,
+  recorderLabel,
   throttleNote,
   throttleWarning,
 } from "./format";
@@ -22,6 +23,24 @@ const NO_THROTTLE = {
 };
 
 describe("status formatting", () => {
+  it.each([
+    // Stopped while paused: the recorder's file still says paused.
+    ["paused", true],
+    ["paused", false],
+    ["recording", false],
+  ])(
+    "state %s, paused %s, no live scene reads Keine Aufnahme",
+    (state, paused) => {
+      const { recorder } = makeStatus({
+        state,
+        paused,
+        live_scene_id: null,
+        live_scene_title: null,
+      });
+      expect(recorderLabel(recorder).text).toBe("Keine Aufnahme");
+    },
+  );
+
   it.each([
     [0.4, "vor 0 s"],
     [12.9, "vor 12 s"],

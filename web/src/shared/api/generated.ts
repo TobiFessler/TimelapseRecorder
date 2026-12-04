@@ -211,6 +211,7 @@ export type Ending = {
   title?: string;
   description?: string | null;
   hidden?: boolean;
+  scene?: string | null;
 };
 export type SceneSummary = {
   /** The folder name (slug) */

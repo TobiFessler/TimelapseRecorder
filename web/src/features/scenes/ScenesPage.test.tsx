@@ -23,7 +23,7 @@ const SCENES = [
 function renderPage(scenes: SceneSummary[] = SCENES) {
   fakeServer((request) =>
     new URL(request.url).pathname === "/api/status"
-      ? json(makeStatus())
+      ? json(makeStatus({ live_scene_id: "live", live_scene_title: "Bühne" }))
       : json(scenes),
   );
   render(
@@ -40,16 +40,19 @@ function card(title: string) {
 }
 
 describe("scenes page", () => {
-  it("shows the recorder and its controls above the scenes", async () => {
+  it("L1: the recording card holds the live slot above the scenes", async () => {
     renderPage();
 
-    const start = await screen.findByRole("button", { name: "Neue Aufnahme" });
     await screen.findByText("Bühne");
+    const recording = screen.getByRole("region", { name: "Aufnahme" });
     const list = screen.getByRole("list");
     expect(
-      start.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+      recording.compareDocumentPosition(list) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getByText("Nimmt auf")).not.toBeNull();
+    expect(within(recording).queryByText("Bühne")).not.toBeNull();
+    // The card stands for the live scene: it has no row of its own.
+    expect(within(list).queryByText("Bühne")).toBeNull();
   });
 
   it("gives every scene a drag handle named after it, hidden ones too", async () => {
@@ -68,7 +71,12 @@ describe("scenes page", () => {
     renderPage();
 
     await screen.findByText("Bühne");
-    expect(within(card("Bühne")).queryAllByRole("button")).toEqual([]);
+    expect(
+      screen.queryByRole("button", { name: "„Bühne“ verschieben" }),
+    ).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: /verschieben$/ }),
+    ).toHaveLength(3);
   });
 
   it("keeps the handle out of the link to the scene", async () => {

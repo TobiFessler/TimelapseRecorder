@@ -7,8 +7,12 @@ export type Label = { text: string; tone: Tone };
 // The player writes its heartbeat every 5 s; a few missed ones mean it hangs.
 export const PLAYER_DEAD_S = 30;
 
+/** The live scene is paused (L10). */
+export const PAUSED: Label = { text: "Pausiert", tone: "warn" };
+
 const RECORDER_STATES: Record<string, Label> = {
   recording: { text: "Nimmt auf", tone: "ok" },
+  paused: PAUSED,
   no_live_scene: { text: "Keine Aufnahme", tone: "warn" },
   disk_low: { text: "Speicher voll", tone: "bad" },
   disk_error: { text: "Speicher unlesbar", tone: "bad" },
@@ -45,10 +49,24 @@ export function formatAge(seconds: number): string {
 }
 
 /** The recorder's state as a badge. */
-export function recorderLabel({ state, reporting }: RecorderStatus): Label {
+export function recorderLabel({
+  state,
+  reporting,
+  paused,
+  live_scene_id,
+}: RecorderStatus): Label {
   // A clean exit says so itself and then stops rewriting the file.
   if (state === "stopped") return RECORDER_STATES.stopped;
   if (!reporting) return { text: "Recorder antwortet nicht", tone: "bad" };
+  // The scene ended, paused or not; the recorder's file follows at its
+  // next step.
+  if (live_scene_id === null && (state === "paused" || state === "recording")) {
+    return RECORDER_STATES.no_live_scene;
+  }
+  // The scene says so at once; the recorder's file follows at its next step.
+  if (paused && state === "recording") return PAUSED;
+  // And after the resume, until the recorder's next step.
+  if (!paused && state === "paused") return RECORDER_STATES.recording;
   if (state === null) return { text: "Unbekannt", tone: "neutral" };
   // A state of a newer recorder is shown as it is.
   return RECORDER_STATES[state] ?? { text: state, tone: "neutral" };

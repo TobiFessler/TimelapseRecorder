@@ -7,17 +7,21 @@ import { type ReactNode, useEffect } from "react";
 import { Link } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { RecorderCard } from "@/features/recording/RecorderCard";
+import { RecordingCard } from "@/features/recording/RecordingCard";
 import { type SceneSummary, useListScenesQuery } from "@/shared/api/generated";
 import { PLUGINS, SENSORS } from "./dragging";
-import { dropMove, listSignature, sceneFacts, thumbUrl } from "./format";
+import { Thumb } from "./Thumb";
+import { dropMove, listSignature, sceneFacts } from "./format";
 import { useMoveScene } from "./useMoveScene";
 
-/** The recorder and its controls above the scenes they make. */
+/**
+ * The scenes in the display's order. The recording card holds the live
+ * slot at the top (L1): it stands for the live scene and its controls.
+ */
 export function ScenesPage() {
   return (
-    <div className="space-y-4">
-      <RecorderCard />
+    <div className="space-y-2">
+      <RecordingCard />
       <SceneList />
     </div>
   );
@@ -35,19 +39,21 @@ function SceneList() {
   if (scenes.length === 0) {
     return <p className="py-4 text-muted-foreground">Noch keine Szenen.</p>;
   }
+  // A live scene alone is all in the card above.
+  if (scenes.every((scene) => scene.live)) return null;
   return <SortableScenes scenes={scenes} />;
 }
 
 /**
- * The scenes in the order the display shows them, reordered by dragging a
- * card's handle. A drop sends the whole list, live and hidden scenes
- * included; the list shows the new order at once and the event stream
- * confirms it.
+ * The scenes after the live slot in the order the display shows them,
+ * reordered by dragging a card's handle. A drop sends the whole list, live
+ * and hidden scenes included; the list shows the new order at once and the
+ * event stream confirms it.
  */
 function SortableScenes({ scenes }: { scenes: SceneSummary[] }) {
   const { move, moving } = useMoveScene(scenes);
-  // L1: the live scene is first and not sortable, so the sortables count
-  // from the scene after it.
+  // L1: the live scene is first and not sortable; the recording card shows
+  // it, and the sortables count from the scene after it.
   const first = scenes[0].live ? 1 : 0;
 
   function drop({ canceled, operation: { source } }: DragEndEvent) {
@@ -61,11 +67,7 @@ function SortableScenes({ scenes }: { scenes: SceneSummary[] }) {
       <CancelOnChange signature={listSignature(scenes)} />
       <ul className="space-y-2">
         {scenes.map((scene, index) =>
-          scene.live ? (
-            <li key={scene.id}>
-              <SceneCard scene={scene} />
-            </li>
-          ) : (
+          scene.live ? null : (
             <SortableScene
               key={scene.id}
               scene={scene}
@@ -144,7 +146,7 @@ function SceneCard({
   handle,
 }: {
   scene: SceneSummary;
-  handle?: ReactNode;
+  handle: ReactNode;
 }) {
   return (
     <div className="flex items-center gap-2 rounded-xl bg-card p-2 ring-1 ring-foreground/10">
@@ -158,33 +160,14 @@ function SceneCard({
           <span className="block font-mono text-xs text-muted-foreground">
             {sceneFacts(scene)}
           </span>
-          {(scene.live || scene.hidden) && (
+          {scene.hidden && (
             <span className="flex gap-1">
-              {scene.live && <Badge>Live</Badge>}
-              {scene.hidden && <Badge variant="secondary">ausgeblendet</Badge>}
+              <Badge variant="secondary">ausgeblendet</Badge>
             </span>
           )}
         </span>
       </Link>
       {handle}
     </div>
-  );
-}
-
-function Thumb({ scene }: { scene: SceneSummary }) {
-  const box = cn(
-    "aspect-video w-28 shrink-0 rounded-md bg-muted object-cover",
-    scene.hidden && "opacity-50",
-  );
-  if (scene.thumb_index === null) return <span className={box} />;
-  return (
-    <img
-      src={thumbUrl(scene, scene.thumb_index, 160)}
-      srcSet={`${thumbUrl(scene, scene.thumb_index, 160)} 160w, ${thumbUrl(scene, scene.thumb_index, 320)} 320w`}
-      sizes="7rem"
-      loading="lazy"
-      alt=""
-      className={box}
-    />
   );
 }

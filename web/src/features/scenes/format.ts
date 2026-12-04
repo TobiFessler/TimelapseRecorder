@@ -5,26 +5,39 @@ const DAY_S = 86400;
 
 // As the display's preview card says it (view.py): the same scene reads
 // the same on the phone and on the screen.
-const UNITS: [below: number, unit: number, one: string, many: string][] = [
-  [2 * 60, 1, "Sekunde", "Sekunden"],
-  [2 * HOUR_S, 60, "Minute", "Minuten"],
-  [2 * DAY_S, HOUR_S, "Stunde", "Stunden"],
-  [Infinity, DAY_S, "Tag", "Tage"],
+const UNITS: [
+  below: number,
+  unit: number,
+  one: string,
+  many: string,
+  manyDative: string,
+][] = [
+  [2 * 60, 1, "Sekunde", "Sekunden", "Sekunden"],
+  [2 * HOUR_S, 60, "Minute", "Minuten", "Minuten"],
+  [2 * DAY_S, HOUR_S, "Stunde", "Stunden", "Stunden"],
+  [Infinity, DAY_S, "Tag", "Tage", "Tagen"],
 ];
 
 const NUMBER = new Intl.NumberFormat("de-DE");
 
-/** A recorded span, e.g. `7 Tage`; never zero. */
-export function formatSpan(seconds: number): string {
-  const [, unit, one, many] = UNITS.find(([below]) => seconds < below)!;
+/** A recorded span, e.g. `7 Tage`, or `7 Tagen` after `seit`; never zero. */
+export function formatSpan(seconds: number, dative = false): string {
+  const [, unit, one, many, manyDative] = UNITS.find(
+    ([below]) => seconds < below,
+  )!;
   const count = Math.max(1, Math.floor(seconds / unit + 0.5));
-  return `${count} ${count === 1 ? one : many}`;
+  if (count === 1) return `1 ${one}`;
+  return `${count} ${dative ? manyDative : many}`;
+}
+
+/** A number of frames, e.g. `12.400 Bilder`. */
+export function formatFrames(count: number): string {
+  return `${NUMBER.format(count)} ${count === 1 ? "Bild" : "Bilder"}`;
 }
 
 /** What a scene holds, e.g. `7 Tage · 12.400 Bilder`. */
 export function sceneFacts(scene: SceneSummary): string {
-  const count = scene.frame_count;
-  const frames = `${NUMBER.format(count)} ${count === 1 ? "Bild" : "Bilder"}`;
+  const frames = formatFrames(scene.frame_count);
   return scene.real_duration_s === null
     ? frames
     : `${formatSpan(scene.real_duration_s)} · ${frames}`;

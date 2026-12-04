@@ -5,14 +5,14 @@ export type IntervalInput = { amount: string; unit: Unit };
 
 const UNIT_S: Record<Unit, number> = { s: 1, min: 60 };
 
-// The README's table of typical intervals.
-export const PRESETS: IntervalInput[] = [
-  { amount: "10", unit: "s" },
-  { amount: "30", unit: "s" },
-  { amount: "60", unit: "s" },
-  { amount: "5", unit: "min" },
-  { amount: "30", unit: "min" },
-];
+// Typical intervals from the README's table, in seconds, for a tap; any
+// other is typed in.
+export const CHOICES = [10, 30, 60, 300];
+
+/** A chip's label, e.g. `30 s` or `1 min`. */
+export function choiceLabel(seconds: number): string {
+  return seconds < 60 ? `${seconds} s` : `${seconds / 60} min`;
+}
 
 /**
  * Seconds from the input; a decimal comma is fine. Anything else gives

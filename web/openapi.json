@@ -137,7 +137,7 @@
     "/api/recording/stop": {
       "post": {
         "summary": "Stop Recording",
-        "description": "End the live scene, with the fields sent; 409 if none is live.\n\nThe ended scene becomes the first one in the list (L11).",
+        "description": "End the live scene, with the fields sent; 409 if none is live.\n\nAlso 409, with nothing written, if body.scene is given and another\nscene is recording. The ended scene becomes the first one in the list\n(L11).",
         "operationId": "stop_recording",
         "requestBody": {
           "content": {
@@ -593,11 +593,22 @@
           "hidden": {
             "type": "boolean",
             "title": "Hidden"
+          },
+          "scene": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene"
           }
         },
         "type": "object",
         "title": "Ending",
-        "description": "How the ended scene is kept; a field left out stays as it is.\n\nChecked as a scene edit is. title and hidden have no usable default:\nnull is refused like any bad value, while leaving the field out keeps\nit."
+        "description": "How the ended scene is kept; a field left out stays as it is.\n\nChecked as a scene edit is. title and hidden have no usable default:\nnull is refused like any bad value, while leaving the field out keeps\nit. scene: the id of the scene the phone means to end; if another\none is recording by now, the stop is refused with 409."
       },
       "HTTPValidationError": {
         "properties": {

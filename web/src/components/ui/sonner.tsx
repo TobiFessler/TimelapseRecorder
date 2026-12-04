@@ -31,6 +31,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast: "cn-toast",
+          // A 44 px tap target; sonner's own is 24 px high.
+          actionButton: "min-h-11",
         },
       }}
       {...props}
