@@ -148,11 +148,14 @@ set. `./zm install` then stops and says what to do:
 reports „fehlgeschlagen“ (failed) and the Pi stays in client mode, also
 after a reboot.
 
-**QR codes:** on the hotspot, service mode → „WLAN“ shows two QR codes:
-„WLAN verbinden“ (scan with the phone camera, the phone joins the hotspot)
-and „Webinterface öffnen“. That one opens `http://10.42.0.1/`: the
-address needs no name lookup and always works on the hotspot. In client
-mode there are no QR codes.
+**QR codes:** service mode → „WLAN“ shows the QR code „Webinterface
+öffnen“ in both modes. In client mode it opens `http://<host name>.local/`,
+which stays right when the router hands out a new address; a phone that
+cannot resolve the name (some older Androids) uses the small IP address
+below the address line. On the hotspot it opens `http://10.42.0.1/`,
+which needs no name lookup and always works right after joining, and a
+second QR code „WLAN verbinden“ comes first (scan with the phone camera,
+the phone joins the hotspot).
 
 **No sign-in popup:** on the hotspot the Pi resolves every name to its
 own address. After joining, a phone checks whether there is internet; the
@@ -190,8 +193,8 @@ name. If it does not work (some Android phones in client mode), use the
 IP address: on the hotspot always `http://10.42.0.1/`, otherwise the one
 the router hands out. The service mode shows both under „WLAN“ (the name
 large, the IP address small below it), and so does the web interface
-under System. On the hotspot the service mode also shows the QR code
-„Webinterface öffnen“; it is described under „Wi-Fi and hotspot“.
+under System. The service mode also shows the QR code „Webinterface
+öffnen“; it is described under „Wi-Fi and hotspot“.
 
 **No login:** anyone on the same Wi-Fi can control everything, including
 stopping the recording and shutting down. On the hotspot only the Wi-Fi

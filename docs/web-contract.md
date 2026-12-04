@@ -14,8 +14,9 @@ hotspot and client mode: the host name's first label in lower case
 mDNS and, in hotspot mode, also answered by the DNS wildcard below. The
 service-mode WLAN view (E8) and the System page (`local_name` in
 `GET /api/system`) show it first and the IP address smaller as a fallback.
-The second QR code of the WLAN view encodes the IP address
-(`http://10.42.0.1/` in hotspot mode), which needs no name lookup.
+The WLAN view's QR code „Webinterface öffnen“ encodes the .local link in
+client mode (the IP address without a host name) and, in hotspot mode,
+the IP address `http://10.42.0.1/`, which needs no name lookup.
 
 ## Access
 

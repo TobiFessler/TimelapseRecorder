@@ -277,6 +277,12 @@ nichts auf; was Bilder braucht, steht in Teil B.
       (Adresse aus Servicemodus „WLAN“ oder System-Seite) öffnet die
       Statusseite, oben rechts „Verbunden“. iPhone: _offen_, Android:
       _offen_
+- [ ] Client-Modus, Servicemodus „WLAN“: ein QR-Code „Webinterface
+      öffnen“, darüber `Adresse: http://<Rechnername>.local/` und klein
+      `oder http://<IP>/`. Handykamera auf den QR-Code öffnet die
+      Statusseite. iPhone: _offen_, Android: _offen_. Ein Android, das
+      `.local` nicht auflöst, kommt über die kleine IP-Adresse hin
+      (welches Gerät, welche Android-Version: _offen_)
 - [ ] Hotspot: Handy per QR-Code „WLAN verbinden“ in den Hotspot, dann
       QR-Code „Webinterface öffnen“ oder `http://10.42.0.1/`: Statusseite.
       iPhone: _offen_, Android: _offen_

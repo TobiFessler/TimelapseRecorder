@@ -644,8 +644,11 @@ def fixture_drawn_codes(monkeypatch):
         pytest.param(HOTSPOT, 2, id="hotspot"),
         pytest.param(
             NetworkState(NetworkMode.CLIENT, "Atelier", "192.168.1.2"),
-            0,
+            1,
             id="client",
+        ),
+        pytest.param(
+            NetworkState(NetworkMode.CLIENT, "Atelier"), 0, id="client-no-ip"
         ),
         pytest.param(NetworkState(), 0, id="unknown"),
         pytest.param(None, 0, id="not-yet"),
@@ -686,18 +689,30 @@ LONGEST = NetworkState(
 LONGEST_PAGE = wlan_page(LONGEST, "zeitmaschine-festival.local")
 
 
+# Client mode: one code, the .local name's.
+CLIENT_PAGE = wlan_page(
+    NetworkState(NetworkMode.CLIENT, "Z" * 32, "192.168.100.100"),
+    "zeitmaschine-festival.local",
+)
+
+
+@pytest.mark.parametrize(
+    "page, codes",
+    [(LONGEST_PAGE, 2), (CLIENT_PAGE, 1)],
+    ids=["hotspot", "client"],
+)
 @pytest.mark.parametrize(
     "size", [(1080, 1920), (1920, 1080)], ids=["portrait", "landscape"]
 )
 def test_e8_qr_codes_and_captions_fit_the_screen_readable(
-    make_renderer, drawn_codes, size
+    make_renderer, drawn_codes, size, page, codes
 ):
     view = View(service=ServiceView(lines=MAX_STATUS, page=ServicePage.WLAN))
 
-    make_renderer(size=size).draw(view, None, None, wlan=LONGEST_PAGE)
+    make_renderer(size=size).draw(view, None, None, wlan=page)
 
     screen = pygame.Rect((0, 0), size)
-    assert len(drawn_codes) == 2
+    assert len(drawn_codes) == codes
     for modules, code, caption in drawn_codes:
         assert screen.contains(code) and screen.contains(caption)
         assert code.width % modules == 0

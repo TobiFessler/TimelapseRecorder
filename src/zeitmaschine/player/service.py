@@ -129,16 +129,18 @@ def qr_code(caption: str, payload: str) -> QrCode:
 
 
 def wlan_page(state: NetworkState, name: str | None = None) -> WlanPage:
-    """E8: mode, network name and the web interface's address; in hotspot
-    mode also the password and two QR codes, to join the WLAN and to open
-    the web interface.
+    """E8: mode, network name and the web interface's address, and a QR
+    code to open it; in hotspot mode also the password and a QR code to
+    join the WLAN.
 
     name is the Pi's .local name (pi.network.local_name). The address
     line shows it, the same in both modes, so it is the one to remember;
     the IP address stays as the note below, for a phone that cannot
-    resolve the name. The QR code opens the IP address: in hotspot mode
+    resolve the name. In hotspot mode the QR code opens the IP address:
     it is always 10.42.0.1 and needs no name lookup, so scanning works
-    even where mDNS does not; nobody reads a QR code anyway.
+    right after joining even where mDNS does not. In client mode it opens
+    the name, which survives a new address from the router; an older
+    Android that cannot resolve it has the IP address in the note.
     """
     address_url = web_url(state.address) if state.address else None
     name_url = web_url(name) if name else None
@@ -147,13 +149,17 @@ def wlan_page(state: NetworkState, name: str | None = None) -> WlanPage:
         f"Netzname: {state.ssid or UNKNOWN}",
     ]
     codes = []
+    web_target = None
     if state.mode is NetworkMode.HOTSPOT:
         lines.append(f"Passwort: {state.password or UNKNOWN}")
         if state.ssid and state.password:
             payload = wifi_payload(state.ssid, state.password)
             codes.append(qr_code("WLAN verbinden", payload))
-        if address_url:
-            codes.append(qr_code("Webinterface öffnen", address_url))
+        web_target = address_url
+    elif state.mode is NetworkMode.CLIENT:
+        web_target = name_url or address_url
+    if web_target:
+        codes.append(qr_code("Webinterface öffnen", web_target))
     lines.append(f"Adresse: {name_url or address_url or UNKNOWN}")
     note = f"oder {address_url}" if name_url and address_url else ""
     return WlanPage(tuple(lines), tuple(codes), note)

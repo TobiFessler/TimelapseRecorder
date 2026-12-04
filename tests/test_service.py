@@ -87,7 +87,7 @@ def test_e8_the_web_interface_url_is_the_address_on_port_80():
                 "Adresse: http://zeitmaschine.local/",
             ),
             "oder http://192.168.1.20/",
-            (),
+            (("Webinterface öffnen", "http://zeitmaschine.local/"),),
             id="client",
         ),
         pytest.param(
@@ -103,7 +103,7 @@ def test_e8_the_web_interface_url_is_the_address_on_port_80():
         ),
     ],
 )
-def test_e8_wlan_view_shows_qr_codes_only_in_hotspot_mode(
+def test_e8_wlan_view_shows_the_web_qr_code_and_in_hotspot_the_join_code(
     state, lines, note, codes
 ):
     page = wlan_page(state, "zeitmaschine.local")
@@ -117,7 +117,7 @@ def test_e8_wlan_view_shows_qr_codes_only_in_hotspot_mode(
     ("state", "address", "codes"),
     [
         pytest.param(HOTSPOT, "Adresse: http://10.42.0.1/", 2, id="hotspot"),
-        pytest.param(CLIENT, "Adresse: http://192.168.1.20/", 0, id="client"),
+        pytest.param(CLIENT, "Adresse: http://192.168.1.20/", 1, id="client"),
         pytest.param(NetworkState(), "Adresse: —", 0, id="unknown"),
     ],
 )
@@ -129,6 +129,8 @@ def test_e8_without_a_name_the_wlan_view_shows_the_ip_address(
     assert page.lines[-1] == address
     assert page.note == ""
     assert len(page.codes) == codes
+    if codes:
+        assert page.codes[-1].payload == address.removeprefix("Adresse: ")
 
 
 def test_e8_a_qr_code_has_dark_modules_inside_a_light_quiet_zone():
