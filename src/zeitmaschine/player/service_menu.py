@@ -26,6 +26,7 @@ class ServiceAction(enum.Enum):
     HOTSPOT_OFF = enum.auto()
     NEW_PASSWORD = enum.auto()
     NEW_LIVE_SCENE = enum.auto()
+    UPDATE = enum.auto()
     REBOOT = enum.auto()
     SHUTDOWN = enum.auto()
     DESKTOP = enum.auto()
@@ -67,6 +68,11 @@ MENU = (
         "Neue Live-Szene",
         action=ServiceAction.NEW_LIVE_SCENE,
         question="Wirklich neue Live-Szene starten?",
+    ),
+    Entry(
+        "Update",
+        action=ServiceAction.UPDATE,
+        question="Wirklich auf den neuesten Stand updaten?",
     ),
     Entry(
         "Pi neu starten",

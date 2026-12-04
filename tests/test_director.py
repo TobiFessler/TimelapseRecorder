@@ -78,6 +78,7 @@ MENU = (
     "Hotspot-WLAN-Passwort neu",
     "Tastentest",
     "Neue Live-Szene",
+    "Update",
     "Pi neu starten",
     "Herunterfahren",
     "Desktop",
@@ -95,6 +96,10 @@ ACTION_ENTRIES = {
     "Neue Live-Szene": (
         "Wirklich neue Live-Szene starten?",
         ServiceAction.NEW_LIVE_SCENE,
+    ),
+    "Update": (
+        "Wirklich auf den neuesten Stand updaten?",
+        ServiceAction.UPDATE,
     ),
     "Pi neu starten": ("Wirklich neu starten?", ServiceAction.REBOOT),
     "Herunterfahren": ("Wirklich herunterfahren?", ServiceAction.SHUTDOWN),

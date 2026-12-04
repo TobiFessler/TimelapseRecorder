@@ -37,6 +37,7 @@ from zeitmaschine.core.scenes.format import (
     PREVIEW_REQUEST_FILE,
     SCENES_DIR,
     STATUS_FILE,
+    UPDATE_STATUS_FILE,
     FrameEntry,
     SceneMeta,
     append_frame,
@@ -135,8 +136,8 @@ def open_service_script(at=0):
 
 
 # Menu entries by number (E6).
-AIM, WLAN, HOTSPOT, PASSWORD, KEY_TEST, NEW_LIVE, REBOOT, SHUTDOWN = range(8)
-DESKTOP = 8
+AIM, WLAN, HOTSPOT, PASSWORD, KEY_TEST, NEW_LIVE, UPDATE = range(7)
+REBOOT, SHUTDOWN, DESKTOP = range(7, 10)
 
 
 def press_script(presses):
@@ -254,6 +255,7 @@ def fixture_make_player(data_dir, calls, threads):
                 f"hotspot {'on' if on else 'off'}"
             )(),
             new_wlan_password=recorded("password"),
+            start_update=recorded("update"),
             network_state=NetworkState,
         )
         player = Player(
@@ -641,6 +643,117 @@ def test_e6_an_outcome_that_comes_after_the_service_mode_closed_never_shows(
     service_lines(player)
     for _ in range(30):
         assert not any("Aktion" in line for line in service_lines(player))
+
+
+def last_action(lines):
+    """The status line with the last action, or None."""
+    return next((l for l in lines if l.startswith("Letzte Aktion: ")), None)
+
+
+def write_update_status(data_dir, status, age_s=0.0):
+    """update-status.json as zm update writes it, age_s old."""
+    path = data_dir / UPDATE_STATUS_FILE
+    path.write_text(json.dumps(status) + "\n", encoding="utf-8")
+    then = time.time() - age_s
+    os.utime(path, (then, then))
+
+
+def test_update_ja_queues_the_update_in_the_action_thread(
+    make_player, calls, threads, fast_upkeep
+):  # pylint: disable=unused-argument
+    player = make_player(ScriptedSource(confirm_script(UPDATE)))
+
+    lines = service_lines(player, last_action)
+
+    assert last_action(lines) == "Letzte Aktion: Update gestartet"
+    assert calls == ["update"]
+    assert threads["update"] == "player-actions"
+    assert not player.done
+
+
+def test_an_update_systemd_refuses_says_so(make_player, fast_upkeep):
+    # pylint: disable=unused-argument
+    player = make_player(
+        ScriptedSource(confirm_script(UPDATE)), start_update=lambda: False
+    )
+
+    lines = service_lines(player, last_action)
+
+    assert last_action(lines) == "Letzte Aktion: Update fehlgeschlagen"
+
+
+def test_the_update_tells_its_progress_once_it_runs(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    def starts():
+        status = {"state": "running", "step": "install", "commit": "bbbbbbb"}
+        write_update_status(data_dir, status)
+        return True
+
+    player = make_player(
+        ScriptedSource(confirm_script(UPDATE)), start_update=starts
+    )
+
+    service_lines(
+        player,
+        lambda lines: last_action(lines)
+        == "Letzte Aktion: Update: installiert bbbbbbb …",
+    )
+
+
+def test_an_earlier_update_outcome_never_stands_for_the_one_just_started(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    done = {"state": "done", "commit": "aaaaaaa", "install": "no"}
+    write_update_status(data_dir, done, age_s=60.0)
+    player = make_player(ScriptedSource(confirm_script(UPDATE)))
+
+    service_lines(
+        player,
+        lambda lines: last_action(lines) == "Letzte Aktion: Update gestartet",
+    )
+    for _ in range(30):
+        assert last_action(service_lines(player)) == (
+            "Letzte Aktion: Update gestartet"
+        )
+
+
+def test_after_the_restart_the_service_mode_shows_the_update_outcome(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    """zm update restarts the player before it checks the new one: the
+    outcome comes to the new player, in a session that started nothing."""
+    done = {"state": "done", "commit": "bbbbbbb", "install": "no"}
+    write_update_status(data_dir, done, age_s=20.0)
+    player = make_player(ScriptedSource(open_service_script()))
+
+    lines = service_lines(player, last_action)
+
+    assert last_action(lines) == "Letzte Aktion: Update: jetzt auf bbbbbbb"
+
+
+def test_an_update_an_hour_ago_is_no_longer_shown(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    done = {"state": "done", "commit": "bbbbbbb", "install": "no"}
+    write_update_status(data_dir, done, age_s=3700.0)
+    player = make_player(ScriptedSource(open_service_script()))
+
+    assert last_action(service_lines(player)) is None
+
+
+def test_another_action_of_this_session_comes_before_the_update(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    running = {"state": "running", "step": "fetch"}
+    write_update_status(data_dir, running, age_s=5.0)
+    player = make_player(ScriptedSource(confirm_script(HOTSPOT)))
+
+    service_lines(
+        player,
+        lambda lines: last_action(lines)
+        == "Letzte Aktion: Hotspot einschalten erledigt",
+    )
 
 
 def test_e8_an_action_confirmed_again_while_it_runs_is_not_queued_again(

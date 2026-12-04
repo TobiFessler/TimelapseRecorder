@@ -1,10 +1,12 @@
 """What the service mode shows besides the menu, prepared off the render loop.
 
 The camera picture for aiming, the WLAN view with its QR codes, the title
-of a new live scene, the status lines, and their German texts (E6, E8).
+of a new live scene, the status lines with zm update's progress, and
+their German texts (E6, E8).
 The player's background thread makes these; the renderer only draws them.
 """
 
+import json
 import logging
 import re
 import time
@@ -23,6 +25,7 @@ from zeitmaschine.core.scenes.format import (
     SCENE_FILE,
     SCENES_DIR,
     STATUS_REWRITE_S,
+    UPDATE_STATUS_FILE,
     SceneError,
     read_scene_meta,
 )
@@ -369,6 +372,81 @@ def status_clock_confirmed(
         and status.get("clock_confirmed") is True
         and status_age_s is not None
         and status_age_s <= _STATUS_STALE_S
+    )
+
+
+# How long the service screen shows zm update's last state. An update
+# takes minutes, on a Pi 3 more; an older state is history, or from a zm
+# cut off halfway, whose "running" would stay forever.
+UPDATE_SHOWN_S = 3600.0
+
+_UPDATE_STEPS = {
+    "fetch": "lädt den neuesten Stand …",
+    "install": "installiert {commit} …",
+    "restart": "startet neu mit {commit} …",
+    "check": "prüft {commit} …",
+}
+
+
+def read_update_status(
+    data_dir: Path,
+) -> tuple[dict[str, Any] | None, float | None]:
+    """update-status.json, which zm update rewrites at each step, and its
+    mtime (epoch seconds); None for what is missing or unreadable."""
+    path = data_dir / UPDATE_STATUS_FILE
+    try:
+        mtime = path.stat().st_mtime
+        status = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, None
+    return (status if isinstance(status, dict) else None), mtime
+
+
+def update_line(status: dict[str, Any] | None, age_s: float | None) -> str:
+    """zm update's state for the "Letzte Aktion" line, in German; empty if
+    there is none or it is older than UPDATE_SHOWN_S.
+
+    status is update-status.json (zm, report_update): its state, and the
+    short commit reached, or gone back to after a failure.
+    """
+    if status is None or age_s is None or age_s > UPDATE_SHOWN_S:
+        return ""
+    if status.get("state") in ("refused", "failed"):
+        return _update_failure(status)
+    return _update_progress(status)
+
+
+def _update_progress(status: dict[str, Any]) -> str:
+    state = status.get("state")
+    commit = str(status.get("commit") or UNKNOWN)
+    if state == "running":
+        step = _UPDATE_STEPS.get(str(status.get("step")), "läuft …")
+        return f"Update: {step.format(commit=commit)}"
+    if state == "current":
+        return f"Update: schon auf dem neuesten Stand ({commit})"
+    if state == "done":
+        install = (
+            ", ./zm install nötig" if status.get("install") == "yes" else ""
+        )
+        return f"Update: jetzt auf {commit}{install}"
+    return ""
+
+
+def _update_failure(status: dict[str, Any]) -> str:
+    commit = str(status.get("commit") or UNKNOWN)
+    reason = str(status.get("reason") or UNKNOWN)
+    if status.get("state") == "refused":
+        if status.get("code") == "dirty":
+            return "Update abgelehnt: lokale Änderungen auf dem Pi"
+        if status.get("code") == "fetch":
+            return f"Update fehlgeschlagen, kein Internet? ({reason})"
+        return f"Update abgelehnt: {reason}"
+    if status.get("back") == "yes":
+        return f"Update fehlgeschlagen, zurück auf {commit}: {reason}"
+    failed = str(status.get("failed") or UNKNOWN)
+    return (
+        f"Update fehlgeschlagen: {reason}; zurück auf {commit} ging auch"
+        f" nicht: {failed}"
     )
 
 

@@ -23,8 +23,10 @@ from zeitmaschine.player.service import (
     live_title,
     network_line,
     qr_code,
+    read_update_status,
     scene_titles,
     status_clock_confirmed,
+    update_line,
     web_url,
     wifi_payload,
     wlan_page,
@@ -220,6 +222,112 @@ def test_e6_status_line_shows_the_time_and_whether_it_is_confirmed(
     confirmed, line
 ):
     assert clock_line(datetime(2026, 12, 4, 9, 5), confirmed) == line
+
+
+@pytest.mark.parametrize(
+    "status, line",
+    [
+        pytest.param(
+            {"state": "running", "step": "fetch"},
+            "Update: lädt den neuesten Stand …",
+            id="fetch",
+        ),
+        pytest.param(
+            {"state": "running", "step": "install", "commit": "bbbbbbb"},
+            "Update: installiert bbbbbbb …",
+            id="install",
+        ),
+        pytest.param(
+            {"state": "running", "step": "check", "commit": "bbbbbbb"},
+            "Update: prüft bbbbbbb …",
+            id="check",
+        ),
+        pytest.param(
+            {"state": "running", "step": "newer"},
+            "Update: läuft …",
+            id="step-of-a-newer-zm",
+        ),
+        pytest.param(
+            {"state": "current", "commit": "aaaaaaa"},
+            "Update: schon auf dem neuesten Stand (aaaaaaa)",
+            id="current",
+        ),
+        pytest.param(
+            {"state": "done", "commit": "bbbbbbb", "install": "no"},
+            "Update: jetzt auf bbbbbbb",
+            id="done",
+        ),
+        pytest.param(
+            {"state": "done", "commit": "bbbbbbb", "install": "yes"},
+            "Update: jetzt auf bbbbbbb, ./zm install nötig",
+            id="done-install-needed",
+        ),
+        pytest.param(
+            {"state": "refused", "code": "dirty", "reason": "local changes"},
+            "Update abgelehnt: lokale Änderungen auf dem Pi",
+            id="dirty",
+        ),
+        pytest.param(
+            {"state": "refused", "code": "fetch", "reason": "no host"},
+            "Update fehlgeschlagen, kein Internet? (no host)",
+            id="no-internet",
+        ),
+        pytest.param(
+            {"state": "refused", "code": "lost", "reason": "commit c"},
+            "Update abgelehnt: commit c",
+            id="refused-otherwise",
+        ),
+        pytest.param(
+            {
+                "state": "failed",
+                "reason": "no heartbeat",
+                "commit": "aaaaaaa",
+                "back": "yes",
+            },
+            "Update fehlgeschlagen, zurück auf aaaaaaa: no heartbeat",
+            id="rolled-back",
+        ),
+        pytest.param(
+            {
+                "state": "failed",
+                "reason": "no heartbeat",
+                "commit": "aaaaaaa",
+                "back": "no",
+                "failed": "a service did not start",
+            },
+            "Update fehlgeschlagen: no heartbeat; zurück auf aaaaaaa ging"
+            " auch nicht: a service did not start",
+            id="going-back-failed",
+        ),
+        pytest.param({"state": "newer"}, "", id="state-of-a-newer-zm"),
+    ],
+)
+def test_the_status_line_says_how_zm_update_goes(status, line):
+    assert update_line(status, 10.0) == line
+
+
+@pytest.mark.parametrize(
+    "status, age_s",
+    [
+        pytest.param(None, None, id="no-update-yet"),
+        pytest.param(
+            {"state": "done", "commit": "b"}, 3601.0, id="an-hour-ago"
+        ),
+    ],
+)
+def test_no_update_line_without_a_recent_update(status, age_s):
+    assert update_line(status, age_s) == ""
+
+
+@pytest.mark.parametrize(
+    "text", ["", '{"state": "run', "[1, 2]"], ids=["empty", "cut", "list"]
+)
+def test_an_unreadable_update_status_is_none(tmp_path, text):
+    (tmp_path / "update-status.json").write_text(text)
+
+    status, _mtime = read_update_status(tmp_path)
+
+    assert status is None
 
 
 @pytest.mark.parametrize(

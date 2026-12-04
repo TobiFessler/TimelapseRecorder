@@ -3,8 +3,8 @@ WLAN.
 
 Plain functions over systemctl. The polkit rule `zm install` writes lets
 the installation's user run exactly these (spec E6, E7), and start the
-WLAN units (E8, network.py). A failure is logged, never raised: the caller
-can only go on as before.
+WLAN units (E8, network.py) and the update unit. A failure is logged,
+never raised: the caller can only go on as before.
 """
 
 import functools
@@ -19,6 +19,8 @@ logger = logging.getLogger(__name__)
 
 DESKTOP_UNIT = "zeitmaschine-desktop.service"
 FESTIVAL_UNIT = "zeitmaschine-festival.service"
+# zm update to origin's main, as root (deploy/zeitmaschine-update.service).
+UPDATE_UNIT = "zeitmaschine-update.service"
 # Starting a oneshot unit only queues the switch; it returns at once.
 _TIMEOUT_S = 30.0
 
@@ -29,7 +31,9 @@ class Actions:
 
     switch_to_desktop, shutdown and reboot run once the player has closed
     its window. set_hotspot and new_wlan_password run in the action
-    thread and may block; they return whether they worked. network_state
+    thread and may block; they return whether they worked. start_update
+    only queues the update unit and returns whether systemd took it; the
+    update itself tells its progress in update-status.json. network_state
     is read in the player's background thread every CATALOG_REFRESH_S
     while the service mode is open or opening, and never raises: what it
     cannot read is None or NetworkMode.UNKNOWN. linux_actions() are the
@@ -41,6 +45,7 @@ class Actions:
     reboot: Callable[[], None]
     set_hotspot: Callable[[bool], bool]
     new_wlan_password: Callable[[], bool]
+    start_update: Callable[[], bool]
     network_state: Callable[[], NetworkState]
 
 
@@ -54,6 +59,7 @@ def log_only_actions() -> Actions:
             f"hotspot {'on' if on else 'off'} (E8)"
         )(),
         new_wlan_password=_log_only("new WLAN password (E8)"),
+        start_update=_log_only("update to origin's main"),
         network_state=lambda: NetworkState(address=network_address()),
     )
 
@@ -86,6 +92,12 @@ def reboot() -> bool:
     return _systemctl("reboot")
 
 
+def start_update() -> bool:
+    """Queue zm update to origin's main; it stops and restarts the player
+    on its way, so the player does not wait for it."""
+    return _systemctl("start", "--no-block", UPDATE_UNIT)
+
+
 def linux_actions() -> Actions:
     """The player's actions on the Pi."""
     wlan = Wlan(start_unit=functools.partial(_systemctl, "start"))
@@ -95,6 +107,7 @@ def linux_actions() -> Actions:
         reboot=reboot,
         set_hotspot=wlan.set_hotspot,
         new_wlan_password=wlan.new_password,
+        start_update=start_update,
         network_state=wlan.state,
     )
 

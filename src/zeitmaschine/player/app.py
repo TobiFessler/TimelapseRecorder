@@ -53,9 +53,11 @@ from zeitmaschine.player.service import (
     gigabytes,
     live_title,
     network_line,
+    read_update_status,
     recorder_lines,
     scene_titles,
     status_clock_confirmed,
+    update_line,
     wlan_page,
 )
 from zeitmaschine.player.service_menu import ACTION_LABELS, ServiceAction
@@ -208,8 +210,10 @@ class Player:  # pylint: disable=too-many-instance-attributes
         # not queued twice, so a hanging nmcli cannot pile up hotspot
         # toggles whose count decides the mode it ends in.
         self._actions_pending: set[ServiceAction] = set()
-        # The session and outcome of the last one, swapped whole.
-        self._last_action: tuple[int, str] | None = None
+        # The session and outcome of the last one, swapped whole; for an
+        # update it started also when, as zm update's own state from then
+        # on says more.
+        self._last_action: tuple[int, str, float | None] | None = None
         # Background thread only.
         self._aim = Aim(config.data_dir, decode)
         self._network: NetworkState | None = None
@@ -453,7 +457,11 @@ class Player:  # pylint: disable=too-many-instance-attributes
         """Run the service actions handed over, in order, until None."""
         while (job := self._action_jobs.get()) is not None:
             request, session = job
-            self._last_action = (session, self._service_action(request))
+            if request is ServiceAction.UPDATE:
+                self._last_action = (session, *self._start_update())
+            else:
+                outcome = self._service_action(request)
+                self._last_action = (session, outcome, None)
             self._actions_pending.discard(request)
             self._refresh_now.set()  # show the outcome now
             self._wake.set()
@@ -487,6 +495,20 @@ class Player:  # pylint: disable=too-many-instance-attributes
             )
             worked = False
         return f"{what} erledigt" if worked else f"{what} fehlgeschlagen"
+
+    def _start_update(self) -> tuple[str, float | None]:
+        """Queue zm update; what to show until it tells its own state,
+        and since when it does (None if it did not start)."""
+        since = time.time()
+        try:
+            worked = self._actions.start_update()
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.exception("service action UPDATE failed")
+            worked = False
+        if not worked:
+            return "Update fehlgeschlagen", None
+        logger.info("update to origin's main started from the service mode")
+        return "Update gestartet", since
 
     def _new_live_scene(self) -> str:
         """Start a new live scene as `scene new` does (E6); its title.
@@ -561,9 +583,25 @@ class Player:  # pylint: disable=too-many-instance-attributes
             network_line(network),
             *recorder_lines(status, status_age_s, self._catalog.live_age_s),
         )
-        if self._last_action is not None and self._last_action[0] == session:
-            lines += (f"Letzte Aktion: {self._last_action[1]}",)
+        action = self._action_line(session)
+        if action:
+            lines += (f"Letzte Aktion: {action}",)
         return lines
+
+    def _action_line(self, session: int) -> str:
+        """The outcome of this session's last action; zm update's state
+        instead once the update this session started wrote one, or when
+        the session has none (after the restart an update makes)."""
+        last = self._last_action
+        status, mtime = read_update_status(self._data_dir)
+        age_s = None if mtime is None else time.time() - mtime
+        if last is None or last[0] != session:
+            return update_line(status, age_s)
+        _, outcome, since = last
+        # A whole second earlier, for file systems that keep only those.
+        if since is not None and mtime is not None and mtime >= since - 1:
+            return update_line(status, age_s) or outcome
+        return outcome
 
     def _status_age_s(self) -> float | None:
         try:
