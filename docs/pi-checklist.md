@@ -117,6 +117,13 @@ allem: [README](../README.md) und [operations.md](operations.md).
 - [ ] Tastentest zeigt jede Taste mit Namen und schließt nach 5 s Ruhe.
 - [ ] Neue Live-Szene: startet sofort; Titel „Live“ mit Datum bei
       bestätigter Uhr, sonst „Live N“.
+- [ ] „Update“ → „Ja“ im Client-Modus mit Internet, ohne Passwortabfrage:
+      „Letzte Aktion: Update: lädt …“, dann „installiert <commit>“; die
+      Wiedergabe startet neu. Servicemodus wieder öffnen: „Update: jetzt
+      auf <commit>“ (oder „schon auf dem neuesten Stand“); `git -C
+      ~/TimelapseRecorder status -sb` zeigt `main`. Im Hotspot: „Update
+      fehlgeschlagen, kein Internet?“, nichts wurde angehalten. Mit einer
+      geänderten Datei im Checkout: „Update abgelehnt: lokale Änderungen“.
 - [ ] „Herunterfahren“ → „Ja“ fährt herunter, auch bei offener
       SSH-Verbindung (polkit ohne Sitzung). Kein Inhibitor blockiert
       (`systemd-inhibit --list` vorher ansehen).

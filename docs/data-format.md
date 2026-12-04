@@ -16,6 +16,7 @@ text, append-only where it grows, and tolerant of a half-written last line.
   preview-request           touched to ask the recorder for a preview
   preview.jpg               the latest preview frame
   player.json               title card and overlay of the player
+  update-status.json        zm update's state, for the service screen
   scenes/
     <slug>/                 one folder per scene; the slug is the scene id
       scene.toml            title and settings
@@ -357,6 +358,24 @@ Minutes never show more than hours: a higher `minutes` counts as `hours`.
 A file that is no JSON object, or holds an unknown key or a bad value,
 counts as missing; the player logs it once. Replaced atomically (temp
 file, fsync, rename); deleted to go back to the defaults.
+
+## `update-status.json`
+
+Written by `zm update` at each step (the service mode's „Update“ and
+`./zm update` by hand), read by the player's service screen, which shows
+it as „Letzte Aktion: Update: …“ for an hour after its mtime. Replaced
+whole through a rename. One flat JSON object of strings: `state` is
+`running` (with `step` `fetch`, `install`, `restart` or `check`),
+`current` (already on origin's `main`), `done` (`install` `yes` if
+`deploy/` or `zm` changed and `./zm install` is due), `refused` (nothing
+changed; `code` `dirty`, `fetch` or another word, `reason`) or `failed`
+(`reason`; `back` `yes` if the automatic rollback worked, else `no` and
+`failed`, what failed going back). `commit` is the short commit reached,
+or gone back to after a failure.
+
+```json
+{"state": "done", "commit": "1fef9e4", "install": "no"}
+```
 
 ## Compatibility
 

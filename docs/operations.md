@@ -304,12 +304,19 @@ cd ~/TimelapseRecorder
 ./zm update
 ```
 
-`./zm update` needs: a branch with an upstream (no „detached HEAD“), no
-local changes in the checkout, festival mode (the player must be running)
-and internet. It pulls from `origin` with `git pull --ff-only`, builds a
-new Python environment if dependencies changed, stops recorder, player and
-web interface, switches the environment, brings the data to the current
-format and starts everything again.
+Or in the service mode: „Update“ → „Ja“ (see „Update from the service
+mode“ below).
+
+`./zm update` needs: no local changes in the checkout, festival mode (the
+player must be running) and internet. It always goes to the newest `main`
+on GitHub: it fetches `main` from `origin` by name (no upstream needs to be
+set up) and puts the checkout on the branch `main` at that commit, from
+whatever branch it was on. A branch pushed to the Pi stays as it is, but is
+no longer what runs. It refuses if that would lose commits: a local `main`
+or a detached HEAD with commits that no other branch and no remote has.
+Then it builds a new Python environment if dependencies changed, stops
+recorder, player and web interface, switches the environment, brings the
+data to the current format and starts everything again.
 
 Then it checks for 30 s: the player must run the new commit, must have
 started after the update and must keep beating (three heartbeats about
@@ -319,7 +326,7 @@ after the first frame). Then the web interface must answer on
 the previous commit by itself and says what was missing.
 
 Which GitHub repository the Pi follows is shown by `./zm status` (line
-`origin`). `./zm update` pulls from there. If the Pi follows a fork
+`origin`). `./zm update` fetches `main` from there. If the Pi follows a fork
 (e.g. `xstageproject/TimelapseRecorder`), the fork has to be synced with
 `andreaheilrath/TimelapseRecorder` on GitHub first.
 
@@ -339,6 +346,30 @@ If an update changes something in `deploy/` (services, button block) or in
 `zm` itself, `zm` says so at the end: then run `./zm install` again, and
 `sudo reboot` afterwards if the button block changed. `zm update` and
 `zm rollback` write neither services nor `config.txt`.
+
+### Update from the service mode
+
+„Update“ in the service mode runs `zm update` without a password prompt:
+the player starts `zeitmaschine-update.service`, which the polkit rule
+lets `xstage` start and nothing else. The unit runs as root, from root's
+own copy of `zm` in `/usr/local/sbin/zeitmaschine-update`, which
+`./zm install` writes; git, pip and the Python CLI still run as `xstage`.
+So a new `zm` from `main` takes effect for the service mode only after the
+next `./zm install`. Before the first `./zm install` with this unit the
+entry says „Update fehlgeschlagen“.
+
+The service status shows the progress as „Letzte Aktion: Update: …“:
+„lädt den neuesten Stand“, „installiert <commit>“, „prüft <commit>“, then
+„jetzt auf <commit>“ (with „./zm install nötig“ if `deploy/` or `zm`
+changed) or „schon auf dem neuesten Stand“. During the update the player
+restarts and the service mode closes; open it again to see the outcome.
+The line stays for an hour. A refusal or failure says why: „Update
+abgelehnt: lokale Änderungen auf dem Pi“, „Update fehlgeschlagen, kein
+Internet?“ (in hotspot mode the Pi has none: switch to client mode
+first), or „Update fehlgeschlagen, zurück auf <commit>: …“ after the
+automatic rollback. `zm update` writes these states to
+`~/zeitmaschine-data/update-status.json`; a `./zm update` by hand does too.
+The log: `journalctl -u zeitmaschine-update`.
 
 The Python environments are in `~/.local/share/zeitmaschine/venvs/`, the
 services use `venvs/current`. Two are kept. An old `.venv` in the checkout
@@ -428,6 +459,9 @@ the old stamp reads the days wrong.
   player cannot read `git` in the checkout, usually because the checkout
   belongs to another user. `ls -ld ~/TimelapseRecorder` must show
   `xstage`.
+- **„Update fehlgeschlagen“ right after „Ja“:** the Pi has no
+  `zeitmaschine-update.service` yet; run `./zm install` once. If the line
+  stays at „Update gestartet“: `journalctl -u zeitmaschine-update -n 30`.
 - **Recorder does not record:** `./zm status`. If it says
   `no_live_scene`: run `./zm scene new` first. Camera in the USB 2.0 port?
   Below 500 MB free space it stops (`[recorder] min_free_mb`). If it says

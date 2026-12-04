@@ -313,12 +313,12 @@ einem Neustart die Uhrzeit nicht.
   Uhrzeit (bestätigt/unbestätigt), WLAN-Modus und Adresse, Kamera (Zeit seit
   der letzten Aufnahme, letzter Fehler). Darunter ein Menü: Kamera ausrichten
   · WLAN · Hotspot einschalten · Hotspot-WLAN-Passwort neu · Tastentest · Neue
-  Live-Szene · Pi neu starten · Herunterfahren · Desktop. Läuft der Hotspot,
+  Live-Szene · Update · Pi neu starten · Herunterfahren · Desktop. Läuft der Hotspot,
   heißt der Eintrag „Hotspot ausschalten“, sonst (auch wenn der WLAN-Modus
   unbekannt ist) „Hotspot einschalten“: Er sagt, was „Ja“ tut. ◀◀/▶▶ wählen,
   Play öffnet, |◀ oder ▶| schließt den Servicemodus. Aktionen (Hotspot
-  einschalten/ausschalten, Hotspot-WLAN-Passwort neu, Neue Live-Szene, Pi neu starten,
-  Herunterfahren, Desktop) öffnen einen Bestätigungsdialog, z. B. „Wirklich
+  einschalten/ausschalten, Hotspot-WLAN-Passwort neu, Neue Live-Szene, Update, Pi neu
+  starten, Herunterfahren, Desktop) öffnen einen Bestätigungsdialog, z. B. „Wirklich
   herunterfahren?“, mit „Abbrechen“ und „Ja“; „Abbrechen“ ist vorausgewählt,
   ◀◀/▶▶ wechseln, Play bestätigt, |◀ oder ▶| bricht ab. Ansichten schließt
   jede Taste (zurück ins Menü), außer im Tastentest: Kamera ausrichten zeigt
@@ -327,7 +327,13 @@ einem Neustart die Uhrzeit nicht.
   Netzname, Adresse und QR-Codes (E8). Tastentest zeigt jede gedrückte Taste
   mit Namen; die Ansicht schließt erst nach 5 s ohne Tastendruck. Neue
   Live-Szene startet sofort mit dem Titel „Live“ und Datum, wenn die Uhrzeit
-  bestätigt ist, sonst „Live“ mit fortlaufender Nummer. Solange der
+  bestätigt ist, sonst „Live“ mit fortlaufender Nummer. Update („Wirklich auf
+  den neuesten Stand updaten?“) holt den neuesten Stand von `main` und
+  installiert ihn wie `./zm update`; die Wiedergabe startet dabei neu. Kommt
+  der neue Player nicht hoch, geht es von selbst zurück auf den alten Stand.
+  Fortschritt und Ergebnis stehen eine Stunde lang als „Letzte Aktion:
+  Update: …“ in der Statuszeile, mit dem neuen Commit oder dem Grund für
+  einen Fehlschlag (z. B. kein Internet im Hotspot). Solange der
   Servicemodus offen ist, wirken die Tasten nicht auf die Wiedergabe. 30 s
   ohne Eingabe schließt ihn; ein offener Dialog gilt dann als abgebrochen.
 - **E7** Desktop für Wartung. Hin: Esc auf einer angeschlossenen Tastatur,
