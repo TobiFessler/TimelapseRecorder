@@ -24,6 +24,13 @@ from before the web service: git reset or pull to it removes
 deploy/zeitmaschine-web.service from the checkout, and git cat-file -e
 finds it not in that commit.
 
+git's HEAD is state["head"] on state["branch"]; origin's main is
+state["upstream"], which git fetch copies to state["fetched"], the
+remote-tracking ref, and git checkout -B main checks out. git rev-list
+names state["lost"], a commit no other branch has, if any; with
+state["main_exists"] false there is no local branch main. mv keeps each
+update status zm writes for the screen in state["reports"].
+
 NetworkManager knows the profile last loaded, state["nm_profile"], and
 the client profile Atelier, and wlan0 runs the hotspot ("hotspot") or
 Atelier ("client"), tries to join Atelier ("joining", as with a wrong
@@ -410,13 +417,26 @@ def _switch(state, verb, uuid, profile):
     return 0
 
 
+def git_verb(args):
+    """git's ARGS after -C REPO and any -c NAME=VALUE."""
+    args = args[2:]  # -C REPO
+    while args[:1] == ["-c"]:
+        args = args[2:]
+    return args
+
+
 def _git(state, args):
     repo = Path(args[1])
-    args = args[2:]  # -C REPO
+    args = git_verb(args)
     if f"git {args[0]}" in state["broken"]:
         print(f"error: {args[0]} failed", file=sys.stderr)
         return 1
-    query = {"rev-parse": _rev_parse, "cat-file": _cat_file}.get(args[0])
+    query = {
+        "rev-parse": _rev_parse,
+        "cat-file": _cat_file,
+        "fetch": _fetch,
+        "rev-list": _rev_list,
+    }.get(args[0])
     if query is not None:
         return query(state, args[1:])
     if args[0] == "status":
@@ -432,13 +452,35 @@ def _git(state, args):
         print(state["head"][:7])
     elif args[:2] == ["remote", "get-url"]:
         print(state["origin"])
-    elif args[0] in ("pull", "reset"):
-        state["head"] = state["upstream"] if args[0] == "pull" else args[-1]
-        if state["head"] in state["without_web"]:
-            (repo / "deploy" / _WEB).unlink(missing_ok=True)
-        lock = state["locks"].get(state["head"])
-        if lock is not None:
-            (repo / "requirements.lock").write_text(lock, encoding="utf-8")
+    elif args[0] in ("pull", "reset", "checkout"):
+        _move_head(state, repo, args)
+    return 0
+
+
+def _move_head(state, repo, args):
+    """git pull, reset --keep REV or checkout --quiet -B main
+    refs/remotes/origin/main: HEAD and the checkout's files move."""
+    state["head"] = {"pull": state["upstream"], "reset": args[-1]}.get(
+        args[0], state["fetched"]
+    )
+    if args[0] == "checkout":
+        state["branch"] = "main"
+    if state["head"] in state["without_web"]:
+        (repo / "deploy" / _WEB).unlink(missing_ok=True)
+    lock = state["locks"].get(state["head"])
+    if lock is not None:
+        (repo / "requirements.lock").write_text(lock, encoding="utf-8")
+
+
+def _fetch(state, _args):
+    """git fetch origin +refs/heads/main:refs/remotes/origin/main."""
+    state["fetched"] = state["upstream"]
+    return 0
+
+
+def _rev_list(state, _args):
+    """git rev-list -n 1 TIPS --not ...: a commit only TIPS have."""
+    print(state["lost"])
     return 0
 
 
@@ -462,6 +504,10 @@ def _rev_parse(state, args):
         print(state["tracking"])
     elif args == ["--abbrev-ref", "HEAD"]:
         print(state["branch"])
+    elif args[:2] == ["-q", "--verify"]:
+        if args[2] == "refs/heads/main" and not state["main_exists"]:
+            return 1
+        print(state["fetched" if "origin" in args[2] else "head"])
     else:
         print(state["upstream" if args == ["@{u}"] else "head"])
     return 0
@@ -472,9 +518,11 @@ def _sha256sum(_state, _args):
     return 0
 
 
-def _mv(_state, args):
+def _mv(state, args):
     # GNU mv -T renames onto DEST even if it is a link to a directory.
     source, dest = [arg for arg in args if not arg.startswith("-")]
+    if dest.endswith("/update-status.json"):
+        state["reports"].append(json.loads(Path(source).read_text("utf-8")))
     os.replace(source, dest)
     return 0
 

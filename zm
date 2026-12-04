@@ -18,7 +18,8 @@ shopt -u patsub_replacement 2>/dev/null || true
 # 27, its README table says 18; an open question for the Pi checklist.
 NEXT_GPIO=27
 
-REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# ZM_REPO: root's copy of zm in the update unit names the checkout so.
+REPO=${ZM_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 ROOT=${ZM_ROOT:-}
 LOCK=$REPO/requirements.lock
 # HEAD before the last zm update, the commit it reached and the venv
@@ -34,6 +35,8 @@ POLKIT_RULE=$ROOT/etc/polkit-1/rules.d/50-zeitmaschine.rules
 WATCHDOG_CONF=$ROOT/etc/systemd/system.conf.d/zeitmaschine-watchdog.conf
 # Runs as root in the WLAN units: root's own copy, not the user's checkout.
 WLAN_HELPER=$ROOT/usr/local/sbin/zeitmaschine-wlan
+# Root's own copy of zm for the update unit, which the player starts.
+UPDATE_HELPER=$ROOT/usr/local/sbin/zeitmaschine-update
 # The hotspot's NetworkManager profile; pi/network.py knows it by this too.
 HOTSPOT_UUID=9c5aa21e-ac8e-4bfb-9294-cdab87a7563e
 BLOCK_BEGIN="# BEGIN zeitmaschine (written by zm, do not edit)"
@@ -54,11 +57,24 @@ WLAN_FALLBACK=$ROOT/run/zeitmaschine/wlan-auto
 # client and hotspot mode. Raspberry Pi OS has it; multi-user.target, which
 # the festival target requires, wants it.
 AVAHI=avahi-daemon.service
+# The service mode's "Update": zm update from UPDATE_HELPER, as root.
+UPDATE_UNIT=zeitmaschine-update.service
 UNITS="$FESTIVAL $PLAYER $RECORDER $WATCHER $WEB zeitmaschine-desktop.service
-    zeitmaschine-festival.service $WLAN_UNIT $WLAN_BOOT"
+    zeitmaschine-festival.service $WLAN_UNIT $WLAN_BOOT $UPDATE_UNIT"
+# What zm update follows: origin's main, fetched by name into its
+# remote-tracking ref, so the checkout needs no upstream (one pushed to
+# from a Mac has none) nor a fetch refspec.
+MAIN=main
+ORIGIN_MAIN=refs/remotes/origin/$MAIN
+# git fetch gives up on a connection that stalls instead of hanging the
+# update unit, which has no time limit.
+GIT_FETCH_OPTIONS="-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30"
 # The player rewrites its heartbeat every 5 s (HEARTBEAT_FILE in
 # core/scenes/format.py).
 HEARTBEAT_NAME=player-heartbeat.json
+# zm update's state for the service screen (UPDATE_STATUS_FILE in
+# core/scenes/format.py, read by player/service.py).
+UPDATE_STATUS_NAME=update-status.json
 HEALTH_TIMEOUT_S=30
 # Under half the 5 s between heartbeats.
 HEALTH_POLL_S=2
@@ -92,7 +108,8 @@ usage() {
 usage: zm <command> [--dry-run] [args...]
 
   install [--no-systemd]   set up this Pi (Raspberry Pi OS 64-bit Trixie)
-  update                   pull, reinstall, restart; back on a failed check
+  update                   to origin's main, reinstall, restart; back on a
+                           failed check
   rollback                 back to the commit before the last update
   status                   services, last capture, free disk, version
   logs [journalctl args]   the services' logs
@@ -133,6 +150,7 @@ set_user() {
     fi
     DATA_DIR=$ZM_HOME/zeitmaschine-data
     HEARTBEAT=$DATA_DIR/$HEARTBEAT_NAME
+    UPDATE_STATUS=$DATA_DIR/$UPDATE_STATUS_NAME
     # One venv per requirements.lock, named by its hash; the units run
     # the one current points at.
     VENVS=$ZM_HOME/.local/share/zeitmaschine/venvs
@@ -177,6 +195,7 @@ render() {
     text=$(<"$REPO/deploy/$1")
     text=${text//@USER@/$ZM_USER}
     text=${text//@HOME@/$ZM_HOME}
+    text=${text//@REPO@/$REPO}
     text=${text//@VENV@/$VENV}
     text=${text//@DATA_DIR@/$DATA_DIR}
     text=${text//@NEXT_GPIO@/$NEXT_GPIO}
@@ -219,6 +238,21 @@ put() {
     fi
     WROTE=1
     write_file "$1" "$3" "$content" "${4:-}"
+}
+
+# copy root|user SOURCE FILE MODE: FILE as a copy of SOURCE, not rendered,
+# with MODE, unless it is that already; sets WROTE when it writes.
+copy() {
+    local content
+    content=$(<"$2")
+    if [[ -f $3 && $(<"$3") == "$content" ]]; then
+        if [[ -z $(find "$3" -perm "$4") ]]; then
+            "run_$1" chmod "$4" "$3"
+        fi
+        return 0
+    fi
+    WROTE=1
+    write_file "$1" "$3" "$content" "$4"
 }
 
 # --- install -----------------------------------------------------------
@@ -534,6 +568,9 @@ install_system_files() {
     put root watchdog.conf "$WATCHDOG_CONF"
     # Executable as it appears: a unit started in between would fail.
     put root zeitmaschine-wlan "$WLAN_HELPER" 755
+    # zm as it is now; until the next zm install, the update unit runs
+    # this version of zm update, whatever a newer main brings.
+    copy root "$REPO/zm" "$UPDATE_HELPER" 755
     put user zeitmaschine-starten.desktop \
         "$ZM_HOME/Desktop/zeitmaschine-starten.desktop"
     # The hotspot password (once), profile and DNS drop-in; the WLAN mode
@@ -698,12 +735,15 @@ go_back() {
 
 # deploy_note FROM TO: update and rollback leave the installed units and
 # config.txt as they are; zm install renders deploy/ with what zm says.
+# INSTALL_NEEDED says whether it asked for zm install.
 deploy_note() {
     local changed reboot=""
+    INSTALL_NEEDED=no
     changed=$(git_query diff --name-only "$1" "$2" -- deploy zm)
     if [[ -z $changed ]]; then
         return 0
     fi
+    INSTALL_NEEDED=yes
     if grep -qxF deploy/config-txt.block <<<"$changed"; then
         reboot=", then sudo reboot for the new gpio-key block"
     fi
@@ -711,41 +751,137 @@ deploy_note() {
         "again$reboot"
 }
 
+# json_string TEXT: TEXT as a JSON string on one line.
+json_string() {
+    local text=$1
+    text=${text//\\/\\\\}
+    text=${text//\"/\\\"}
+    text=${text//[$'\n\r\t']/ }
+    printf '"%s"' "$text"
+}
+
+# report_update STATE [KEY=VALUE...]: zm update's state for the player's
+# service screen, which polls it (player/service.py, update_line): a flat
+# JSON object of strings in UPDATE_STATUS, replaced whole through a
+# rename. STATE is running (with step fetch, install, restart or check),
+# current, done, refused or failed. Nothing in a dry run or without the
+# data dir; a file that cannot be written only warns: the screen is told,
+# the update goes on.
+report_update() {
+    local json pair
+    json="{\"state\": $(json_string "$1")"
+    shift
+    for pair in "$@"; do
+        json+=", $(json_string "${pair%%=*}"): $(json_string "${pair#*=}")"
+    done
+    json+="}"
+    if ((DRY_RUN)) || [[ ! -d $DATA_DIR ]]; then
+        return 0
+    fi
+    printf '%s\n' "$json" | as_user tee "$UPDATE_STATUS.zm-new" >/dev/null &&
+        as_user mv "$UPDATE_STATUS.zm-new" "$UPDATE_STATUS" ||
+        warn "could not write $UPDATE_STATUS"
+}
+
+# refuse_update CODE REASON...: an update that changed nothing, told to
+# the screen and as zm's error. CODE: dirty, fetch or another word.
+refuse_update() {
+    local code=$1
+    shift
+    report_update refused "code=$code" "reason=$*"
+    die "$*"
+}
+
+short() {
+    echo "${1:0:7}"
+}
+
+# fetch_main: origin's main in ORIGIN_MAIN. A dry run fetches nothing.
+fetch_main() {
+    local git_error
+    if ((DRY_RUN)); then
+        # shellcheck disable=SC2086 # one word per option
+        run_user git -C "$REPO" $GIT_FETCH_OPTIONS fetch --quiet origin \
+            "+refs/heads/$MAIN:$ORIGIN_MAIN"
+        return 0
+    fi
+    # git's first line: no internet (hotspot mode), no such remote.
+    # shellcheck disable=SC2086 # one word per option
+    git_error=$(as_user git -C "$REPO" $GIT_FETCH_OPTIONS fetch --quiet \
+        origin "+refs/heads/$MAIN:$ORIGIN_MAIN" 2>&1 >/dev/null) ||
+        refuse_update fetch "could not fetch $MAIN from origin:" \
+            "${git_error%%$'\n'*} (no internet, e.g. in hotspot mode?)"
+}
+
+# switch_to_main: the checkout on the branch main at origin's main, from
+# whatever branch or commit it was on. Refuses where that would drop
+# commits: of a detached HEAD, or of main, that no other branch and no
+# remote has.
+switch_to_main() {
+    local tips=HEAD lost git_error
+    if git_query rev-parse -q --verify "refs/heads/$MAIN" >/dev/null; then
+        tips+=" refs/heads/$MAIN"
+    fi
+    # shellcheck disable=SC2086 # one word per tip
+    lost=$(git_query rev-list -n 1 $tips --not "--exclude=$MAIN" \
+        --branches --remotes) ||
+        refuse_update git "git rev-list failed in $REPO"
+    if [[ -n $lost ]]; then
+        refuse_update lost "commit $(short "$lost") is on no other branch" \
+            "nor on origin; zm update would drop it (git branch NAME" \
+            "$(short "$lost") keeps it)"
+    fi
+    # git's first line: an untracked file in the way, say.
+    git_error=$(as_user git -C "$REPO" checkout --quiet -B "$MAIN" \
+        "$ORIGIN_MAIN" 2>&1 >/dev/null) ||
+        refuse_update git "git checkout -B $MAIN $ORIGIN_MAIN failed:" \
+            "${git_error%%$'\n'*}"
+}
+
 cmd_update() {
-    local old new venv before since git_error reason=""
+    local old new venv before since reason=""
     (($# == 0)) || die "zm update takes no arguments"
-    require_clean_tree
+    report_update running step=fetch
+    if [[ -n $(git_query status --porcelain --untracked-files=no) ]]; then
+        refuse_update dirty "the checkout $REPO has local changes (git" \
+            "status); commit or drop them first"
+    fi
     # The health check needs the player running.
     if ! systemctl is-active --quiet "$FESTIVAL"; then
-        die "the player is not running (desktop mode?); switch back to" \
-            "festival mode first, zm update checks the player"
+        refuse_update desktop "the player is not running (desktop mode?);" \
+            "switch back to festival mode first, zm update checks the player"
     fi
-    # git's first line: no upstream, or a repository git refuses to read.
-    git_error=$(git_query rev-parse --abbrev-ref '@{u}' 2>&1 >/dev/null |
-        head -n 1) ||
-        die "no branch to pull from: $git_error (detached HEAD? git switch" \
-            "to a branch that tracks one)"
-    before=$(readlink "$VENV") || die "no $VENV; run ./zm install first"
+    before=$(readlink "$VENV") ||
+        refuse_update install "no $VENV; run ./zm install first"
     old=$(git_query rev-parse HEAD)
-    run_user git -C "$REPO" pull --ff-only
+    fetch_main
     if ((DRY_RUN)); then
-        # As far as fetched: the dry run fetches nothing.
-        new=$(git_query rev-parse '@{u}')
+        # As far as fetched: the dry run fetches and switches nothing.
+        new=$(git_query rev-parse -q --verify "$ORIGIN_MAIN") ||
+            die "no $ORIGIN_MAIN fetched yet; run zm update without" \
+                "--dry-run"
         venv=$(git_query show "$new:requirements.lock" | venv_of)
+        run_user git -C "$REPO" checkout --quiet -B "$MAIN" "$ORIGIN_MAIN"
     else
+        switch_to_main
         new=$(git_query rev-parse HEAD)
         venv=$(venv_of <"$LOCK")
     fi
     if [[ $new == "$old" ]]; then
+        report_update current "commit=$(short "$new")"
         echo "zm: already up to date ($old)"
         return 0
     fi
     write_file user "$PREVIOUS" "$old $new $before"
     if ((!DRY_RUN)); then echo "zm: updating $old -> $new"; fi
+    report_update running step=install "commit=$(short "$new")"
     since=$(date +%s)
     if ! build_venv "$venv"; then
         reason="pip could not install $LOCK"
-    elif ! stop_services; then
+    elif ! {
+        report_update running step=restart "commit=$(short "$new")"
+        stop_services
+    }; then
         reason="a service did not stop"
     elif ! switch_venv "$venv"; then
         reason="$VENV could not be switched to $venv"
@@ -759,7 +895,10 @@ cmd_update() {
             echo "+ check: the web service answers GET $WEB_HEALTH_URL" \
                 "within ${HEALTH_TIMEOUT_S} s"
         fi
-    elif ! healthy "$since" "$new"; then
+    elif ! {
+        report_update running step=check "commit=$(short "$new")"
+        healthy "$since" "$new"
+    }; then
         reason=$REASON
     elif web_installed && ! web_healthy; then
         reason=$REASON
@@ -774,13 +913,18 @@ cmd_update() {
             fi
         fi
         deploy_note "$old" "$new"
+        report_update done "commit=$(short "$new")" "install=$INSTALL_NEEDED"
         return 0
     fi
     # Data migrations stay: the version before reads them
     # (docs/data-format.md).
     echo "zm: update to $new failed: $reason; going back to $old" >&2
-    go_back "$old" "$before" ||
+    if ! go_back "$old" "$before"; then
+        report_update failed "reason=$reason" "commit=$(short "$old")" \
+            back=no "failed=$FAILED"
         die "update failed: $reason. Going back to $old failed too: $FAILED"
+    fi
+    report_update failed "reason=$reason" "commit=$(short "$old")" back=yes
     die "update failed: $reason. Rolled back to $old."
 }
 

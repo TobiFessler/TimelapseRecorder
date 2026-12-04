@@ -77,10 +77,12 @@ UNITS = [
     "zeitmaschine-festival.service",
     "zeitmaschine-wlan@.service",
     "zeitmaschine-wlan-boot.service",
+    "zeitmaschine-update.service",
 ]
 WEB = "zeitmaschine-web.service"
 SERVICES = ["zeitmaschine-player.service", "zeitmaschine-recorder.service", WEB]
 HEALTH_URL = "http://127.0.0.1/api/health"
+UPDATE_STATUS = "update-status.json"
 UUID = network.HOTSPOT_UUID
 # Twelve of 32 characters, no l, o, 0 or 1, in groups of four.
 PASSWORD = re.compile("[a-km-np-z2-9]{4}-[a-km-np-z2-9]{4}-[a-km-np-z2-9]{4}")
@@ -157,6 +159,10 @@ class Pi:  # pylint: disable=too-many-instance-attributes
             "heartbeat": str(self.data_dir / "player-heartbeat.json"),
             "head": OLD_HEAD,
             "upstream": OLD_HEAD,
+            "fetched": OLD_HEAD,
+            "main_exists": True,
+            "lost": "",
+            "reports": [],
             "tracking": "origin/main",
             "locks": {OLD_HEAD: lock, NEW_HEAD: lock + "# newer\n"},
             "changed": [],
@@ -277,14 +283,16 @@ def fixture_pi(installed):
 def changes_something(call):
     """A call that changes the system, as opposed to only asking it."""
     name, *args = call
-    if name in ("sudo", "apt-get", "usermod", "mv", "chgrp"):
+    if name == "mv":  # the update's state for the screen only tells
+        return not any(UPDATE_STATUS in arg for arg in args)
+    if name in ("sudo", "apt-get", "usermod", "chgrp"):
         return True
     if name == "nmcli":
         return any(verb in args for verb in ("load", "up", "down"))
     if name == "systemctl":
         return args[0] not in ("is-enabled", "is-active", "get-default", "show")
     if name == "git":
-        return args[2] in ("pull", "reset")
+        return zm_fakes.git_verb(args)[0] in ("pull", "reset", "checkout")
     if name == "python3":
         return "venv" in args
     if name == "venv-python":
@@ -597,6 +605,37 @@ def venvs(pi):
     return sorted(path for path in pi.venvs.iterdir() if not path.is_symlink())
 
 
+def fetch(pi):
+    """The call by which zm update fetches origin's main."""
+    return [
+        "git",
+        "-C",
+        str(pi.repo),
+        "-c",
+        "http.lowSpeedLimit=1000",
+        "-c",
+        "http.lowSpeedTime=30",
+        "fetch",
+        "--quiet",
+        "origin",
+        "+refs/heads/main:refs/remotes/origin/main",
+    ]
+
+
+def checkout(pi):
+    """The call by which zm update moves the checkout to origin's main."""
+    return [
+        "git",
+        "-C",
+        str(pi.repo),
+        "checkout",
+        "--quiet",
+        "-B",
+        "main",
+        "refs/remotes/origin/main",
+    ]
+
+
 def test_update_builds_then_stops_switches_migrates_starts_and_checks(pi):
     pi.state["upstream"] = NEW_HEAD
     before = pi.current_venv()
@@ -606,7 +645,8 @@ def test_update_builds_then_stops_switches_migrates_starts_and_checks(pi):
     assert run.code == 0, run.err
     calls = run.calls
     steps = [
-        first(calls, "git", "-C", str(pi.repo), "pull", "--ff-only"),
+        calls.index(fetch(pi)),
+        calls.index(checkout(pi)),
         first(calls, "venv-python", "-m", "pip", "install", "--require-hashes"),
         first(calls, "systemctl", "stop", *SERVICES),
         first(calls, "mv", "-T"),
@@ -908,14 +948,16 @@ def test_a_failing_automatic_rollback_gives_the_reason_and_what_failed(
             id="desktop-running",
         ),
         pytest.param(
-            {"tracking": None},
-            "no branch to pull from: fatal: HEAD does not point to a branch",
-            id="no-upstream",
+            {"broken": ["git fetch"]},
+            "could not fetch main from origin: error: fetch failed (no"
+            " internet, e.g. in hotspot mode?)",
+            id="no-internet",
         ),
         pytest.param(
-            {"broken": ["git rev-parse"]},
-            "no branch to pull from: error: rev-parse failed",
-            id="git-fails-otherwise",
+            {"lost": "c" * 40},
+            "commit ccccccc is on no other branch nor on origin; zm update"
+            " would drop it",
+            id="would-drop-a-commit",
         ),
     ],
 )
@@ -929,6 +971,81 @@ def test_update_refuses_in_one_line_and_pulls_nothing(pi, change, reason):
     assert reason in run.err
     assert pi.state["head"] == OLD_HEAD
     assert not any(changes_something(call) for call in run.calls)
+    # The screen is told too (player/service.py, update_line).
+    assert pi.state["reports"][-1]["state"] == "refused"
+    assert reason in pi.state["reports"][-1]["reason"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"tracking": None}, id="branch-without-upstream"),
+        pytest.param({"tracking": None, "main_exists": False}, id="no-main"),
+        pytest.param({"branch": "HEAD", "tracking": None}, id="detached"),
+    ],
+)
+def test_update_follows_origins_main_from_any_branch(pi, change):
+    """The Pi's checkout is pushed to from a Mac, on a branch with no
+    upstream: zm update fetches main by name and switches to it."""
+    pi.state |= {"upstream": NEW_HEAD, "branch": "zm/5-service"} | change
+
+    run = pi.zm("update")
+
+    assert run.code == 0, run.err
+    assert run.calls.index(fetch(pi)) < run.calls.index(checkout(pi))
+    assert pi.state["head"] == NEW_HEAD
+    assert pi.state["branch"] == "main"
+
+
+def test_update_already_on_origins_main_restarts_nothing(pi):
+    run = pi.zm("update")
+
+    assert run.code == 0, run.err
+    assert f"already up to date ({OLD_HEAD})" in run.out
+    assert not [call for call in run.calls if call[:2] == ["systemctl", "stop"]]
+    assert pi.state["reports"][-1] == {"state": "current", "commit": "aaaaaaa"}
+
+
+def test_update_tells_the_screen_each_step_and_the_new_commit(pi):
+    pi.state["upstream"] = NEW_HEAD
+    pi.state["changed"] = ["deploy/zeitmaschine-player.service"]
+
+    assert pi.zm("update").code == 0
+
+    assert pi.state["reports"] == [
+        {"state": "running", "step": "fetch"},
+        {"state": "running", "step": "install", "commit": "bbbbbbb"},
+        {"state": "running", "step": "restart", "commit": "bbbbbbb"},
+        {"state": "running", "step": "check", "commit": "bbbbbbb"},
+        {"state": "done", "commit": "bbbbbbb", "install": "yes"},
+    ]
+    status = json.loads((pi.data_dir / UPDATE_STATUS).read_text())
+    assert status == pi.state["reports"][-1]
+
+
+@pytest.mark.parametrize(
+    "change, back",
+    [
+        pytest.param({"player": "silent"}, "yes", id="rolled-back"),
+        pytest.param(
+            {"player": "silent", "broken": ["git reset"]},
+            "no",
+            id="going-back-failed",
+        ),
+    ],
+)
+def test_a_failed_update_tells_the_screen_why_and_where_it_went_back(
+    pi, change, back
+):
+    pi.state |= {"upstream": NEW_HEAD} | change
+
+    assert pi.zm("update").code != 0
+
+    report = pi.state["reports"][-1]
+    assert report["state"] == "failed"
+    assert report["reason"].startswith("no heartbeat in ")
+    assert report["commit"] == "aaaaaaa"
+    assert report["back"] == back
 
 
 def test_rollback_returns_to_the_commit_and_venv_before_without_pip(pi):
@@ -1171,7 +1288,8 @@ def test_dry_run_of_install_lists_the_checks_and_changes_nothing(new_pi):
 
 
 def test_dry_run_of_update_lists_the_venv_a_changed_lock_needs(pi):
-    pi.state["upstream"] = NEW_HEAD
+    # As far as fetched: the dry run fetches nothing.
+    pi.state |= {"upstream": NEW_HEAD, "fetched": NEW_HEAD}
 
     run = pi.zm("update", "--dry-run")
 
@@ -1866,11 +1984,49 @@ def test_e6_e8_polkit_rule_allows_the_user_exactly_these_actions(pi):
         "zeitmaschine-wlan@hotspot.service",
         "zeitmaschine-wlan@client.service",
         "zeitmaschine-wlan@new-password.service",
+        "zeitmaschine-update.service",
         "org.freedesktop.login1.power-off",
         "org.freedesktop.login1.power-off-multiple-sessions",
         "org.freedesktop.login1.reboot",
         "org.freedesktop.login1.reboot-multiple-sessions",
     }
+
+
+def test_update_unit_runs_roots_own_copy_of_zm_for_the_user(pi):
+    """The player starts it; the user may change the checkout, so root
+    runs zm as zm install copied it."""
+    helper = pi.root / "usr/local/sbin/zeitmaschine-update"
+    lines = unit_lines(pi, "zeitmaschine-update.service")
+
+    assert "ExecStart=/usr/local/sbin/zeitmaschine-update update" in lines
+    assert f"Environment=SUDO_USER={USER} ZM_REPO={pi.repo}" in lines
+    assert "User=" not in " ".join(lines)
+    assert "TimeoutStartSec=infinity" in lines
+    assert helper.read_bytes() == (pi.repo / "zm").read_bytes()
+    assert mode_of(helper) == 0o755
+
+
+def test_roots_copy_of_zm_updates_the_checkout_zm_repo_names(pi):
+    pi.state["upstream"] = NEW_HEAD
+    helper = pi.root / "usr/local/sbin/zeitmaschine-update"
+
+    run = pi.run(helper, "update", env={"ZM_REPO": str(pi.repo)})
+
+    assert run.code == 0, run.err
+    assert fetch(pi) in run.calls
+    assert pi.state["head"] == NEW_HEAD
+    assert pi.state["reports"][-1]["state"] == "done"
+
+
+def test_install_again_refreshes_roots_copy_of_zm(pi):
+    helper = pi.root / "usr/local/sbin/zeitmaschine-update"
+    helper.write_text("#!/bin/sh\necho old zm\n")
+    helper.chmod(0o700)
+
+    assert pi.zm("install").code == 0
+
+    assert helper.read_bytes() == (pi.repo / "zm").read_bytes()
+    assert mode_of(helper) == 0o755
 
 
 def test_web_power_actions_are_allowed_as_the_web_units_user(pi):
