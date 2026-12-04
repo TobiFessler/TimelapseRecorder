@@ -243,8 +243,11 @@ def _own_host(host: str) -> bool:
         ipaddress.ip_address(name)
         return True
     except ValueError:
-        own = socket.gethostname().lower().removesuffix(".local")
-        return name == "localhost" or name.removesuffix(".local") == own
+        host = socket.gethostname().lower().removesuffix(".local")
+        # The full host name, or its first label, as in local_name's
+        # http://<first label>.local/ the System page links to.
+        own = {host, host.split(".", 1)[0]}
+        return name == "localhost" or name.removesuffix(".local") in own
 
 
 class _Frontend(StaticFiles):

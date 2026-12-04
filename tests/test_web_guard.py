@@ -58,6 +58,29 @@ def test_changing_request_must_name_this_machine_as_host(
     assert system.actions == (["shutdown"] if allowed else [])
 
 
+@pytest.mark.parametrize(
+    "host, allowed",
+    [
+        ("zeitmaschine.local", True),
+        ("zeitmaschine.fritz.box", True),
+        ("zeitmaschine", True),
+        ("fritz.box", False),
+        ("zeitmaschine.evil.example", False),
+    ],
+)
+def test_a_dotted_host_name_is_also_its_local_name(
+    tmp_path, monkeypatch, host, allowed
+):
+    """The System page links http://<first label>.local/ (local_name)."""
+    monkeypatch.setattr(socket, "gethostname", lambda: "Zeitmaschine.fritz.box")
+    system = FakeSystem()
+
+    with web(tmp_path, system=system) as client:
+        response = client.post("/api/system/shutdown", headers={"Host": host})
+
+    assert response.status_code == (202 if allowed else 403)
+
+
 def test_get_needs_no_header(tmp_path):
     with web(tmp_path) as client:
         del client.headers["X-Zeitmaschine"]
