@@ -312,12 +312,12 @@ einem Neustart die Uhrzeit nicht.
   Statuszeile: Version, Szenenanzahl, freier Speicher, verlorene Frames,
   Uhrzeit (bestätigt/unbestätigt), WLAN-Modus und Adresse, Kamera (Zeit seit
   der letzten Aufnahme, letzter Fehler). Darunter ein Menü: Kamera ausrichten
-  · WLAN · Hotspot einschalten · WLAN-Passwort neu · Tastentest · Neue
+  · WLAN · Hotspot einschalten · Hotspot-WLAN-Passwort neu · Tastentest · Neue
   Live-Szene · Pi neu starten · Herunterfahren · Desktop. Läuft der Hotspot,
   heißt der Eintrag „Hotspot ausschalten“, sonst (auch wenn der WLAN-Modus
   unbekannt ist) „Hotspot einschalten“: Er sagt, was „Ja“ tut. ◀◀/▶▶ wählen,
   Play öffnet, |◀ oder ▶| schließt den Servicemodus. Aktionen (Hotspot
-  einschalten/ausschalten, WLAN-Passwort neu, Neue Live-Szene, Pi neu starten,
+  einschalten/ausschalten, Hotspot-WLAN-Passwort neu, Neue Live-Szene, Pi neu starten,
   Herunterfahren, Desktop) öffnen einen Bestätigungsdialog, z. B. „Wirklich
   herunterfahren?“, mit „Abbrechen“ und „Ja“; „Abbrechen“ ist vorausgewählt,
   ◀◀/▶▶ wechseln, Play bestätigt, |◀ oder ▶| bricht ab. Ansichten schließt
@@ -343,7 +343,7 @@ einem Neustart die Uhrzeit nicht.
   „Hotspot einschalten“/„Hotspot ausschalten“; nach einem Neustart gilt der
   zuletzt gewählte Modus. Das
   Hotspot-Passwort wird bei der Installation zufällig erzeugt und bleibt
-  gleich; nur „WLAN-Passwort neu“ ändert es. Sichtbar ist es nur im
+  gleich; nur „Hotspot-WLAN-Passwort neu“ ändert es. Sichtbar ist es nur im
   Servicemodus, als Text und als QR-Code. Die Ansicht WLAN zeigt im Hotspot
   zwei QR-Codes (Verbinden; Adresse des Webinterface), im Client-Modus nur
   die Adresse. Im Hotspot öffnet sich nach dem Verbinden das Webinterface

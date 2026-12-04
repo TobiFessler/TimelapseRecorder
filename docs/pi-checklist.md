@@ -170,7 +170,7 @@ allem: [README](../README.md) und [operations.md](operations.md).
 - [ ] Neustart im Hotspot-Modus → Hotspot wieder da, auch mit dem
       Heim-WLAN in Reichweite. Neustart im Client-Modus → Heim-WLAN, kein
       Hotspot.
-- [ ] „WLAN-Passwort neu“ im Hotspot: Das verbundene Handy fliegt raus und
+- [ ] „Hotspot-WLAN-Passwort neu“ im Hotspot: Das verbundene Handy fliegt raus und
       kommt mit dem alten Passwort nicht mehr rein, mit dem neuen QR-Code
       schon. Im Client-Modus bleibt das Heim-WLAN verbunden.
 - [ ] polkit: als `xstage` ohne sudo startet
@@ -232,7 +232,7 @@ allem: [README](../README.md) und [operations.md](operations.md).
       richtig): Neustart → Heim-WLAN von selbst, kein Hotspot, keine Datei
       `/run/zeitmaschine/wlan-auto`, `./zm wlan status` wie vorher
       `client now (…), client at boot`.
-- [ ] Im automatischen Hotspot „Hotspot an/aus“ (oder `./zm wlan
+- [ ] Im automatischen Hotspot „Hotspot ausschalten“ (oder `./zm wlan
       client`): Heim-WLAN, falls in Reichweite; `/run/zeitmaschine/wlan-auto`
       ist weg. `./zm wlan hotspot` stattdessen: `hotspot now (…), hotspot
       at boot` ohne „automatic“.

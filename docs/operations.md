@@ -117,7 +117,7 @@ The web interface has no protection of its own: in client mode, anyone on
 the same Wi-Fi can control the Zeitmaschine; on the hotspot, anyone with
 the hotspot password.
 
-Switching happens by hand, in the service mode with „Hotspot an/aus“
+Switching happens by hand, in the service mode with „Hotspot einschalten“ or „Hotspot ausschalten“
 or over SSH, with one exception at boot (below):
 
 ```bash
@@ -153,7 +153,7 @@ WLAN gefunden)“ or „Hotspot (automatisch, WLAN nicht erreichbar)“, and
 wlan:    hotspot now (Zeitmaschine, 10.42.0.1; automatic: no known Wi-Fi found), client at boot
 ```
 
-A switch by hand („Hotspot an/aus“, `./zm wlan hotspot|client`) ends the
+A switch by hand („Hotspot einschalten“ or „Hotspot ausschalten“, `./zm wlan hotspot|client`) ends the
 „automatisch“; `./zm wlan hotspot` then also makes the hotspot the mode
 at boot. A Pi stored in hotspot mode is left alone.
 
@@ -162,7 +162,7 @@ lowercase letters and digits without l, o, 0 and 1, in groups of four
 (like `k7mx-p3qa-9vte`). It stays the same, also on every later
 `./zm install`. It is shown only in the service mode under „WLAN“, as text
 and as a QR code; `zm` and the logs never show it. A new password comes
-only from „WLAN-Passwort neu“ in the service mode or from:
+only from „Hotspot-WLAN-Passwort neu“ in the service mode or from:
 
 ```bash
 ./zm wlan new-password

@@ -571,7 +571,10 @@ def test_e6_e8_a_blocking_network_action_leaves_the_heartbeat_beating(
             HOTSPOT, "set_hotspot", "Hotspot einschalten", "HOTSPOT_ON"
         ),
         pytest.param(
-            PASSWORD, "new_wlan_password", "WLAN-Passwort neu", "NEW_PASSWORD"
+            PASSWORD,
+            "new_wlan_password",
+            "Hotspot-WLAN-Passwort neu",
+            "NEW_PASSWORD",
         ),
     ],
 )

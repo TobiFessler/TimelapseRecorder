@@ -75,7 +75,7 @@ MENU = (
     "Kamera ausrichten",
     "WLAN",
     "Hotspot einschalten",
-    "WLAN-Passwort neu",
+    "Hotspot-WLAN-Passwort neu",
     "Tastentest",
     "Neue Live-Szene",
     "Pi neu starten",
@@ -88,8 +88,8 @@ ACTION_ENTRIES = {
         "Wirklich Hotspot einschalten?",
         ServiceAction.HOTSPOT_ON,
     ),
-    "WLAN-Passwort neu": (
-        "Wirklich neues WLAN-Passwort?",
+    "Hotspot-WLAN-Passwort neu": (
+        "Wirklich neues Hotspot-WLAN-Passwort?",
         ServiceAction.NEW_PASSWORD,
     ),
     "Neue Live-Szene": (

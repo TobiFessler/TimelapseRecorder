@@ -58,9 +58,9 @@ MENU = (
     Entry("WLAN", page=ServicePage.WLAN),
     HOTSPOT_ON,
     Entry(
-        "WLAN-Passwort neu",
+        "Hotspot-WLAN-Passwort neu",
         action=ServiceAction.NEW_PASSWORD,
-        question="Wirklich neues WLAN-Passwort?",
+        question="Wirklich neues Hotspot-WLAN-Passwort?",
     ),
     Entry("Tastentest", page=ServicePage.KEY_TEST),
     Entry(

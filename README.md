@@ -80,8 +80,8 @@ address, recorder and camera. Below is the menu:
 | --- | --- |
 | Kamera ausrichten | camera image full screen, refreshed about once a second |
 | WLAN | network name, address, QR code to the web interface; on the hotspot also password and a QR code to join, and whether it came on by itself at boot |
-| Hotspot an/aus | turns the Pi's own Wi-Fi „Zeitmaschine“ on or off |
-| WLAN-Passwort neu | new hotspot password |
+| Hotspot einschalten / ausschalten | turns the Pi's own Wi-Fi „Zeitmaschine“ on or off; the entry says which |
+| Hotspot-WLAN-Passwort neu | new hotspot password |
 | Tastentest | shows every button pressed |
 | Neue Live-Szene | starts a new recording right away |
 | Pi neu starten, Herunterfahren | reboot, shut down |
@@ -97,7 +97,7 @@ other Wi-Fi. The service mode shows it under „WLAN“, as text and as the
 QR code „Webinterface öffnen“, with the IP address below for a phone that
 cannot resolve the name.
 
-Without another Wi-Fi: choose „Hotspot an/aus“ in the service mode and
+Without another Wi-Fi: choose „Hotspot einschalten“ in the service mode and
 scan the QR code „WLAN verbinden“ with the phone, then the QR code
 „Webinterface öffnen“, or open `http://<host name>.local/`. A Pi that
 boots where it cannot join a known Wi-Fi opens the hotspot by itself
