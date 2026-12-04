@@ -23,6 +23,7 @@ from pygame._sdl2 import video
 from zeitmaschine.core.scenes.format import Crop
 from zeitmaschine.player.frames import Frame
 from zeitmaschine.player.service import (
+    CAMERA_STATUS,
     KEY_TEST_EMPTY,
     KEY_TEST_HINT,
     KEY_TEST_TITLE,
@@ -582,9 +583,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 service.lines, wrapped, self._status_room(wlan)
             )
         elif service.page is None:
-            parts = self._fitted_status(
-                service.lines, wrapped, self._menu_status_room(service)
-            )
+            parts = self._menu_status(service, wrapped)
         top = self._draw_status(parts)
         top += self._margin_y()
         if service.page is ServicePage.KEY_TEST:
@@ -654,10 +653,24 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             placeholder=" …",
         )
 
-    def _menu_status_room(self, service: ServiceView) -> int:
-        """How many status parts leave the menu all its rows, or at least
-        _MENU_MIN_ROWS of them; the menu scrolls through the rest."""
-        rows = min(len(service.entries), _MENU_MIN_ROWS)
+    def _menu_status(
+        self, service: ServiceView, wrapped: list[list[str]]
+    ) -> list[str]:
+        """The status parts above the menu. The menu comes first: lines are
+        dropped in the order of STATUS_DROPS until all entries fit, but not
+        CAMERA_STATUS; where that is not enough the menu scrolls instead,
+        and the status leaves it at least _MENU_MIN_ROWS rows."""
+        count = len(service.entries)
+        room = self._menu_status_room(count)
+        drops = tuple(d for d in STATUS_DROPS if d not in CAMERA_STATUS)
+        kept = self._kept_status(service.lines, wrapped, room, drops)
+        if len(kept) <= room:
+            return kept
+        room = self._menu_status_room(min(count, _MENU_MIN_ROWS))
+        return self._fitted_status(service.lines, wrapped, room)
+
+    def _menu_status_room(self, rows: int) -> int:
+        """How many status parts leave the menu rows rows."""
         # The margins above and below the status and below the menu.
         free = self._logical[1] - 3 * self._margin_y()
         free -= rows * self._row_height()
@@ -796,18 +809,28 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             top += texture.height
 
     @staticmethod
+    def _kept_status(
+        lines: tuple[str, ...],
+        wrapped: list[list[str]],
+        room: int,
+        drops: tuple[str, ...] = STATUS_DROPS,
+    ) -> list[str]:
+        """The status parts left once whole lines are dropped, in the order
+        of drops, until they fit room or drops runs out."""
+        kept = list(zip(lines, wrapped))
+        for start in drops:
+            if sum(len(parts) for _, parts in kept) <= room:
+                break
+            kept = [line for line in kept if not line[0].startswith(start)]
+        return [part for _, parts in kept for part in parts]
+
     def _fitted_status(
-        lines: tuple[str, ...], wrapped: list[list[str]], room: int
+        self, lines: tuple[str, ...], wrapped: list[list[str]], room: int
     ) -> list[str]:
         """At most room status parts: whole lines are dropped in the order
         of STATUS_DROPS, so the camera lines stay longest; a line it does
         not name only if all those are gone."""
-        kept = list(zip(lines, wrapped))
-        for start in STATUS_DROPS:
-            if sum(len(parts) for _, parts in kept) <= room:
-                break
-            kept = [line for line in kept if not line[0].startswith(start)]
-        return [part for _, parts in kept for part in parts][:room]
+        return self._kept_status(lines, wrapped, room)[:room]
 
     def _status_room(self, wlan: WlanPage) -> int:
         """How many status parts leave the QR codes _QR_MIN_MODULE_PX per

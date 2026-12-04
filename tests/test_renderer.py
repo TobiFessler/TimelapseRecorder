@@ -576,19 +576,33 @@ def fixture_choices(monkeypatch):
     return drawn
 
 
-def walk_menu(renderer, choices, lines, to):
-    """LONG_MENU drawn with the selection moved down from the first entry
+def draw_menu(renderer, choices, lines, selected, entries=LONG_MENU):
+    """The menu drawn once; the screen and the rows drawn."""
+    choices.clear()
+    view = View(
+        service=ServiceView(lines=lines, entries=entries, selected=selected)
+    )
+    return shot(renderer, view), list(choices)
+
+
+def walk_menu(renderer, choices, lines, to, entries=LONG_MENU):
+    """The menu drawn with the selection moved down from the first entry
     to entry to, as the buttons move it; the screen and the rows of the
     last draw."""
     for selected in range(to + 1):
-        choices.clear()
-        view = View(
-            service=ServiceView(
-                lines=lines, entries=LONG_MENU, selected=selected
-            )
-        )
-        screen = shot(renderer, view)
-    return screen, list(choices)
+        screen, rows = draw_menu(renderer, choices, lines, selected, entries)
+    return screen, rows
+
+
+def selected_label(rows):
+    """The labels of the selected rows."""
+    return [label for label, selected, _ in rows if selected]
+
+
+def assert_on_screen(rows, height):
+    """Every row ends above the screen's bottom edge."""
+    for _, _, (_, top, _, row_height) in rows:
+        assert top + row_height <= height
 
 
 def hint_at(screen, rect):
@@ -608,10 +622,9 @@ def test_e6_on_a_landscape_screen_the_last_entry_can_be_selected(
     _, rows = walk_menu(renderer, choices, MAX_STATUS, len(LONG_MENU) - 1)
 
     assert len(rows) < len(LONG_MENU)
-    assert [label for label, selected, _ in rows if selected] == [LONG_MENU[-1]]
+    assert selected_label(rows) == [LONG_MENU[-1]]
     assert rows[-1][0] == LONG_MENU[-1]
-    for _, _, (_, top, _, height) in rows:
-        assert top + height <= LANDSCAPE[1]
+    assert_on_screen(rows, LANDSCAPE[1])
 
 
 def test_e6_the_status_leaves_the_menu_three_rows(
@@ -622,8 +635,7 @@ def test_e6_the_status_leaves_the_menu_three_rows(
     _, rows = walk_menu(renderer, choices, MAX_STATUS * 2, 0)
 
     assert len(rows) >= 3
-    for _, _, (_, top, _, height) in rows:
-        assert top + height <= LANDSCAPE[1]
+    assert_on_screen(rows, LANDSCAPE[1])
     # The camera lines are the last the status gives up.
     shown = {text.split(":")[0] for text in rendered}
     assert {"Letzte Aufnahme", "Letzter Fehler"} <= shown
@@ -647,6 +659,69 @@ def test_e6_an_arrow_shows_where_menu_entries_are_hidden(
     assert hint_at(screen, rows[-1][2]) == below
     for _, _, rect in rows[1:-1]:
         assert not hint_at(screen, rect)
+
+
+def test_e6_scrolling_up_keeps_the_entry_above_the_selection_in_sight(
+    make_renderer, choices
+):
+    renderer = make_renderer(size=LANDSCAPE)
+    walk_menu(renderer, choices, MAX_STATUS, len(LONG_MENU) - 1)
+
+    for selected in reversed(range(len(LONG_MENU) - 1)):
+        _, rows = draw_menu(renderer, choices, MAX_STATUS, selected)
+
+        labels = [label for label, _, _ in rows]
+        assert len(labels) < len(LONG_MENU)
+        assert labels.index(LONG_MENU[selected]) >= min(selected, 1)
+    assert labels[0] == LONG_MENU[0]
+
+
+def test_e6_a_status_line_coming_and_going_keeps_the_selection_in_sight(
+    make_renderer, choices
+):
+    renderer = make_renderer(size=LANDSCAPE)
+    entries = tuple(f"Eintrag {n}" for n in range(20))
+    calm = ("Recorder: nimmt auf", "Letzte Aufnahme: vor 12 s")
+    deep = 15
+    walk_menu(renderer, choices, calm, deep, entries)
+
+    shown = []
+    for lines in (calm + (LONG_ERROR,), calm, calm + (LONG_ERROR,)):
+        _, rows = draw_menu(renderer, choices, lines, deep, entries)
+
+        assert selected_label(rows) == [entries[deep]]
+        assert_on_screen(rows, LANDSCAPE[1])
+        shown.append(len(rows))
+    # The error takes rows from the menu, which scrolls to keep up.
+    assert shown[0] < shown[1] > shown[2]
+
+
+def test_e6_on_the_portrait_screen_the_menu_shows_whole_under_any_status(
+    make_renderer, choices, rendered
+):
+    size = (1080, 1920)
+
+    screen = shot(
+        make_renderer(size=size),
+        View(
+            service=ServiceView(
+                lines=MAX_STATUS, entries=MENU, selected=len(MENU) - 1
+            )
+        ),
+    )
+
+    assert [label for label, _, _ in choices] == list(MENU)
+    assert_on_screen(choices, size[1])
+    for _, _, rect in choices:
+        assert not hint_at(screen, rect)
+    # Lines made room for it, but not the camera lines or the last action.
+    shown = {text.split(":")[0] for text in rendered}
+    assert {
+        "Recorder",
+        "Letzte Aufnahme",
+        "Letzter Fehler",
+        "Letzte Aktion",
+    } <= shown
 
 
 def test_e6_a_menu_that_fits_shows_no_arrow(make_renderer, choices):
