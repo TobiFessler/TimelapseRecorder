@@ -1070,9 +1070,27 @@ def test_e6_opening_progress_shows_from_1_s_of_the_hold(held, progress):
     press(director, PREV, 10.0)
     press(director, NEXT, 10.0)
 
-    assert director.view(10.0 + held).service_opening == (
+    view = director.view(10.0 + held)
+
+    assert view.service_opening == (
         None if progress is None else pytest.approx(progress)
     )
+    assert view.service_holding is (progress is not None)
+
+
+def test_e6_without_the_ring_the_hold_shows_nothing_until_the_menu():
+    director, _ = make(scene("a"), scene("b"))
+    director.set_settings(PlayerSettings(preview_s=V, service_ring=False))
+    press(director, PREV, 10.0)
+    press(director, NEXT, 10.0)
+
+    for held in (SERVICE_PROGRESS_DELAY, HALTEN / 2, HALTEN - 0.01):
+        view = director.view(10.0 + held)
+        assert (view.service, view.service_opening) == (None, None)
+        assert view.service_holding  # the app reads the status meanwhile
+    view = director.view(10.0 + HALTEN)
+    assert view.service is not None
+    assert view.service_opening is None
 
 
 def test_e6_letting_go_before_service_halten_leaves_no_trace():
@@ -1085,6 +1103,7 @@ def test_e6_letting_go_before_service_halten_leaves_no_trace():
     for t in (let_go, let_go + HALTEN):
         view = director.view(t)
         assert (view.service, view.service_opening) == (None, None)
+        assert not view.service_holding
     assert not director.take_actions()
 
 

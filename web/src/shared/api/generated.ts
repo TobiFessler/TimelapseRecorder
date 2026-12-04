@@ -334,6 +334,8 @@ export type Player = {
   /** Seconds the title card shows before a scene plays; 0 starts it at once, null holds it until a time button is pressed (in attract mode it shows for the default) */
   preview_s: number | null;
   overlay: Overlay;
+  /** Whether holding both scene buttons shows a ring until the service mode opens; off, nothing shows until it opens, so visitors watching do not learn the way in */
+  service_ring: boolean;
 };
 export type Health = {
   ok: boolean;

@@ -15,7 +15,7 @@ text, append-only where it grows, and tolerant of a half-written last line.
   recorder-status.json      what the recorder does now
   preview-request           touched to ask the recorder for a preview
   preview.jpg               the latest preview frame
-  player.json               title card and overlay of the player
+  player.json               title card, overlay and service ring of the player
   scenes/
     <slug>/                 one folder per scene; the slug is the scene id
       scene.toml            title and settings
@@ -334,7 +334,8 @@ the player at start and then every 2 s. One JSON object: `preview_s`, the
 seconds the title card shows before a scene plays (S6), 0 to 10, 0 for no
 card, `null` to hold it until a time button is pressed (in attract mode
 it then shows for `[params] vorschau_dauer`); `overlay`, one key per overlay element (O10), each `"always"`,
-`"on_press"` or `"never"`:
+`"on_press"` or `"never"`; `service_ring`, `true` or `false`, whether
+holding |◀ and ▶| shows the ring until the service mode opens (E6):
 
 ```json
 {
@@ -346,7 +347,8 @@ it then shows for `[params] vorschau_dauer`); `overlay`, one key per overlay ele
     "day": "on_press",
     "hours": "on_press",
     "minutes": "on_press"
-  }
+  },
+  "service_ring": true
 }
 ```
 

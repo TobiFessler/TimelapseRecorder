@@ -15,7 +15,7 @@ const OVERLAY = {
   hours: "on_press",
   minutes: "on_press",
 };
-const DEFAULTS = { preview_s: 3, overlay: OVERLAY };
+const DEFAULTS = { preview_s: 3, overlay: OVERLAY, service_ring: true };
 
 /** save: how the server answers a PUT, given the body sent. */
 function renderCard(save: (body: unknown) => Response = (body) => json(body)) {
@@ -175,6 +175,52 @@ describe("player card", () => {
     await waitFor(async () =>
       expect((await sent()).at(-1)).toEqual({ ...DEFAULTS, preview_s: 10 }),
     );
+  });
+
+  it("turns the service ring off and on", async () => {
+    const { user, sent, open } = renderCard();
+    await open();
+    const ring = await screen.findByRole("switch", {
+      name: /^Ring beim Öffnen des Service-Modus zeigen/,
+    });
+    expect(ring.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText(/damit Besucher den Weg nicht/)).not.toBeNull();
+
+    await user.click(ring);
+    await waitFor(async () =>
+      expect((await sent()).at(-1)).toEqual({
+        ...DEFAULTS,
+        service_ring: false,
+      }),
+    );
+    expect(ring.getAttribute("aria-checked")).toBe("false");
+
+    await user.click(ring);
+    await waitFor(async () =>
+      expect((await sent()).at(-1)).toEqual({
+        ...DEFAULTS,
+        service_ring: true,
+      }),
+    );
+    expect(ring.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("puts the service ring back when saving fails", async () => {
+    const { user, open } = renderCard(() =>
+      json({ detail: "Speichern fehlgeschlagen: keine Schreibrechte." }, 500),
+    );
+    await open();
+    const ring = await screen.findByRole("switch", {
+      name: /^Ring beim Öffnen des Service-Modus zeigen/,
+    });
+
+    await user.click(ring);
+
+    // AllBy: sonner keeps the toast of an earlier test in its store.
+    expect(
+      await screen.findAllByText(/Speichern fehlgeschlagen/),
+    ).not.toHaveLength(0);
+    await waitFor(() => expect(ring.getAttribute("aria-checked")).toBe("true"));
   });
 
   it("goes back to the defaults", async () => {

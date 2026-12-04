@@ -153,6 +153,8 @@ class View:  # pylint: disable=too-many-instance-attributes
     service: when set, the service screen replaces everything else.
     service_opening: progress of the hold that opens the service mode,
     0..1, shown over everything else; None while nothing is shown (E6).
+    service_holding: that hold is on, whether its ring shows or is turned
+    off, so the status for the service mode is read before it opens.
     dim: how much to darken the frame, 0..1, under the preview card.
     speed: signed frames per second, for prefetching only.
     paused: keep the overlay's pause symbol visible, also once the overlay
@@ -175,6 +177,7 @@ class View:  # pylint: disable=too-many-instance-attributes
     rewind: Rewind | None = None
     service: ServiceView | None = None
     service_opening: float | None = None
+    service_holding: bool = False
     empty: bool = False
 
 

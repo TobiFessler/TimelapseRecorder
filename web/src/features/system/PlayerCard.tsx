@@ -1,5 +1,5 @@
 import { ChevronDown, Minus, Play, Plus } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,6 +14,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { failureText } from "@/features/recording/errors";
 import {
   useResetPlayerMutation,
@@ -52,9 +54,10 @@ const SAMPLE_TITLE = "Kirschblüte im Hof";
 
 /**
  * What the player shows: how long the title card before a scene (S6),
- * and each overlay element always, after a press or never (O10), with
- * both states drawn above the choices. Shut at first, so the power
- * actions below stay close.
+ * each overlay element always, after a press or never (O10), with both
+ * states drawn above the choices, and whether the hold that opens the
+ * service mode shows its ring (E6). Shut at first, so the power actions
+ * below stay close.
  */
 export function PlayerCard() {
   const { data, isError } = useGetPlayerQuery();
@@ -130,6 +133,10 @@ export function PlayerCard() {
                 >
                   {hint}
                 </p>
+                <ServiceRing
+                  shown={data.service_ring}
+                  onChange={(service_ring) => store({ ...data, service_ring })}
+                />
                 <Button
                   variant="outline"
                   className="w-full"
@@ -216,6 +223,36 @@ function TitleCard({
             ? "Die Szene startet sofort, ohne Titelkarte."
             : "Titel und Beschreibung, bevor die Szene startet."}
       </p>
+    </div>
+  );
+}
+
+/** E6: the ring while both scene buttons are held, or nothing. */
+function ServiceRing({
+  shown,
+  onChange,
+}: {
+  shown: boolean;
+  onChange: (shown: boolean) => void;
+}) {
+  const switchId = useId();
+  return (
+    <div className="border-t border-foreground/10 pt-4">
+      {/* The whole row toggles: a 44 px target for the small switch. */}
+      <Label
+        htmlFor={switchId}
+        className="flex min-h-11 items-center justify-between gap-4"
+      >
+        <span>
+          Ring beim Öffnen des Service-Modus zeigen
+          <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+            Für Festivals ausschalten, damit Besucher den Weg nicht entdecken.
+            Der Service-Modus öffnet dann ohne Anzeige, nach derselben
+            Haltezeit.
+          </span>
+        </span>
+        <Switch id={switchId} checked={shown} onCheckedChange={onChange} />
+      </Label>
     </div>
   );
 }

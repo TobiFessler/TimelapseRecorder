@@ -818,15 +818,21 @@
           },
           "overlay": {
             "$ref": "#/components/schemas/Overlay"
+          },
+          "service_ring": {
+            "type": "boolean",
+            "title": "Service Ring",
+            "description": "Whether holding both scene buttons shows a ring until the service mode opens; off, nothing shows until it opens, so visitors watching do not learn the way in"
           }
         },
         "type": "object",
         "required": [
           "preview_s",
-          "overlay"
+          "overlay",
+          "service_ring"
         ],
         "title": "Player",
-        "description": "What the player shows: title card and overlay."
+        "description": "What the player shows: title card, overlay and service ring."
       },
       "PlayerStatus": {
         "properties": {

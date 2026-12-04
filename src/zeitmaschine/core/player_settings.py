@@ -1,5 +1,6 @@
-"""Player settings set on the phone: how long the title card shows (S6)
-and when each overlay element shows (O10).
+"""Player settings set on the phone: how long the title card shows (S6),
+when each overlay element shows (O10) and whether the hold that opens
+the service mode shows its ring (E6).
 
 The web service writes player.json in the data dir, the player rereads it
 while it runs (docs/data-format.md). Here, not in the player package, so
@@ -73,16 +74,20 @@ OVERLAY_FIELDS = tuple(f.name for f in dataclasses.fields(OverlaySettings))
 class PlayerSettings:
     """preview_s: how long the title card shows before a scene plays, 0
     for none, None until a time button is pressed (S6); overlay: when each
-    overlay element shows (O10)."""
+    overlay element shows (O10); service_ring: whether holding both scene
+    buttons shows a ring until the service mode opens (E6), off so
+    visitors watching staff do not learn the way in."""
 
     preview_s: float | None = 3.0
     overlay: OverlaySettings = field(default_factory=OverlaySettings)
+    service_ring: bool = True
 
     def to_mapping(self) -> dict[str, Any]:
         """As player.json holds it."""
         return {
             "preview_s": self.preview_s,
             "overlay": self.overlay.to_mapping(),
+            "service_ring": self.service_ring,
         }
 
 
@@ -110,7 +115,7 @@ def settings_from_mapping(
     An unknown key or a bad value raises ValueError naming it.
     """
     for key in table:
-        if key not in ("preview_s", "overlay"):
+        if key not in ("preview_s", "overlay", "service_ring"):
             raise ValueError(f"{key}: unknown key")
     preview_s = table.get("preview_s", default.preview_s)
     if preview_s is not None and (
@@ -130,9 +135,18 @@ def settings_from_mapping(
         overlay_settings = _overlay(overlay, default.overlay)
     except ValueError as error:
         raise ValueError(f"overlay.{error}") from error
+    service_ring = table.get("service_ring", default.service_ring)
+    if not isinstance(service_ring, bool):
+        raise ValueError(
+            f"service_ring: expected true or false, got {service_ring!r}"
+        )
     if preview_s is not None:
         preview_s = float(preview_s)
-    return PlayerSettings(preview_s=preview_s, overlay=overlay_settings)
+    return PlayerSettings(
+        preview_s=preview_s,
+        overlay=overlay_settings,
+        service_ring=service_ring,
+    )
 
 
 def _overlay(
