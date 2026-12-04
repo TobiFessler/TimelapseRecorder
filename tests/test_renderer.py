@@ -814,8 +814,11 @@ def test_e8_qr_codes_and_captions_fit_the_screen_readable(
 ):
     view = View(service=ServiceView(lines=MAX_STATUS, page=ServicePage.WLAN))
 
-    make_renderer(size=size).draw(view, None, None, wlan=page)
+    lit = shot(make_renderer(size=size), view, wlan=page).mean(axis=-1) > 40
 
+    # Every text, the long mode and address lines too, within the margins.
+    margin = math.floor(size[0] * 0.06)
+    assert not lit[:, :margin].any() and not lit[:, -margin:].any()
     screen = pygame.Rect((0, 0), size)
     assert len(drawn_codes) == codes
     for modules, code, caption in drawn_codes:

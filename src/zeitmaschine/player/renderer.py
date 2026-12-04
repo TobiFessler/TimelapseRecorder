@@ -222,6 +222,12 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self._wrapped: tuple[tuple[str, ...], list[list[str]]] = ((), [])
         # The first menu entry on screen, where the menu scrolls.
         self._menu_first = 0
+        # The WLAN view last wrapped, its lines and its note wrapped.
+        self._wlan_wrapped: tuple[WlanPage | None, list[str], list[str]] = (
+            None,
+            [],
+            [],
+        )
         logger.info(
             "display %dx%d, rotation %d, frame rotation %d, fullscreen %s",
             width,
@@ -633,16 +639,18 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             top += step
         return top
 
-    def _wrap(self, style: str, text: str) -> list[str]:
-        """text cut into lines within the margins, at most
-        _SERVICE_MAX_LINES; for the monospaced styles."""
+    def _wrap(
+        self, style: str, text: str, max_lines: int | None = _SERVICE_MAX_LINES
+    ) -> list[str]:
+        """text cut into lines within the margins, at most max_lines (None:
+        all it takes); for the monospaced styles."""
         width = self._logical[0] * (1 - 2 * _MARGIN)
         # A character count is a width in a monospaced font.
         columns = int(width / self._fonts[style].size("0")[0])
         return textwrap.wrap(
             text,
             max(columns, 1),
-            max_lines=_SERVICE_MAX_LINES,
+            max_lines=max_lines,
             placeholder=" …",
         )
 
@@ -812,13 +820,28 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         free -= modules * _QR_MIN_MODULE_PX
         return max(0, int(free // self._status_step()))
 
+    def _wlan_parts(self, wlan: WlanPage) -> tuple[list[str], list[str]]:
+        """The WLAN view's lines and its note, wrapped within the margins;
+        never cut short, as a password or address must show whole."""
+        if self._wlan_wrapped[0] is not wlan:
+            lines = [
+                part
+                for line in wlan.lines
+                for part in self._wrap("time", line, max_lines=None)
+            ]
+            note = self._wrap("small", wlan.note, max_lines=None)
+            self._wlan_wrapped = (wlan, lines, note)
+        return self._wlan_wrapped[1], self._wlan_wrapped[2]
+
     def _wlan_text_height(self, wlan: WlanPage) -> float:
         """From the top of the WLAN lines to the top of the codes."""
+        lines, note = self._wlan_parts(wlan)
         line_step = self._fonts["time"].get_height() * _WLAN_LINE_STEP
-        note = self._fonts["small"].get_height() * _WLAN_LINE_STEP
+        note_step = self._fonts["small"].get_height() * _WLAN_LINE_STEP
         margin = self._logical[0] * _MARGIN
-        note_room = note + margin / 3 if wlan.note else 0.0  # in the margin
-        return len(wlan.lines) * line_step + max(margin, note_room)
+        # The note takes the margin above the codes, as far as it goes.
+        note_room = len(note) * note_step + margin / 3 if note else 0.0
+        return len(lines) * line_step + max(margin, note_room)
 
     def _qr_bottom(self) -> float:
         """Where the codes must end, so their captions fit below them."""
@@ -848,12 +871,13 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
 
     def _draw_wlan_lines(self, wlan: WlanPage, top: float) -> None:
         margin = self._logical[0] * _MARGIN
-        step = self._fonts["time"].get_height() * _WLAN_LINE_STEP
-        for index, line in enumerate(wlan.lines):
-            self._text("time", line, 1.0, topleft=(margin, top + index * step))
-        if wlan.note:  # the IP address under the .local name
-            top += len(wlan.lines) * step
-            self._text("small", wlan.note, 1.0, topleft=(margin, top))
+        lines, note = self._wlan_parts(wlan)
+        for style, parts in (("time", lines), ("small", note)):
+            # The note is the IP address under the .local name.
+            step = self._fonts[style].get_height() * _WLAN_LINE_STEP
+            for part in parts:
+                self._text(style, part, 1.0, topleft=(margin, top))
+                top += step
 
     def _draw_qr(
         self,
