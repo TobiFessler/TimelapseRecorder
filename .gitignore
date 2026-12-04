@@ -11,3 +11,6 @@ __pycache__
 /build/
 *.egg-info
 /web/node_modules/
+.idea/
+# Made by the IDE; the project locks with requirements.lock.
+uv.lock
