@@ -5,6 +5,10 @@ Description=Zeitmaschine player
 # in either direction systemd stops the one before it starts the other
 # (systemd.unit(5)), whichever way the switch goes.
 After=display-manager.service zeitmaschine-watcher.service
+# The boot splash holds the display until Plymouth quits; started before
+# that, SDL finds no KMSDRM device ("kmsdrm not available") and the player
+# fails 2-4 times per boot (Pi 3, Trixie). getty@tty1 waits the same way.
+After=plymouth-quit.service plymouth-quit-wait.service
 # At a festival nobody restarts it by hand: never give up.
 StartLimitIntervalSec=0
 
