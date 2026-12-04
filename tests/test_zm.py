@@ -748,7 +748,11 @@ def test_update_with_a_failed_web_health_check_rolls_back_like_the_player(
     back = first(calls, "git", "-C", str(pi.repo), "reset", "--keep", OLD_HEAD)
     assert first(calls, "python3", "-I", "-c") < back
     after = calls[back:]
-    assert first(after, "systemctl", "stop", *SERVICES)
+    # Stopped after the last check, before the checkout goes back.
+    last_check = max(
+        i for i, call in enumerate(calls) if call[:3] == ["python3", "-I", "-c"]
+    )
+    first(calls[last_check:back], "systemctl", "stop", *SERVICES)
     assert first(after, "systemctl", "start", WEB)
     assert first(after, "systemctl", "start", "zeitmaschine-player.service")
     assert not [call for call in after if "pip" in call]
@@ -1141,6 +1145,27 @@ def test_an_update_stopped_while_it_goes_back_still_goes_back(pi):
     )
 
 
+def test_a_second_stop_does_not_cut_going_back_short(pi):
+    """systemd sends TERM to the whole unit, a hand presses Ctrl-C twice:
+    once zm goes back on a stop, further ones change nothing."""
+    pi.state |= {
+        "upstream": NEW_HEAD,
+        "player": "early",
+        "kill_at": "systemctl stop",
+        "kill_nth": [2, 3],  # going back, then going back once more
+    }
+    before = pi.current_venv()
+
+    run = pi.zm("update")
+
+    assert pi.state["kill_seen"] == 3
+    assert run.err.splitlines()[-1].endswith(f"Rolled back to {OLD_HEAD}.")
+    assert pi.state["head"] == OLD_HEAD
+    assert pi.current_venv() == before
+    assert "zeitmaschine-player.service" in pi.state["active"]
+    assert pi.state["reports"][-1]["back"] == "yes"
+
+
 def test_an_update_stopped_once_it_is_done_stays_done(pi):
     """zm stopped after the done state: the new version runs and stays."""
     status = pi.data_dir / UPDATE_STATUS
@@ -1246,9 +1271,10 @@ def test_rollback_returns_to_the_commit_and_venv_before_without_pip(pi):
     assert pi.state["head"] == OLD_HEAD
     assert pi.current_venv() == before
     assert not [call for call in run.calls if "pip" in call]
+    # Stopped first: the checkout and the venv go back back to back.
     steps = [
-        first(run.calls, "git", "-C", str(pi.repo), "reset", "--keep"),
         first(run.calls, "systemctl", "stop", *SERVICES),
+        first(run.calls, "git", "-C", str(pi.repo), "reset", "--keep"),
         first(run.calls, "mv", "-T"),
         first(run.calls, "systemctl", "start"),
         first(run.calls, "systemctl", "start", WEB),
@@ -2212,6 +2238,8 @@ def test_update_unit_runs_roots_own_copy_of_zm_for_the_user(pi):
     ) in lines
     assert "User=" not in " ".join(lines)
     assert "TimeoutStartSec=infinity" in lines
+    # Going back on a stop waits for the services to stop.
+    assert "TimeoutStopSec=5min" in lines
     # The desktop entry or zm mode desktop must not stop it halfway.
     assert "IgnoreOnIsolate=yes" in lines
     assert helper.read_bytes() == (pi.repo / "zm").read_bytes()

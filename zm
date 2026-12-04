@@ -725,12 +725,16 @@ web_healthy() {
 # go_back COMMIT VENV [BRANCH]: the checkout at COMMIT, on BRANCH as it
 # was before the update ("-": a detached HEAD; none or main: main, reset
 # to COMMIT), current at VENV, the services restarted; no pip. Else
-# FAILED says what failed. A COMMIT from before the web service has no
+# FAILED says what failed. The services stop first, so the checkout and
+# the venv change back to back: killed in between (the stop timeout),
+# the old code never meets the new venv for long, and nothing runs it. A COMMIT from before the web service has no
 # web subcommand: the web stops but does not start, or it would fail and
 # restart forever. Asked of COMMIT, not the checkout: a dry run does not
 # reset it.
 go_back() {
     local web=yes branch=${3:-$MAIN}
+    FAILED="a service did not stop"
+    stop_services || return
     FAILED="git could not go back to $1"
     if [[ $branch == "$MAIN" ]]; then
         FAILED="git reset --keep $1 failed"
@@ -742,8 +746,6 @@ go_back() {
         # A branch that moved meanwhile stays as it is.
         run_user git -C "$REPO" checkout --quiet --detach "$1" || return
     fi
-    FAILED="a service did not stop"
-    stop_services || return
     FAILED="$VENV could not be switched to $2"
     switch_venv "$2" || return
     FAILED="a service did not start"
@@ -906,6 +908,9 @@ fail_update() {
 # on the old venv or stopped services.
 update_exit() {
     local status=$?
+    # A second signal (systemd sends TERM to the whole unit, Ctrl-C twice)
+    # must not cut going back short.
+    trap '' TERM INT HUP
     if ((DRY_RUN)) || [[ -z $UPDATE_OPEN ]]; then
         return 0
     fi

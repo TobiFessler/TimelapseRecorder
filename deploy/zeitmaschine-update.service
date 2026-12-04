@@ -19,3 +19,7 @@ ExecStart=/usr/local/sbin/zeitmaschine-update update
 # stalled connection, the health checks after some 30 s each. Stopped
 # halfway all the same (a reboot), zm goes back before it exits.
 TimeoutStartSec=infinity
+# Stopped (a reboot, a shutdown), zm goes back: stop the services, check
+# out the old commit, switch the venv, start them again. That waits on
+# systemctl stop, so more than the default 90 s before the SIGKILL.
+TimeoutStopSec=5min

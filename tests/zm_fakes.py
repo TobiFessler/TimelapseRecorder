@@ -36,7 +36,8 @@ zm writes for the screen in state["reports"]. flock fails while
 state["locked"]. python -m zeitmaschine COMMAND sends its caller SIGTERM
 if COMMAND is state["kills"], as systemd stopping the update unit would;
 any fake does so, after it acted, on the state["kill_nth"]th call whose
-name and arguments start with state["kill_at"] (e.g. "systemctl stop").
+name and arguments start with state["kill_at"] (e.g. "systemctl stop"),
+or on each of them if kill_nth is a list.
 
 NetworkManager knows the profile last loaded, state["nm_profile"], and
 the client profile Atelier, and wlan0 runs the hotspot ("hotspot") or
@@ -95,7 +96,8 @@ def _counts_to_kill(state, call):
     if not at or " ".join(call)[: len(at)] != at:
         return False
     state["kill_seen"] = state.get("kill_seen", 0) + 1
-    return state["kill_seen"] == state.get("kill_nth", 1)
+    nth = state.get("kill_nth", 1)
+    return state["kill_seen"] in (nth if isinstance(nth, list) else [nth])
 
 
 def _nothing(_state, _args):
