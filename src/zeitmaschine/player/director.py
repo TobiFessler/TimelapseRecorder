@@ -2,7 +2,7 @@
 service actions out.
 
 Covers preview, playback, visitor and attract mode, the live scene and the
-service mode (spec S1-S10, L1-L7, A1-A4, E1, E6-E8, O1-O7, Z14-Z16).
+service mode (spec S1-S10, L1-L7, A1-A4, E1, E6-E8, O1-O10, Z14-Z16).
 """
 
 import logging
@@ -13,6 +13,7 @@ from typing import Protocol
 
 from zeitmaschine.core.events import Button, ButtonEvent
 from zeitmaschine.core.params import Params
+from zeitmaschine.core.player_settings import PlayerSettings, Visibility
 from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
 from zeitmaschine.inputs.input_gate import InputGate
 from zeitmaschine.player.service_menu import (
@@ -37,12 +38,14 @@ from zeitmaschine.player.view import (
     ServicePage,
     ServiceView,
     Symbol,
+    TimePart,
     View,
+    clock_text,
+    day_text,
     duration_text,
     live_text,
     position_text,
     scene_count_line,
-    time_label,
 )
 
 logger = logging.getLogger(__name__)
@@ -122,12 +125,14 @@ class Director:  # pylint: disable=too-many-instance-attributes
         params: Params,
         gate: InputGate,
         *,
-        progress_bar: bool = True,
+        settings: PlayerSettings | None = None,
     ) -> None:
         self._catalog = catalog
         self._params = params
         self._gate = gate
-        self._progress_bar = progress_bar
+        if settings is None:
+            settings = PlayerSettings(preview_s=params.vorschau_dauer)
+        self._settings = settings
         self._t: float | None = None
         self._scene_total = 0
         self._playable: list[SceneInfo] = []
@@ -180,6 +185,13 @@ class Director:  # pylint: disable=too-many-instance-attributes
     def set_status_lines(self, lines: Sequence[str]) -> None:
         """System status for the service screen, as the app reads it."""
         self._status_lines = tuple(lines)
+
+    def set_settings(self, settings: PlayerSettings) -> None:
+        """Title card and overlay (S6, O10), as the app last read them.
+
+        A title card held now keeps the duration it started with.
+        """
+        self._settings = settings
 
     def update(self, t: float) -> None:
         """Advance to time t."""
@@ -365,6 +377,10 @@ class Director:  # pylint: disable=too-many-instance-attributes
         logger.info("attract mode")
         self._let_go(list(Button), now)
         self._attract = True
+        held = self._scene is not None and self._transport is None
+        if held and self._preview_until is None:
+            # S6: a card held until a press moves on, as attract mode does.
+            self._preview_until = now + self._params.vorschau_dauer
         if self._transport is not None and not self._transport.playing:
             self._transport.toggle_play(now)  # A3: a pause is lifted
 
@@ -450,17 +466,24 @@ class Director:  # pylint: disable=too-many-instance-attributes
             self._scene = scene
 
     def _show_preview(self, index: int, now: float) -> None:
-        """Change to a scene and hold its preview card (S1-S4)."""
+        """Change to a scene and hold its preview card (S1-S4); without
+        a title card it plays at once, one held until a press waits for a
+        time button, in attract mode the default duration (S6)."""
         self._index = index
         self._scene = self._playable[index]
         logger.debug("preview of scene %s", self._scene.id)
         self._transport = None
         self._held_dirs.clear()
-        self._preview_until = now + self._params.vorschau_dauer
+        duration = self._settings.preview_s
+        if duration is None and self._attract:
+            duration = self._params.vorschau_dauer
+        self._preview_until = None if duration is None else now + duration
         self._fade_from = None
         self._end_since = None
         self._last_activity = None
         self._let_go([Button.BACK, Button.FORWARD], now)
+        if duration is not None and duration <= 0.0:
+            self._start_playback(now)
 
     def _start_playback(self, now: float) -> None:
         """A new visit of the scene: frame 0, Play, 1x (S2)."""
@@ -543,6 +566,9 @@ class Director:  # pylint: disable=too-many-instance-attributes
         if self._playable:
             step = _SCENE_STEPS[button]
             self._show_preview((self._index + step) % len(self._playable), t)
+            if self._transport is not None:
+                # O2: without a title card the press shows the overlay.
+                self._last_activity = t
 
     def _time_press(self, button: Button, t: float) -> None:
         self._last_activity = t  # O2
@@ -633,11 +659,21 @@ class Director:  # pylint: disable=too-many-instance-attributes
         return transport.rewind
 
     def _overlay(self, now: float) -> Overlay | None:
-        """O2, O3; while paused it stays at alpha 0, for the symbol (O4)."""
-        alpha = self._overlay_alpha(now)
+        """O2-O4, O10: each element at its setting's alpha; None while
+        none shows."""
         transport = self._transport
-        if alpha <= 0.0 and (transport is None or transport.playing):
+        if transport is None:
             return None
+        settings = self._settings.overlay
+        pressed = self._overlay_alpha(now)
+
+        def alpha(visibility: Visibility) -> float:
+            return {
+                Visibility.ALWAYS: 1.0,
+                Visibility.ON_PRESS: pressed,
+                Visibility.NEVER: 0.0,
+            }[visibility]
+
         if transport.riding:
             symbol = (
                 Symbol.FORWARD
@@ -646,17 +682,33 @@ class Director:  # pylint: disable=too-many-instance-attributes
             )
         else:
             symbol = Symbol.PLAY if transport.playing else Symbol.PAUSE
-        last = self._scene.frame_count - 1
-        return Overlay(
-            alpha=alpha,
+        symbol_alpha = alpha(settings.symbol)
+        if symbol is Symbol.PAUSE and settings.symbol is Visibility.ON_PRESS:
+            symbol_alpha = 1.0  # O4
+        progress = None
+        if settings.progress_bar is not Visibility.NEVER:
+            last = self._scene.frame_count - 1
+            progress = transport.position / last if last > 0 else 0.0
+        title_alpha = alpha(settings.title)
+        overlay = Overlay(
+            alpha=pressed,
             symbol=symbol,
-            progress=(
-                (transport.position / last if last > 0 else 0.0)
-                if self._progress_bar
-                else None
-            ),
-            time_label=self._time_label(transport.frame),
+            progress=progress,
+            symbol_alpha=symbol_alpha,
+            progress_alpha=alpha(settings.progress_bar),
+            time_parts=self._time_parts(transport.frame, alpha),
+            title=self._scene.title if title_alpha > 0.0 else None,
+            title_alpha=title_alpha,
+            band=Visibility.ON_PRESS in settings.values(),
         )
+        shown = (
+            overlay.band and pressed > 0.0,
+            overlay.symbol_alpha > 0.0,
+            progress is not None and overlay.progress_alpha > 0.0,
+            bool(overlay.time_parts),
+            overlay.title is not None,
+        )
+        return overlay if any(shown) else None
 
     def _edge(self, now: float) -> Edge | None:
         """O9: a flash at each hit, held while pushing, then a fade."""
@@ -685,16 +737,31 @@ class Director:  # pylint: disable=too-many-instance-attributes
             and (frame == scene.frame_count - 1 or self._at_now)
         )
 
-    def _time_label(self, frame: int) -> str | None:
-        """O6, O7, L9."""
+    def _time_parts(
+        self, frame: int, alpha: Callable[[Visibility], float]
+    ) -> tuple[TimePart, ...]:
+        """O6, O7, O10, L9: the parts of the time label that show."""
+        settings = self._settings.overlay
+        day, hours = alpha(settings.day), alpha(settings.hours)
         if self._shows_now(frame):
-            return NOW_LABEL
+            now = max(day, hours)  # minutes never show more than hours
+            return (TimePart(NOW_LABEL, now),) if now > 0.0 else ()
         scene = self._scene
         frame_time = self._catalog.frame_time(scene.id, frame)
         if frame_time is None:
-            return None
+            return ()
         wall = frame_time.wall if frame_time.wall_confirmed else None
-        return time_label(frame_time.elapsed_s, wall)
+        parts = []
+        if day > 0.0:
+            parts.append(TimePart(day_text(frame_time.elapsed_s), day))
+        if hours > 0.0:
+            minutes = alpha(settings.minutes) > 0.0
+            # Whether the day ever shows, not whether it shows now: the
+            # hours must not jump while the day fades (O6).
+            by_day = settings.day is not Visibility.NEVER
+            text = clock_text(frame_time.elapsed_s, wall, minutes, by_day)
+            parts.append(TimePart(text, hours))
+        return tuple(parts)
 
     def _opening_progress(self, now: float | None) -> float | None:
         """E6: a hold shorter than SERVICE_PROGRESS_DELAY shows nothing."""

@@ -78,6 +78,19 @@ const injectedRtkApi = api.injectEndpoints({
     reboot: build.mutation<RebootApiResponse, RebootApiArg>({
       query: () => ({ url: `/api/system/reboot`, method: "POST" }),
     }),
+    getPlayer: build.query<GetPlayerApiResponse, GetPlayerApiArg>({
+      query: () => ({ url: `/api/player` }),
+    }),
+    setPlayer: build.mutation<SetPlayerApiResponse, SetPlayerApiArg>({
+      query: (queryArg) => ({
+        url: `/api/player`,
+        method: "PUT",
+        body: queryArg.player,
+      }),
+    }),
+    resetPlayer: build.mutation<ResetPlayerApiResponse, ResetPlayerApiArg>({
+      query: () => ({ url: `/api/player`, method: "DELETE" }),
+    }),
     getHealth: build.query<GetHealthApiResponse, GetHealthApiArg>({
       query: () => ({ url: `/api/health` }),
     }),
@@ -130,6 +143,15 @@ export type ShutdownApiResponse = /** status 202 Successful Response */ any;
 export type ShutdownApiArg = void;
 export type RebootApiResponse = /** status 202 Successful Response */ any;
 export type RebootApiArg = void;
+export type GetPlayerApiResponse = /** status 200 Successful Response */ Player;
+export type GetPlayerApiArg = void;
+export type SetPlayerApiResponse = /** status 200 Successful Response */ Player;
+export type SetPlayerApiArg = {
+  player: Player;
+};
+export type ResetPlayerApiResponse =
+  /** status 200 Successful Response */ Player;
+export type ResetPlayerApiArg = void;
 export type GetHealthApiResponse = /** status 200 Successful Response */ Health;
 export type GetHealthApiArg = void;
 export type RecorderStatus = {
@@ -282,6 +304,26 @@ export type SystemInfo = {
   /** Whether /boot/firmware/config.txt was read, is missing, or exists but could not be read */
   config_txt: "read" | "missing" | "unreadable";
 };
+export type Visibility = "always" | "on_press" | "never";
+export type Overlay = {
+  /** The scene's title, at the top */
+  title: Visibility;
+  /** Play, pause and ride symbol */
+  symbol: Visibility;
+  /** Progress bar at the bottom */
+  progress_bar: Visibility;
+  /** Day of the recording, `Tag 03` */
+  day: Visibility;
+  /** Hour of the time, `14 h` */
+  hours: Visibility;
+  /** Minutes of the time, `14:32` */
+  minutes: Visibility;
+};
+export type Player = {
+  /** Seconds the title card shows before a scene plays; 0 starts it at once, null holds it until a time button is pressed (in attract mode it shows for the default) */
+  preview_s: number | null;
+  overlay: Overlay;
+};
 export type Health = {
   ok: boolean;
 };
@@ -299,5 +341,8 @@ export const {
   useGetSystemQuery,
   useShutdownMutation,
   useRebootMutation,
+  useGetPlayerQuery,
+  useSetPlayerMutation,
+  useResetPlayerMutation,
   useGetHealthQuery,
 } = injectedRtkApi;

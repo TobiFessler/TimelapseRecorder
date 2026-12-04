@@ -116,12 +116,12 @@ class FrameEntry:
 
 def write_data_version(data_dir: Path, version: int = FORMAT_VERSION) -> None:
     """Write VERSION, by default the current format version, atomically."""
-    _write_atomic(data_dir / VERSION_FILE, f"{version}\n")
+    write_atomic(data_dir / VERSION_FILE, f"{version}\n")
 
 
 def write_scene_meta(scene_dir: Path, meta: SceneMeta) -> None:
     """Write scene.toml atomically into an existing scene folder."""
-    _write_atomic(scene_dir / SCENE_FILE, _scene_toml(meta))
+    write_atomic(scene_dir / SCENE_FILE, _scene_toml(meta))
 
 
 def create_frames_file(scene_dir: Path) -> None:
@@ -243,7 +243,8 @@ def slugify(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.decode()).strip("-") or "szene"
 
 
-def _write_atomic(path: Path, text: str) -> None:
+def write_atomic(path: Path, text: str) -> None:
+    """Replace path with text, so a reader sees the old or the new file."""
     tmp = _write_temp(path.parent, text.encode("utf-8"))
     tmp.replace(path)
     fsync_dir(path.parent)

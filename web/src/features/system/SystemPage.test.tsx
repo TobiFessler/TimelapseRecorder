@@ -14,13 +14,28 @@ const INFO = {
   buttons: [],
 };
 
+const PLAYER = {
+  preview_s: 3,
+  overlay: {
+    title: "never",
+    symbol: "on_press",
+    progress_bar: "on_press",
+    day: "on_press",
+    hours: "on_press",
+    minutes: "on_press",
+  },
+};
+
 /** power: how the server answers a power action. */
 function renderPage(
   power: () => Response | Promise<Response> = () => json(null, 202),
 ) {
-  const requests = fakeServer((request) =>
-    request.method === "GET" ? json(INFO) : power(),
-  );
+  const requests = fakeServer((request) => {
+    if (request.method !== "GET") return power();
+    return new URL(request.url).pathname === "/api/player"
+      ? json(PLAYER)
+      : json(INFO);
+  });
   render(
     <Provider store={makeStore()}>
       <MemoryRouter>
@@ -122,9 +137,10 @@ describe("system page", () => {
     await user.click(screen.getByRole("button", { name: "Jetzt neu starten" }));
 
     await waitFor(() =>
-      expect(requests.map((r) => r.method)).toEqual(["GET", "POST"]),
+      expect(requests.map((r) => r.method)).toEqual(["GET", "GET", "POST"]),
     );
     expect(requests.map((r) => r.headers.get("X-Zeitmaschine"))).toEqual([
+      "1",
       "1",
       "1",
     ]);

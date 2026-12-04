@@ -82,10 +82,42 @@ export const api = generated.enhanceEndpoints({
         }
       },
     },
+    setPlayer: {
+      // A choice shows at once; a failed save puts the old one back.
+      async onQueryStarted({ player }, { dispatch, queryFulfilled }) {
+        const patch = dispatch(
+          generated.util.updateQueryData("getPlayer", undefined, () => player),
+        );
+        try {
+          const { data } = await queryFulfilled;
+          dispatch(
+            generated.util.updateQueryData("getPlayer", undefined, () => data),
+          );
+        } catch {
+          patch.undo(); // the caller shows why
+        }
+      },
+    },
+    resetPlayer: {
+      async onQueryStarted(_, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          dispatch(
+            generated.util.updateQueryData("getPlayer", undefined, () => data),
+          );
+        } catch {
+          // The caller shows why; the settings stay as they were.
+        }
+      },
+    },
   },
 });
 
-export const { useOrderScenesMutation } = api;
+export const {
+  useOrderScenesMutation,
+  useSetPlayerMutation,
+  useResetPlayerMutation,
+} = api;
 
 /**
  * The scenes in the order of `ids`. A live scene not named goes first

@@ -11,7 +11,12 @@ import pytest
 from zeitmaschine.core.scenes.format import Crop
 from zeitmaschine.pi.network import NetworkMode, NetworkState
 from zeitmaschine.player.frames import Frame
-from zeitmaschine.player.renderer import AMBER, DisplayConfig, Renderer
+from zeitmaschine.player.renderer import (
+    AMBER,
+    DisplayConfig,
+    Renderer,
+    wrap_lines,
+)
 from zeitmaschine.player.service import AimPicture, wlan_page
 from zeitmaschine.player.transport import Direction
 from zeitmaschine.player.view import (
@@ -22,6 +27,7 @@ from zeitmaschine.player.view import (
     ServicePage,
     ServiceView,
     Symbol,
+    TimePart,
     View,
 )
 
@@ -74,9 +80,19 @@ def grey(level, width=WIDTH, height=HEIGHT):
     return np.full((height, width, 3), level, np.uint8)
 
 
-def overlay(**kwargs):
-    """A fully visible overlay; kwargs replace single fields."""
-    full = Overlay(alpha=1.0, symbol=Symbol.PLAY, progress=1.0, time_label=None)
+def overlay(alpha=1.0, time_label=None, **kwargs):
+    """A fully visible overlay; every element shows at alpha, as after a
+    press; time_label is one time part; kwargs replace single fields."""
+    full = Overlay(
+        alpha=alpha,
+        symbol=Symbol.PLAY,
+        progress=1.0,
+        symbol_alpha=alpha,
+        progress_alpha=alpha,
+        time_parts=(
+            () if time_label is None else (TimePart(time_label, alpha),)
+        ),
+    )
     return dataclasses.replace(full, **kwargs)
 
 
@@ -282,6 +298,80 @@ def test_o3_without_the_progress_bar_the_symbol_moves_down(make_renderer):
     )
 
 
+def only(**kwargs):
+    """An overlay of the given elements only, without the band."""
+    nothing = overlay(alpha=0.0, band=False, progress=None)
+    return dataclasses.replace(nothing, **kwargs)
+
+
+def test_o10_title_sits_top_centre_within_its_width(make_renderer):
+    title = "Kirschblüte im Hof der alten Schule an einem langen Frühlingstag"
+    view = View(scene_id="s", overlay=only(title=title, title_alpha=1.0))
+    lit = shot(make_renderer(), view).mean(axis=-1) > BRIGHT
+
+    rows, columns = np.nonzero(lit)
+    assert rows.size > 0
+    assert rows.max() < HEIGHT // 4
+    # 70 % of the width, centred; a shadow pixel may spill over.
+    assert columns.min() >= WIDTH * 0.15 - 1
+    assert columns.max() <= WIDTH * 0.85 + 1
+
+
+def test_o10_long_title_takes_at_most_two_lines(make_renderer):
+    def lit_height(title):
+        view = View(scene_id="s", overlay=only(title=title, title_alpha=1.0))
+        rows = np.flatnonzero(
+            (shot(make_renderer(), view).mean(axis=-1) > BRIGHT).any(axis=1)
+        )
+        return rows.max() - rows.min()
+
+    two = lit_height("Kirschblüte im Hof der alten Schule")
+    many = lit_height(" ".join(["Kirschblüte im Hof der alten Schule"] * 4))
+    assert many <= two + 2
+
+
+@pytest.mark.parametrize("band", [0.0, 1.0], ids=["no-band", "band"])
+def test_o10_the_title_always_has_a_shadow(make_renderer, band):
+    title = only(title="Hof", title_alpha=1.0, alpha=band, band=True)
+    screen = shot(
+        make_renderer(),
+        View(scene_id="s", overlay=title),
+        make_frame(grey(255)),
+    )
+    top = screen[: HEIGHT // 4].mean(axis=-1)
+    assert top.min() < 200
+
+
+def test_o10_each_time_part_shows_at_its_own_alpha(make_renderer):
+    def lit_columns(*parts):
+        view = View(scene_id="s", overlay=only(time_parts=parts))
+        lit = shot(make_renderer(), view).mean(axis=-1) > BRIGHT
+        return np.flatnonzero(lit.any(axis=0))
+
+    both = lit_columns(TimePart("Tag 03", 1.0), TimePart("14:32", 1.0))
+    day_only = lit_columns(TimePart("Tag 03", 1.0), TimePart("14:32", 0.0))
+    clock = lit_columns(TimePart("14:32", 1.0))
+    # The faded clock keeps its place: the day stays where it was.
+    assert day_only.min() == both.min()
+    assert day_only.max() < clock.min()
+
+
+@pytest.mark.parametrize(
+    ("text", "width", "lines"),
+    [
+        ("Kirschblüte im Hof", 11, ["Kirschblüte", "im Hof"]),
+        ("a b c d e", 3, ["a b", "c…"]),
+        ("Donaudampfschiff", 6, ["Donau…"]),
+        ("Donaudampfschiff fährt", 6, ["Donau…", "fährt"]),
+        ("", 10, []),
+    ],
+)
+def test_o10_wrap_lines_breaks_between_words_and_cuts_the_rest(
+    text, width, lines
+):
+    assert wrap_lines(text, len, width, 2) == lines
+
+
 def test_o8_live_dot_is_red_in_the_top_left_corner(make_renderer):
     screen = shot(make_renderer(), View(scene_id="s", live_dot=True))
     red = is_red(screen)
@@ -301,11 +391,13 @@ def test_o8_live_card_draws_a_red_dot_after_the_duration_line(make_renderer):
 
 
 @pytest.mark.parametrize("progress", [1.0, None], ids=["bar", "no-bar"])
-def test_o4_paused_keeps_the_pause_symbol_bottom_left(make_renderer, progress):
-    faded = overlay(alpha=0.0, symbol=Symbol.PAUSE, progress=progress)
-    screen = shot(
-        make_renderer(), View(scene_id="s", overlay=faded, paused=True)
+def test_o4_a_symbol_shown_without_the_band_stays_bottom_left(
+    make_renderer, progress
+):
+    faded = overlay(
+        alpha=0.0, symbol=Symbol.PAUSE, symbol_alpha=1.0, progress=progress
     )
+    screen = shot(make_renderer(), View(scene_id="s", overlay=faded))
     lit = screen.mean(axis=-1) > BRIGHT
     corner = lit[-HEIGHT // 6 :, : WIDTH // 4]
     assert corner.sum() > 20

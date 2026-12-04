@@ -12,6 +12,11 @@ from hypothesis import strategies as st
 
 from zeitmaschine.core.events import Button, ButtonEvent, RawEvent
 from zeitmaschine.core.params import Params
+from zeitmaschine.core.player_settings import (
+    OverlaySettings,
+    PlayerSettings,
+    Visibility,
+)
 from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
 from zeitmaschine.inputs.input_gate import InputGate
 from zeitmaschine.player.director import (
@@ -33,6 +38,7 @@ from zeitmaschine.player.view import (
     ServiceDialog,
     ServicePage,
     Symbol,
+    clock_text,
     duration_text,
     live_text,
     position_text,
@@ -139,10 +145,11 @@ def run(frames):
     return (frames - 1) / FPS + 2 * SOFT
 
 
-def make(*scenes, times=None, progress_bar=True):
+def make(*scenes, times=None, overlay=OverlaySettings(), preview_s=V):
     """A director over the scenes, started at t=0."""
     catalog = FakeCatalog(scenes, times)
-    director = Director(catalog, P, InputGate(P), progress_bar=progress_bar)
+    chosen = PlayerSettings(preview_s=preview_s, overlay=overlay)
+    director = Director(catalog, P, InputGate(P), settings=chosen)
     director.update(0.0)
     return director, catalog
 
@@ -157,10 +164,14 @@ def release(director, button, t):
     director.handle(ButtonEvent(button, False, t))
 
 
+# How long tap() holds a button.
+TAP = 0.05
+
+
 def tap(director, button, t):
     """A short press and release."""
     press(director, button, t)
-    release(director, button, t + 0.05)
+    release(director, button, t + TAP)
 
 
 def grow(catalog, scene_id, frames):
@@ -252,6 +263,91 @@ def test_s1_scene_buttons_change_scene_at_once_in_a_ring(buttons, expected):
 
     assert view.scene_id == expected
     assert view.preview.alpha == 1.0
+
+
+def test_s6_the_title_card_shows_as_long_as_set():
+    director, _ = make(scene("a"), preview_s=1.5)
+
+    assert director.view(1.4).preview is not None
+    view = director.view(1.5 + PREVIEW_FADE + 0.01)
+    assert view.preview is None
+    assert view.frame > 0
+
+
+def test_s6_without_a_title_card_a_scene_plays_at_once():
+    director, _ = make(scene("a"), scene("b"), preview_s=0.0)
+
+    start = director.view(0.5)
+    assert (start.preview, start.overlay, start.dim) == (None, None, 0.0)
+    assert start.frame > 0
+    tap(director, NEXT, 10.0)
+    view = director.view(10.5)
+    assert (view.scene_id, view.preview) == ("b", None)
+    assert view.frame > 0
+
+
+def test_s6_o2_without_a_title_card_a_scene_press_shows_the_overlay():
+    director, _ = make(
+        scene("a"),
+        scene("b"),
+        overlay=OverlaySettings(title=Visibility.ON_PRESS),
+        preview_s=0.0,
+    )
+    tap(director, NEXT, 10.0)
+
+    overlay = director.view(10.1).overlay
+    assert (overlay.title, overlay.title_alpha) == ("B", 1.0)
+
+
+def visitor_on_card(preview_s):
+    """A director whose visitor flipped to scene b's card at t=1."""
+    director, _ = make(scene("a"), scene("b"), preview_s=preview_s)
+    tap(director, NEXT, 1.0)
+    return director
+
+
+def test_s6_a_card_held_until_a_press_stays_for_a_visitor():
+    director = visitor_on_card(None)
+    view = director.view(1.0 + TIMEOUT - 1.0)
+
+    assert (view.scene_id, view.preview.alpha) == ("b", 1.0)
+
+
+@pytest.mark.parametrize("button", [PLAY, FORWARD, BACK])
+def test_s6_s8_s9_a_time_button_ends_a_card_held_until_a_press(button):
+    director = visitor_on_card(None)
+    tap(director, button, 30.0)
+
+    view = director.view(30.0 + PREVIEW_FADE + 0.01)
+    assert view.preview is None
+
+
+def test_s6_a2_attract_mode_shows_a_card_held_until_a_press_for_v():
+    director, _ = make(scene("a"), preview_s=None)
+
+    assert director.view(V - 0.01).preview is not None
+    assert director.view(V + PREVIEW_FADE + 0.01).preview is None
+
+
+def test_s6_a1_a_card_held_until_a_press_moves_on_once_nobody_is_there():
+    director = visitor_on_card(None)
+    attract = 1.0 + TAP + TIMEOUT  # A1: the last release counts
+
+    assert director.view(attract - 0.01).preview is not None
+    view = director.view(attract + V + PREVIEW_FADE + 0.01)
+    assert (view.scene_id, view.preview) == ("b", None)
+
+
+def test_s6_a2_attract_mode_loops_without_title_cards_too():
+    director, _ = make(
+        scene("a", 30), scene("b", 30), scene("c", 30), preview_s=0.0
+    )
+    cycle = run(30) + ENDE
+
+    views = [director.view(k * cycle + 0.1) for k in range(4)]
+
+    assert [v.scene_id for v in views] == ["a", "b", "c", "a"]
+    assert all(v.preview is None for v in views)
 
 
 def test_s2_every_scene_starts_at_frame_0_with_play():
@@ -1548,7 +1644,9 @@ def test_o3_progress_runs_over_the_whole_scene(frames, progress):
 
 
 def test_o3_without_the_progress_bar_the_overlay_has_no_progress():
-    director, _ = make(scene("a"), progress_bar=False)
+    director, _ = make(
+        scene("a"), overlay=OverlaySettings(progress_bar=Visibility.NEVER)
+    )
     tap(director, PLAY, 1.0)
 
     assert director.view(1.5).overlay.progress is None
@@ -1662,7 +1760,7 @@ def test_o4_pause_symbol_follows_play_at_once_during_a_ride():
         ),
         pytest.param(
             FrameTime(2 * DAY + 50_000, datetime(2026, 7, 3, 14, 32), False),
-            "Tag 03 · 13 h",
+            "Tag 03 · 13:53",
             id="l9-wall-unconfirmed",
         ),
         pytest.param(None, None, id="no-time"),
@@ -1680,8 +1778,8 @@ def test_o6_overlay_shows_the_real_time_of_the_frame(frame_time, label):
     ("fresh", "pause_t", "label"),
     [
         pytest.param(True, 3.0, "JETZT", id="newest-frame"),
-        pytest.param(True, 1.5, "Tag 01 · 00 h", id="before-newest"),
-        pytest.param(False, 3.0, "Tag 01 · 00 h", id="l6-stale"),
+        pytest.param(True, 1.5, "Tag 01 · 00:07", id="before-newest"),
+        pytest.param(False, 3.0, "Tag 01 · 00:29", id="l6-stale"),
     ],
 )
 def test_o7_live_scene_shows_jetzt_at_the_newest_frame(fresh, pause_t, label):
@@ -1706,6 +1804,159 @@ def test_o7_jetzt_stays_while_playback_catches_up_with_a_new_frame():
     view = director.view(end + 0.1)
 
     assert (view.frame, view.overlay.time_label) == (29, "JETZT")
+
+
+ALWAYS, ON_PRESS, NEVER = (
+    Visibility.ALWAYS,
+    Visibility.ON_PRESS,
+    Visibility.NEVER,
+)
+EVERY = ("title", "symbol", "progress_bar", "day", "hours", "minutes")
+# 14:32 on the third day of the recording, on a confirmed clock.
+FRAME_TIME = FrameTime(
+    2 * 86400 + 14 * 3600 + 32 * 60, datetime(2026, 5, 3, 14, 32), True
+)
+
+
+def all_set(visibility):
+    """Every overlay element at visibility."""
+    return OverlaySettings(**{name: visibility for name in EVERY})
+
+
+def test_o10_elements_set_to_always_show_without_a_press():
+    director, _ = make(scene("a"), overlay=all_set(ALWAYS))
+    overlay = director.view(V + 10.0).overlay
+
+    assert overlay.title == "A"
+    assert (overlay.symbol, overlay.alpha, overlay.band) == (
+        Symbol.PLAY,
+        0.0,
+        False,
+    )
+    assert (
+        overlay.title_alpha,
+        overlay.symbol_alpha,
+        overlay.progress_alpha,
+    ) == (1.0, 1.0, 1.0)
+
+
+def test_o10_elements_set_to_never_do_not_show_after_a_press():
+    director, _ = make(
+        scene("a"), times={("a", FPS): FRAME_TIME}, overlay=all_set(NEVER)
+    )
+    tap(director, PLAY, 1.0)
+    tap(director, PLAY, 2.0 + SOFT)  # paused at frame 30
+
+    assert director.view(2.5 + SOFT).overlay is None
+
+
+def test_o10_the_title_shows_on_a_press_and_fades_with_the_overlay():
+    director, _ = make(scene("a"), overlay=OverlaySettings(title=ON_PRESS))
+    assert director.view(V + 1.0).overlay is None
+    tap(director, PLAY, V + 1.0)
+    tap(director, PLAY, V + 1.5)  # playing again
+
+    pressed = director.view(V + 2.0).overlay
+    assert (pressed.title, pressed.title_alpha) == ("A", 1.0)
+    gone = V + 1.5 + TAP + NACHLAUF + OVERLAY_FADE + 0.01
+    assert director.view(gone).overlay is None
+
+
+def test_o10_a_symbol_set_to_never_hides_the_pause_symbol_too():
+    director, _ = make(scene("a"), overlay=OverlaySettings(symbol=NEVER))
+    tap(director, PLAY, 5.0)
+    view = director.view(5.0 + TAP + NACHLAUF + OVERLAY_FADE + 0.01)
+
+    assert view.paused
+    assert view.overlay is None
+
+
+def test_o10_settings_take_effect_at_once():
+    director, _ = make(scene("a"))
+    assert director.view(V + 1.0).overlay is None
+
+    director.set_settings(
+        PlayerSettings(preview_s=V, overlay=OverlaySettings(title=ALWAYS))
+    )
+
+    assert director.view(V + 1.1).overlay.title == "A"
+
+
+@pytest.mark.parametrize(
+    ("day", "hours", "minutes", "pressed", "resting"),
+    [
+        (ALWAYS, ON_PRESS, ON_PRESS, "Tag 03 · 14:32", "Tag 03"),
+        (NEVER, ALWAYS, ON_PRESS, "14:32", "14 h"),
+        (ON_PRESS, ON_PRESS, NEVER, "Tag 03 · 14 h", None),
+        # Minutes never show more than hours.
+        (ON_PRESS, NEVER, ALWAYS, "Tag 03", None),
+    ],
+)
+def test_o10_each_part_of_the_time_label_follows_its_setting(
+    day, hours, minutes, pressed, resting
+):
+    chosen = OverlaySettings(day=day, hours=hours, minutes=minutes)
+    director, _ = make(
+        scene("a"), times={("a", FPS): FRAME_TIME}, overlay=chosen
+    )
+    tap(director, PLAY, 1.0)
+    tap(director, PLAY, 2.0 + SOFT)  # paused at frame 30; O4 keeps it
+    rest = 2.0 + SOFT + TAP + NACHLAUF + OVERLAY_FADE + 0.01
+
+    assert director.view(2.5 + SOFT).overlay.time_label == pressed
+    assert director.view(rest).overlay.time_label == resting
+
+
+@pytest.mark.parametrize(
+    ("day", "resting"),
+    [
+        pytest.param(NEVER, "27:30", id="day-never-counts-on"),
+        # The day may show on a press, so the hours stay within the day.
+        pytest.param(ON_PRESS, "03:30", id="day-on-press-stays-in-the-day"),
+    ],
+)
+def test_o6_without_a_clock_the_day_setting_decides_how_hours_count(
+    day, resting
+):
+    chosen = OverlaySettings(day=day, hours=ALWAYS, minutes=ALWAYS)
+    unconfirmed = FrameTime(DAY + 3 * 3600 + 30 * 60, None, False)
+    director, _ = make(
+        scene("a"), times={("a", FPS): unconfirmed}, overlay=chosen
+    )
+    tap(director, PLAY, 1.0)
+    tap(director, PLAY, 2.0 + SOFT)  # paused at frame 30
+    rest = 2.0 + SOFT + TAP + NACHLAUF + OVERLAY_FADE + 0.01
+
+    assert director.view(rest).overlay.time_label == resting
+
+
+def test_o10_a_part_shown_always_stays_while_the_rest_fades():
+    chosen = OverlaySettings(day=ALWAYS)
+    director, _ = make(
+        scene("a"), times={("a", FPS): FRAME_TIME}, overlay=chosen
+    )
+    tap(director, PLAY, 1.0)
+    tap(director, PLAY, 2.0 + SOFT)
+    fading = 2.0 + SOFT + TAP + NACHLAUF + OVERLAY_FADE / 2
+
+    parts = director.view(fading).overlay.time_parts
+    assert [(p.text, p.alpha) for p in parts] == [
+        ("Tag 03", 1.0),
+        ("14:32", pytest.approx(0.5)),
+    ]
+
+
+def test_o10_jetzt_shows_while_a_part_of_the_time_shows():
+    times = {("live", i): FrameTime(i * 60.0, None, False) for i in range(30)}
+    chosen = OverlaySettings(day=NEVER, hours=ALWAYS, minutes=NEVER)
+    director, _ = make(
+        scene("live", 30, live=True, fresh=True), times=times, overlay=chosen
+    )
+    tap(director, PLAY, 1.0)
+    tap(director, PLAY, 3.0)
+    rest = 3.0 + TAP + NACHLAUF + OVERLAY_FADE + 0.01
+
+    assert director.view(rest).overlay.time_label == "JETZT"
 
 
 # Texts
@@ -1747,11 +1998,59 @@ def test_l5_live_text_uses_the_dative(real, text):
 @pytest.mark.parametrize(
     ("elapsed", "wall", "text"),
     [
-        (0.0, None, "Tag 01 · 00 h"),
-        (2 * DAY + 14 * 3600 + 3599, None, "Tag 03 · 14 h"),
+        (0.0, None, "Tag 01 · 00:00"),
+        (2 * DAY + 14 * 3600 + 3599, None, "Tag 03 · 14:59"),
         (2 * DAY + 1, datetime(2026, 7, 3, 14, 32, 59), "Tag 03 · 14:32"),
-        (99 * DAY, None, "Tag 100 · 00 h"),
+        (99 * DAY, None, "Tag 100 · 00:00"),
     ],
 )
 def test_o6_time_label_shows_day_and_clock_or_hours(elapsed, wall, text):
     assert time_label(elapsed, wall) == text
+
+
+WALL = datetime(2026, 7, 3, 14, 32, 59)
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "wall", "minutes", "by_day", "text"),
+    [
+        pytest.param(
+            DAY + 5 * 3600 + 23 * 60 + 59,
+            None,
+            True,
+            True,
+            "05:23",
+            id="within-the-day",
+        ),
+        pytest.param(
+            DAY + 5 * 3600 + 23 * 60, None, False, True, "05 h", id="hours-only"
+        ),
+        pytest.param(
+            DAY + 3 * 3600 + 30 * 60,
+            None,
+            True,
+            False,
+            "27:30",
+            id="no-day-counts-on",
+        ),
+        pytest.param(
+            DAY + 3 * 3600 + 30 * 60,
+            None,
+            False,
+            False,
+            "27 h",
+            id="no-day-hours-only",
+        ),
+        pytest.param(
+            13 * DAY, None, True, False, "312:00", id="no-day-past-99-h"
+        ),
+        pytest.param(
+            DAY, WALL, True, False, "14:32", id="wall-never-counts-on"
+        ),
+        pytest.param(DAY, WALL, False, False, "14 h", id="wall-hours-only"),
+    ],
+)
+def test_o6_without_a_clock_the_time_counts_hours_and_minutes(
+    elapsed, wall, minutes, by_day, text
+):
+    assert clock_text(elapsed, wall, minutes, by_day) == text

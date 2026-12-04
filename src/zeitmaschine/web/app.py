@@ -30,7 +30,15 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from zeitmaschine.core.config import Config
 from zeitmaschine.core.scenes.catalog import Catalog
-from zeitmaschine.web import camera, captive, events, recording, scenes, status
+from zeitmaschine.web import (
+    camera,
+    captive,
+    events,
+    player,
+    recording,
+    scenes,
+    status,
+)
 from zeitmaschine.web import system as system_api
 from zeitmaschine.web.buttons import BOOT_CONFIG
 from zeitmaschine.web.events import STATUS_PERIOD_S, EventHub
@@ -110,6 +118,7 @@ def create_app(  # pylint: disable=too-many-arguments
     app.include_router(scenes.router)
     app.include_router(camera.router)
     app.include_router(system_api.router)
+    app.include_router(player.router)
     app.include_router(captive.router)
 
     @app.exception_handler(RequestValidationError)

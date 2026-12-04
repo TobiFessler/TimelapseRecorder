@@ -53,17 +53,45 @@ class PreviewCard:
 
 
 @dataclass(frozen=True)
-class Overlay:
-    """Overlay at the bottom edge after a press (O2, O3, O5).
+class TimePart:
+    """One part of the time label (O6, O10), e.g. `Tag 03` or `14:32`."""
 
-    progress runs from 0 to 1 over the scene, None without a progress bar
-    ([display] progress_bar).
+    text: str
+    alpha: float
+
+
+TIME_SEPARATOR = " · "
+
+
+@dataclass(frozen=True)
+class Overlay:  # pylint: disable=too-many-instance-attributes
+    """Overlay elements over the playing scene (O2-O5, O10).
+
+    alpha: the fade after a press, of the band and every element shown on
+    a press (O2). band: whether the band behind the bottom row shows, only
+    when an element is shown on a press. The *_alpha fields are each
+    element's own, from its setting: 1 always, alpha on a press, 0 never.
+    progress runs from 0 to 1 over the scene, None without a progress bar.
+    time_parts: the time label, right-aligned, parts joined by
+    TIME_SEPARATOR. title: the scene's title at the top, None without.
     """
 
     alpha: float
     symbol: Symbol
     progress: float | None
-    time_label: str | None
+    symbol_alpha: float = 0.0
+    progress_alpha: float = 0.0
+    time_parts: tuple[TimePart, ...] = ()
+    title: str | None = None
+    title_alpha: float = 0.0
+    band: bool = True
+
+    @property
+    def time_label(self) -> str | None:
+        """The whole time label as text, None without one."""
+        if not self.time_parts:
+            return None
+        return TIME_SEPARATOR.join(part.text for part in self.time_parts)
 
 
 @dataclass(frozen=True)
@@ -176,12 +204,32 @@ def time_label(elapsed_s: float, wall: datetime | None) -> str:
     wall is the frame's confirmed local time (L9); without it the label
     counts hours since the start of the recording day.
     """
-    day = math.floor(elapsed_s / _DAY_S) + 1
+    return f"{day_text(elapsed_s)}{TIME_SEPARATOR}{clock_text(elapsed_s, wall)}"
+
+
+def day_text(elapsed_s: float) -> str:
+    """The day of the recording at a frame (O6), e.g. `Tag 03`."""
+    return f"Tag {math.floor(elapsed_s / _DAY_S) + 1:02d}"
+
+
+def clock_text(
+    elapsed_s: float,
+    wall: datetime | None,
+    minutes: bool = True,
+    by_day: bool = True,
+) -> str:
+    """The time at a frame (O6, O10), e.g. `14:32` or `14 h`.
+
+    wall is the confirmed time of day. Without it the time counts from the
+    start of the recording day, or with by_day False from the start of the
+    recording, past 24 h.
+    """
     if wall is not None:
-        return f"Tag {day:02d} · {wall:%H:%M}"
-    hours = math.floor((elapsed_s % _DAY_S) / _HOUR_S)
+        return f"{wall:%H:%M}" if minutes else f"{wall:%H} h"
+    span = elapsed_s % _DAY_S if by_day else elapsed_s
+    hours, mins = divmod(math.floor(span / 60), 60)
     # Two digits, so the label keeps its width while scrubbing.
-    return f"Tag {day:02d} · {hours:02d} h"
+    return f"{hours:02d}:{mins:02d}" if minutes else f"{hours:02d} h"
 
 
 def scene_count_line(total: int, playable: int) -> str:

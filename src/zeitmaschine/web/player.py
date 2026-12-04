@@ -1,0 +1,115 @@
+"""`/api/player`: title card and overlay of the player (S6, O10).
+
+Stored in player.json in the data dir (docs/data-format.md); the player
+rereads it within a few seconds, without a restart.
+"""
+
+import asyncio
+import logging
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, Field
+
+from zeitmaschine.core.player_settings import (
+    MAX_PREVIEW_S,
+    OverlaySettings,
+    PlayerSettings,
+    Visibility,
+    default_settings,
+    read_settings,
+    remove_settings,
+    write_settings,
+)
+from zeitmaschine.web.recording import in_german, written
+
+logger = logging.getLogger(__name__)
+
+PreviewSeconds = Annotated[
+    Annotated[float, Field(ge=0, le=MAX_PREVIEW_S, allow_inf_nan=False)] | None,
+    in_german(
+        f"Die Titelkarte dauert 0 bis {MAX_PREVIEW_S:g} Sekunden oder bis"
+        " zum Tastendruck."
+    ),
+]
+
+
+class Overlay(BaseModel):
+    """When each element of the overlay shows: always, on a press or never.
+
+    minutes never show more than hours; a higher minutes is stored and
+    answered as hours.
+    """
+
+    title: Visibility = Field(description="The scene's title, at the top")
+    symbol: Visibility = Field(description="Play, pause and ride symbol")
+    progress_bar: Visibility = Field(description="Progress bar at the bottom")
+    day: Visibility = Field(description="Day of the recording, `Tag 03`")
+    hours: Visibility = Field(description="Hour of the time, `14 h`")
+    minutes: Visibility = Field(description="Minutes of the time, `14:32`")
+
+
+class Player(BaseModel):
+    """What the player shows: title card and overlay."""
+
+    preview_s: PreviewSeconds = Field(
+        description="Seconds the title card shows before a scene plays;"
+        " 0 starts it at once, null holds it until a time button is pressed"
+        " (in attract mode it shows for the default)"
+    )
+    overlay: Overlay
+
+    @classmethod
+    def of(cls, settings: PlayerSettings) -> "Player":
+        """The model of settings."""
+        return cls(
+            preview_s=settings.preview_s,
+            overlay=Overlay(**settings.overlay.to_mapping()),
+        )
+
+    def settings(self) -> PlayerSettings:
+        """The settings of the model."""
+        return PlayerSettings(
+            preview_s=self.preview_s,
+            overlay=OverlaySettings(**dict(self.overlay)),
+        )
+
+
+router = APIRouter(prefix="/api/player")
+
+
+@router.get("")
+async def get_player(request: Request) -> Player:
+    """The current settings; the defaults without any stored."""
+    data_dir: Path = request.app.state.config.data_dir
+    default = _default(request)
+    try:
+        settings = await asyncio.to_thread(read_settings, data_dir, default)
+    except (OSError, ValueError) as error:
+        # The player shows the defaults then too; a change replaces it.
+        logger.warning("player settings: %s", error)
+        settings = default
+    return Player.of(settings)
+
+
+@router.put("")
+async def set_player(request: Request, player: Player) -> Player:
+    """Store new settings; returns them as stored."""
+    settings = player.settings()
+    await written(write_settings, request.app.state.config.data_dir, settings)
+    return Player.of(settings)
+
+
+@router.delete("")
+async def reset_player(request: Request) -> Player:
+    """Back to the defaults; returns them."""
+    await written(remove_settings, request.app.state.config.data_dir)
+    return Player.of(_default(request))
+
+
+def _default(request: Request) -> PlayerSettings:
+    config = request.app.state.config
+    return default_settings(
+        config.display.progress_bar, config.params.vorschau_dauer
+    )

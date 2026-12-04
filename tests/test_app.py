@@ -20,6 +20,13 @@ import simplejpeg
 from zeitmaschine.core.config import Config
 from zeitmaschine.core.events import Button, RawEvent
 from zeitmaschine.core.params import Params
+from zeitmaschine.core.player_settings import (
+    PLAYER_FILE,
+    OverlaySettings,
+    PlayerSettings,
+    Visibility,
+    write_settings,
+)
 from zeitmaschine.core.scenes.catalog import Catalog
 from zeitmaschine.core.scenes.edit import live_scenes
 from zeitmaschine.core.scenes.format import (
@@ -288,6 +295,34 @@ def test_o1_mouse_cursor_is_hidden(make_player):
     make_player(ScriptedSource())
 
     assert not pygame.mouse.get_visible()
+
+
+def test_o10_the_player_takes_up_new_settings_as_it_runs(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    player = make_player(ScriptedSource())
+    for _ in range(HALTEN_FRAMES):  # past the preview card
+        view = player.step().view
+    assert view.preview is None and view.overlay is None
+
+    overlay = OverlaySettings(title=Visibility.ALWAYS)
+    write_settings(data_dir, PlayerSettings(overlay=overlay))
+
+    wait_until(lambda: player.step().view.overlay is not None)
+    assert player.step().view.overlay.title == "a"
+
+
+def test_o10_a_broken_settings_file_means_the_defaults_logged_once(
+    make_player, data_dir, fast_upkeep, caplog
+):  # pylint: disable=unused-argument
+    (data_dir / PLAYER_FILE).write_text("{", encoding="utf-8")
+    caplog.set_level(logging.WARNING, logger=app.__name__)
+    player = make_player(ScriptedSource())
+    beats = [heartbeat_of(player, data_dir)["beats"] for _ in range(3)]
+
+    assert beats[-1] > beats[0]  # the background thread reread meanwhile
+    warnings = [r for r in caplog.records if "player.json" in r.getMessage()]
+    assert len(warnings) == 1
 
 
 def has_status(lines):

@@ -24,6 +24,11 @@ import pygame
 
 from zeitmaschine.core.config import Config, DisplaySettings
 from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.core.player_settings import (
+    PlayerSettings,
+    default_settings,
+    read_settings,
+)
 from zeitmaschine.core.scenes.catalog import FrameTime, Scene, SceneInfo
 from zeitmaschine.core.scenes.edit import live_scenes, new_scene
 from zeitmaschine.core.scenes.format import (
@@ -165,11 +170,14 @@ class Player:  # pylint: disable=too-many-instance-attributes
             display_hz=hz,
         )
         self._gate = InputGate(config.params, source.initially_down())
+        self._default_settings = default_settings(
+            config.display.progress_bar, config.params.vorschau_dauer
+        )
+        self._settings_error: str | None = None
+        # Swapped whole by the background thread, read by the render loop.
+        self._settings = self._read_settings()
         self._director = Director(
-            catalog,
-            config.params,
-            self._gate,
-            progress_bar=config.display.progress_bar,
+            catalog, config.params, self._gate, settings=self._settings
         )
         self._version = _version()
         # zm update checks that the player it started runs the new commit.
@@ -244,6 +252,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
                 self._director.handle(event)
         for event in self._gate.tick(t):
             self._director.handle(event)
+        self._director.set_settings(self._settings)
         session, lines = self._status_lines
         self._director.set_status_lines(
             lines if session == self._session else ()
@@ -385,6 +394,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
                 if now >= next_refresh:
                     next_refresh = now + CATALOG_REFRESH_S
                     self._refresh_catalog(generations)
+                    self._settings = self._read_settings()
                     # Only shown in the service mode, so only read there.
                     if self._service_open:
                         self._refresh_service()
@@ -495,6 +505,20 @@ class Player:  # pylint: disable=too-many-instance-attributes
             "new live scene %s (%s) from the service mode", scene_id, title
         )
         return title
+
+    def _read_settings(self) -> PlayerSettings:
+        """player.json, which the web service writes (S6, O10); a bad
+        one means the defaults."""
+        try:
+            settings = read_settings(self._data_dir, self._default_settings)
+        except (OSError, ValueError) as error:
+            # Reread every few seconds: logged once, not on every read.
+            if str(error) != self._settings_error:
+                logger.warning("player settings: %s", error)
+            self._settings_error = str(error)
+            return self._default_settings
+        self._settings_error = None
+        return settings
 
     def _refresh_catalog(
         self, generations: dict[str, tuple[Scene, int]]

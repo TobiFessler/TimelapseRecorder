@@ -23,6 +23,7 @@ import {
   useShutdownMutation,
 } from "@/shared/api/generated";
 import { addressUrl } from "./address";
+import { PlayerCard } from "./PlayerCard";
 
 export function SystemPage() {
   const { data, isError } = useGetSystemQuery();
@@ -36,6 +37,7 @@ export function SystemPage() {
           {isError ? "System nicht erreichbar." : "Lade System …"}
         </p>
       )}
+      <PlayerCard />
       <PowerCard />
     </div>
   );
@@ -128,7 +130,7 @@ function PowerCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Strom</CardTitle>
+        <CardTitle>Gerät</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         {sent !== null && (

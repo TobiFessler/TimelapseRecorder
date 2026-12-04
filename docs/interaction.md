@@ -192,6 +192,22 @@ Ergebnis in der Übersicht:
   - optional eine kurze Beschreibung
   - reale Dauer im Verhältnis zur Laufzeit, z. B. `7 Tage in 45 Sekunden`
     (nur wenn Zeitstempel vorhanden sind)
+
+  Wie lange die Titelkarte steht (`VORSCHAU_DAUER`), ist in der
+  Weboberfläche einstellbar (System → Player), von 0 bis 10 s in Schritten
+  von 0,5 s; wirksam ab dem nächsten Szenenwechsel, ohne Neustart. Bei 0 s
+  gibt es keine Titelkarte: Jede Szene startet sofort, ohne Überblendung,
+  auch im Ablaufmodus, und S4 blättert direkt durch die Szenen. Der Druck
+  auf eine Szenentaste blendet dann wie jeder Tastendruck das Overlay ein
+  (O2); steht der Szenentitel auf „Bei Tastendruck“ (O10), zeigt er den
+  Namen der neuen Szene.
+
+  Einen Schritt über 10 s steht „Bis Start“: Die Titelkarte bleibt, bis
+  ein Besucher Play/Pause (S8), ◀◀ oder ▶▶ (S9) drückt. Szenentasten
+  blättern weiter durch die Karten.
+  Im Ablaufmodus steht sie `VORSCHAU_DAUER` aus der `config.toml`, und
+  beginnt der Ablaufmodus (A1), während eine Karte steht, läuft die Szene
+  nach dieser Dauer los.
 - **S7** Nach `VORSCHAU_DAUER` blendet die Vorschau weich in die Wiedergabe
   über, die dabei anfährt (Z17).
 - **S8** Play/Pause beendet die Vorschau sofort und startet die Wiedergabe
@@ -339,25 +355,51 @@ einem Neustart die Uhrzeit nicht.
 ### Normale Wiedergabe
 
 - **O1** Das Bild füllt das Display. Keine dauerhaft sichtbaren Elemente,
-  außer dem Pause-Symbol (O4) und dem Live-Punkt (O8). Kein Mauszeiger, auch
-  wenn eine Maus angeschlossen ist.
+  außer dem Pause-Symbol (O4), dem Live-Punkt (O8) und den Elementen, die
+  auf „Immer“ stehen (O10). Kein Mauszeiger, auch wenn eine Maus
+  angeschlossen ist.
 
 ### Overlay
 
 - **O2** Jeder Tastendruck blendet ein dezentes Overlay ein. Es bleibt
   sichtbar, solange eine Fahrt läuft, und blendet `OVERLAY_NACHLAUF` nach der
   letzten Aktivität aus.
-- **O3** Elemente des Overlays:
+- **O3** Elemente des Overlays, jedes einstellbar (O10):
   - Symbol für den Zustand: ◀◀, ▶▶, ▶ oder ❚❚
-  - dünner Fortschrittsbalken über die ganze Szene; abschaltbar mit
-    `progress_bar = false` in `[display]` der `config.toml`. Ohne Balken
+  - dünner Fortschrittsbalken über die ganze Szene. Steht er auf „Nie“,
     rücken Symbol und Zeit an seinen Platz nach unten. Den Anschlag zeigt
     in beiden Fällen die Leuchtkante (O9), nicht der Balken.
   - reale Zeit an der aktuellen Position (O6), sofern Zeitstempel vorhanden
+  - Titel der Szene, oben in der Mitte
 - **O4** Bei `Pause` bleibt das Pause-Symbol des Overlays unten dauerhaft
-  sichtbar, auch wenn das Overlay ausgeblendet ist.
+  sichtbar, auch wenn das Overlay ausgeblendet ist. Steht das Symbol auf
+  „Nie“ (O10), gibt es auch in der Pause keins.
 - **O5** Das Overlay sitzt am unteren Rand, also nahe bei den Tasten, damit
   Druck und Reaktion zusammengehören.
+
+### Einstellbare Elemente
+
+- **O10** In der Weboberfläche (System → Player) ist für jedes Element
+  einstellbar, wann es erscheint: Szenentitel, Symbol, Fortschrittsbalken,
+  Tag, Stunden und Minuten, je „Immer“, „Bei Tastendruck“ oder „Nie“.
+  Standard: alles bei Tastendruck, der Titel nie. Der Player übernimmt eine
+  Änderung nach spätestens 2 s, ohne Neustart.
+  - „Bei Tastendruck“ blendet mit dem Overlay ein und aus (O2), „Immer“
+    bleibt stehen, auch ohne Druck und im Ablaufmodus. In der Vorschau
+    (S6) und im Servicemodus gibt es kein Overlay.
+  - Das dunkle Band hinter der unteren Zeile erscheint nur nach einem
+    Druck und nur, wenn ein Element auf „Bei Tastendruck“ steht. Ohne Band
+    hat jedes Element einen Schatten, damit es auf hellem Bild lesbar
+    bleibt; der Titel oben hat ihn immer.
+  - Die Teile der Zeit erscheinen je für sich: Steht der Tag auf „Immer“
+    und die Uhrzeit auf „Bei Tastendruck“, steht in Ruhe `Tag 03` und nach
+    einem Druck `Tag 03 · 14:32`. Minuten gibt es nur mit Stunden; ohne
+    Minuten zeigt die Uhrzeit `14 h`. Das gilt auch ohne bestätigte
+    Uhrzeit (O6). `JETZT` (O7) erscheint, sobald Tag
+    oder Stunden zu sehen sind.
+  - Der Titel steht oben in der Mitte, höchstens 70 % der Bildbreite breit
+    und höchstens zwei Zeilen hoch. Er bricht zwischen Wörtern um; was
+    nicht passt, endet mit „…“.
 
 ### Reale Zeit
 
@@ -365,8 +407,13 @@ einem Neustart die Uhrzeit nicht.
   aufgenommenen Vorgangs. Sie läuft beim Spulen mit.
   - Uhrzeit des Bildes bestätigt (L9): `Tag 03 · 14:32` (Tag seit
     Aufnahmebeginn, Uhrzeit der Aufnahme)
-  - nur die Aufnahmezeit bekannt: `Tag 03 · 14 h` (Stunden seit Beginn des
-    Tages 03 der Aufnahme)
+  - nur die Aufnahmezeit bekannt: `Tag 03 · 14 h`, mit Minuten (O10)
+    `Tag 03 · 14:05` (Stunden und Minuten seit Beginn des Tages 03 der
+    Aufnahme). Steht der Tag auf „Nie“, zählen die Stunden ab
+    Aufnahmebeginn durch: `62 h` oder `62:05`. Steht er auf „Bei
+    Tastendruck“, zählen sie innerhalb des Tages, auch solange der Tag
+    gerade nicht zu sehen ist; so springt die Zahl beim Einblenden nicht.
+  - Eine bestätigte Uhrzeit zählt nie durch: Ohne Tag steht `14:32`.
   - keine Zeitinformation: nur der Fortschrittsbalken
 - **O7** In der Live-Szene steht am neuesten Bild `JETZT` statt der Zeit (L4).
 - **O8** Ein roter Punkt blinkt wie die Aufnahmeleuchte einer Kamera
@@ -424,7 +471,7 @@ einem Neustart die Uhrzeit nicht.
 | `ANFAHREN` | 0,5 s | Weiches Anfahren von 1× am Anfang und Abbremsen am Ende einer Szene (Z17), auch Anfahren und Abbremsen des Rücklaufs (Z16) |
 | `ENDE_HALTEN` | 2 s | Letztes Bild stehen lassen, bevor es weitergeht |
 | `RUECKLAUF` | 3 s | Dauer des Rücklaufs zum Anfang (Z16); kürzer in Szenen, in denen er sonst langsamer als `SPUL_START` wäre |
-| `VORSCHAU_DAUER` | 3 s | Anzeigedauer der Titelkarte |
+| `VORSCHAU_DAUER` | 3 s | Anzeigedauer der Titelkarte; die Weboberfläche überschreibt sie (S6), 0 = keine; im Ablaufmodus auch für „Bis Start“ |
 | `OVERLAY_NACHLAUF` | 2 s | Overlay nach der letzten Aktivität ausblenden |
 | `INAKTIV_TIMEOUT` | 60 s | Ohne Tastendruck: zurück in den Ablaufmodus |
 | `KLEMM_TIMEOUT` | 20 s | Länger gehaltene Taste gilt als losgelassen |

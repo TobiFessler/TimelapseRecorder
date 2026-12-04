@@ -15,6 +15,7 @@ text, append-only where it grows, and tolerant of a half-written last line.
   recorder-status.json      what the recorder does now
   preview-request           touched to ask the recorder for a preview
   preview.jpg               the latest preview frame
+  player.json               title card and overlay of the player
   scenes/
     <slug>/                 one folder per scene; the slug is the scene id
       scene.toml            title and settings
@@ -325,6 +326,37 @@ back the state the error replaced (`recording`, `disk_low`,
 meanwhile; without a live scene a request that lapses does so too. Both
 files may be missing; `preview.jpg` may be old, so readers go by
 `preview_active` and `preview_index` in the status file.
+
+## `player.json`
+
+Written by the web service when the player is set on the phone, read by
+the player at start and then every 2 s. One JSON object: `preview_s`, the
+seconds the title card shows before a scene plays (S6), 0 to 10, 0 for no
+card, `null` to hold it until a time button is pressed (in attract mode
+it then shows for `[params] vorschau_dauer`); `overlay`, one key per overlay element (O10), each `"always"`,
+`"on_press"` or `"never"`:
+
+```json
+{
+  "preview_s": 3.0,
+  "overlay": {
+    "title": "never",
+    "symbol": "on_press",
+    "progress_bar": "on_press",
+    "day": "on_press",
+    "hours": "on_press",
+    "minutes": "on_press"
+  }
+}
+```
+
+A missing key takes its default, as does the whole file when it is
+missing: `preview_s` then follows `[params] vorschau_dauer` and
+`progress_bar` follows `[display] progress_bar` of `config.toml`.
+Minutes never show more than hours: a higher `minutes` counts as `hours`.
+A file that is no JSON object, or holds an unknown key or a bad value,
+counts as missing; the player logs it once. Replaced atomically (temp
+file, fsync, rename); deleted to go back to the defaults.
 
 ## Compatibility
 

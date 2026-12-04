@@ -456,6 +456,79 @@
         }
       }
     },
+    "/api/player": {
+      "get": {
+        "summary": "Get Player",
+        "description": "The current settings; the defaults without any stored.",
+        "operationId": "get_player",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Player"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Set Player",
+        "description": "Store new settings; returns them as stored.",
+        "operationId": "set_player",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Player"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Player"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Reset Player",
+        "description": "Back to the defaults; returns them.",
+        "operationId": "reset_player",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Player"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "summary": "Get Health",
@@ -687,6 +760,73 @@
         ],
         "title": "NewRecording",
         "description": "A scene to record from now on; title and description stored trimmed."
+      },
+      "Overlay": {
+        "properties": {
+          "title": {
+            "$ref": "#/components/schemas/Visibility",
+            "description": "The scene's title, at the top"
+          },
+          "symbol": {
+            "$ref": "#/components/schemas/Visibility",
+            "description": "Play, pause and ride symbol"
+          },
+          "progress_bar": {
+            "$ref": "#/components/schemas/Visibility",
+            "description": "Progress bar at the bottom"
+          },
+          "day": {
+            "$ref": "#/components/schemas/Visibility",
+            "description": "Day of the recording, `Tag 03`"
+          },
+          "hours": {
+            "$ref": "#/components/schemas/Visibility",
+            "description": "Hour of the time, `14 h`"
+          },
+          "minutes": {
+            "$ref": "#/components/schemas/Visibility",
+            "description": "Minutes of the time, `14:32`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "symbol",
+          "progress_bar",
+          "day",
+          "hours",
+          "minutes"
+        ],
+        "title": "Overlay",
+        "description": "When each element of the overlay shows: always, on a press or never.\n\nminutes never show more than hours; a higher minutes is stored and\nanswered as hours."
+      },
+      "Player": {
+        "properties": {
+          "preview_s": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview S",
+            "description": "Seconds the title card shows before a scene plays; 0 starts it at once, null holds it until a time button is pressed (in attract mode it shows for the default)"
+          },
+          "overlay": {
+            "$ref": "#/components/schemas/Overlay"
+          }
+        },
+        "type": "object",
+        "required": [
+          "preview_s",
+          "overlay"
+        ],
+        "title": "Player",
+        "description": "What the player shows: title card and overlay."
       },
       "PlayerStatus": {
         "properties": {
@@ -1322,6 +1462,16 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "Visibility": {
+        "type": "string",
+        "enum": [
+          "always",
+          "on_press",
+          "never"
+        ],
+        "title": "Visibility",
+        "description": "When an overlay element shows."
       }
     }
   }

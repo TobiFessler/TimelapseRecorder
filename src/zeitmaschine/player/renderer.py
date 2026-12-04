@@ -9,6 +9,7 @@ import logging
 import math
 import textwrap
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +31,7 @@ from zeitmaschine.player.service import (
 )
 from zeitmaschine.player.transport import Direction
 from zeitmaschine.player.view import (
+    TIME_SEPARATOR,
     TITLE,
     Edge,
     Overlay,
@@ -38,6 +40,7 @@ from zeitmaschine.player.view import (
     ServicePage,
     ServiceView,
     Symbol,
+    TimePart,
     View,
 )
 
@@ -55,6 +58,7 @@ _TITLE_SIZE = 0.05
 _DESCRIPTION_SIZE = 0.024
 _SMALL_SIZE = 0.02
 _TIME_SIZE = 0.028
+_OVERLAY_TITLE_SIZE = 0.032
 _MIN_FONT_PX = 8
 # Titles and descriptions may be long; they wrap, centred, within the margins.
 _WRAPPED_STYLES = ("title", "description")
@@ -67,6 +71,9 @@ _BAR_TRACK_ALPHA = 0.3
 _EDGE_WIDTH = 0.06  # the glow at a bound (O9), of the logical width
 _EDGE_ALPHA = 0.85  # at the very edge, at full strength
 _SYMBOL_SIZE = 0.03
+# O10: the scene title at the top, centred, clear of the live dot.
+_OVERLAY_TITLE_WIDTH = 0.7  # of the logical width
+_OVERLAY_TITLE_LINES = 2
 _LIVE_DOT_SIZE = 0.02  # diameter, of the logical height
 _DISC_STEPS = 24
 _CARD_DOT_SIZE = 0.5  # diameter, of the duration line's height
@@ -104,7 +111,44 @@ _GLYPH_FALLBACK = str.maketrans("◀▶❚", "<>|")
 # Text textures kept, least recently used dropped first: at full speed
 # the time label changes every refresh, and a service screen shows some
 # forty texts at once.
-_TEXT_CACHE_SIZE = 64
+_TEXT_CACHE_SIZE = 96
+
+
+def wrap_lines(
+    text: str,
+    measure: Callable[[str], float],
+    max_width: float,
+    max_lines: int,
+) -> list[str]:
+    """text in at most max_lines lines no wider than max_width (O10).
+
+    Breaks between words; measure gives a text's width. A word too wide
+    for a line on its own, and the last line when text needs more lines,
+    are cut and end in an ellipsis.
+    """
+    lines: list[str] = []
+    for word in text.split():
+        joined = f"{lines[-1]} {word}" if lines else word
+        if lines and measure(joined) <= max_width:
+            lines[-1] = joined
+        else:
+            lines.append(word)
+    cut = len(lines) > max_lines
+    lines = lines[:max_lines]
+    for index, line in enumerate(lines):
+        last = index == len(lines) - 1
+        if measure(line) > max_width or (cut and last):
+            lines[index] = _ellipsized(line, measure, max_width)
+    return lines
+
+
+def _ellipsized(
+    line: str, measure: Callable[[str], float], max_width: float
+) -> str:
+    """line cut until it fits with an ellipsis after it."""
+    while line and measure(f"{line}…") > max_width:
+        line = line[:-1].rstrip()
+    return f"{line}…"
 
 
 @dataclass(frozen=True)
@@ -156,7 +200,12 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self._edge_glow = self._glow()
         self._frame: Frame | None = None
         self._frame_texture: video.Texture | None = None
-        self._texts: OrderedDict[tuple[str, str], video.Texture] = OrderedDict()
+        self._texts: OrderedDict[
+            tuple[str, str, tuple[int, int, int]], video.Texture
+        ] = OrderedDict()
+        # The last overlay title and its lines (O10): wrapping measures
+        # every word, too much for every refresh.
+        self._title_lines: tuple[str, list[str]] | None = None
         # The QR codes on screen, by payload.
         self._qr_textures: dict[str, video.Texture] = {}
         # The status lines last wrapped and the parts of each: they change
@@ -201,10 +250,8 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 self._fill((0, 0, *self._logical), BLACK, view.dim)
             if view.preview is not None and view.preview.alpha > 0:
                 self._draw_preview(view.preview)
-            if view.overlay is not None and (
-                view.overlay.alpha > 0 or view.paused
-            ):
-                self._draw_overlay(view.overlay, view.paused)
+            if view.overlay is not None:
+                self._draw_overlay(view.overlay)
             if view.edge is not None:
                 self._draw_edge(view.edge)
         if view.live_dot and view.service is None:
@@ -252,6 +299,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             "description": (config.title_font, _DESCRIPTION_SIZE),
             "small": (config.mono_font, _SMALL_SIZE),
             "time": (config.mono_font, _TIME_SIZE),
+            "overlay_title": (config.title_font, _OVERLAY_TITLE_SIZE),
         }
         fonts = {}
         for name, (file_name, size) in styles.items():
@@ -361,12 +409,16 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             centre = (rect.right + 2 * radius, rect.centery)
             self._disc(centre, radius, RED, card.alpha)
 
-    def _draw_overlay(self, overlay: Overlay, paused: bool) -> None:
+    def _draw_overlay(self, overlay: Overlay) -> None:
         width, height = self._logical
-        alpha = overlay.alpha
-        band = height * _BAND_HEIGHT
-        self._backdrop.alpha = round(255 * alpha)
-        self._backdrop.draw(dstrect=(0, height - band, width, band))
+        band_alpha = overlay.alpha if overlay.band else 0.0
+        if band_alpha > 0:
+            band = height * _BAND_HEIGHT
+            self._backdrop.alpha = round(255 * band_alpha)
+            self._backdrop.draw(dstrect=(0, height - band, width, band))
+        # O4, O10: without the band a shadow keeps the elements readable
+        # over a bright frame.
+        shade = 1.0 - band_alpha
         margin = width * _MARGIN
         if overlay.progress is None:
             # Without the bar the row moves down to where the bar was.
@@ -374,35 +426,101 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         else:
             bar_h = max(2.0, height * _BAR_HEIGHT)
             bar_y = height - margin - bar_h
-            self._draw_bar(overlay, bar_y, bar_h)
+            if overlay.progress_alpha > 0:
+                self._draw_bar(
+                    overlay.progress, overlay.progress_alpha, bar_y, bar_h
+                )
             row_bottom = bar_y - margin / 2
         size = height * _SYMBOL_SIZE
         top = row_bottom - size
-        if paused and overlay.symbol is Symbol.PAUSE:
-            # O4: it stays when the band has faded; a shadow keeps it
-            # readable over a bright frame.
-            shadow = max(1.0, size / 12)
-            self._pause(
-                margin + shadow, top + shadow, size, BLACK, _SHADOW_ALPHA
-            )
-            self._pause(margin, top, size, OFF_WHITE, 1.0)
-        else:
+        if overlay.symbol_alpha > 0:
+            alpha = overlay.symbol_alpha
+            if shade > 0:
+                offset = max(1.0, size / 12)
+                self._symbol(
+                    overlay.symbol,
+                    margin + offset,
+                    top + offset,
+                    size,
+                    alpha * _SHADOW_ALPHA * shade,
+                    colour=BLACK,
+                )
             self._symbol(overlay.symbol, margin, top, size, alpha)
-        if overlay.time_label:
-            self._text(
-                "time",
-                overlay.time_label,
-                alpha,
-                midright=(width - margin, row_bottom - size / 2),
-            )
+        self._draw_time(
+            overlay.time_parts, (width - margin, row_bottom - size / 2), shade
+        )
+        if overlay.title is not None and overlay.title_alpha > 0:
+            # At the top, never over the band: always with its shadow.
+            self._draw_title(overlay.title, overlay.title_alpha)
 
-    def _draw_bar(self, overlay: Overlay, bar_y: float, bar_h: float) -> None:
-        width, alpha = self._logical[0], overlay.alpha
+    def _draw_bar(
+        self, progress: float, alpha: float, bar_y: float, bar_h: float
+    ) -> None:
+        width = self._logical[0]
         self._fill(
             (0, bar_y, width, bar_h), OFF_WHITE, alpha * _BAR_TRACK_ALPHA
         )
-        progress = min(max(overlay.progress, 0.0), 1.0)
+        progress = min(max(progress, 0.0), 1.0)
         self._fill((0, bar_y, width * progress, bar_h), OFF_WHITE, alpha)
+
+    def _draw_time(
+        self,
+        parts: tuple[TimePart, ...],
+        midright: tuple[float, float],
+        shade: float,
+    ) -> None:
+        """O6, O10: the parts right-aligned, each at its own alpha; a
+        separator at the fainter of its two neighbours'."""
+        right, centre_y = midright
+        later: TimePart | None = None
+        for part in reversed(parts):
+            if later is not None:
+                rect = self._shaded_text(
+                    "time",
+                    TIME_SEPARATOR,
+                    min(part.alpha, later.alpha),
+                    shade,
+                    midright=(right, centre_y),
+                )
+                right = rect.left
+            rect = self._shaded_text(
+                "time", part.text, part.alpha, shade, midright=(right, centre_y)
+            )
+            right, later = rect.left, part
+
+    def _draw_title(self, title: str, alpha: float) -> None:
+        """O10: top centre, in at most _OVERLAY_TITLE_LINES lines."""
+        width = self._logical[0]
+        if self._title_lines is None or self._title_lines[0] != title:
+            font = self._fonts["overlay_title"]
+            lines = wrap_lines(
+                title.translate(_GLYPH_FALLBACK),
+                lambda text: font.size(text)[0],
+                width * _OVERLAY_TITLE_WIDTH,
+                _OVERLAY_TITLE_LINES,
+            )
+            self._title_lines = (title, lines)
+        top = width * _MARGIN
+        for line in self._title_lines[1]:
+            rect = self._shaded_text(
+                "overlay_title", line, alpha, 1.0, midtop=(width / 2, top)
+            )
+            top = rect.bottom
+
+    def _shaded_text(
+        self, style: str, text: str, alpha: float, shade: float, **anchor
+    ) -> pygame.Rect:
+        """text, over a shadow of strength shade (0 none, 1 full)."""
+        texture = self._text_texture(style, text)
+        rect = texture.get_rect(**anchor)
+        if shade > 0:
+            offset = max(1, round(rect.height / 16))
+            self._blit(
+                self._text_texture(style, text, BLACK),
+                alpha * _SHADOW_ALPHA * shade,
+                topleft=(rect.x + offset, rect.y + offset),
+            )
+        return self._blit(texture, alpha, topleft=rect.topleft)
 
     def _draw_edge(self, edge: Edge) -> None:
         """O9: right for the end, left for the start, as visitors see it."""
@@ -760,13 +878,20 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self._set_colour(OFF_WHITE, alpha)
         self._renderer.draw_rect(rect)
 
-    def _symbol(
-        self, symbol: Symbol, x: float, y: float, size: float, alpha: float
+    def _symbol(  # pylint: disable=too-many-arguments
+        self,
+        symbol: Symbol,
+        x: float,
+        y: float,
+        size: float,
+        alpha: float,
+        *,
+        colour: tuple[int, int, int] = OFF_WHITE,
     ) -> None:
         if symbol is Symbol.PAUSE:
-            self._pause(x, y, size, OFF_WHITE, alpha)
+            self._pause(x, y, size, colour, alpha)
             return
-        self._set_colour(OFF_WHITE, alpha)
+        self._set_colour(colour, alpha)
         if symbol is Symbol.PLAY:
             self._triangle(x, y, size * 0.9, size, pointing_right=True)
             return
@@ -841,9 +966,13 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         texture.draw(dstrect=rect)
         return rect
 
-    def _text_texture(self, style: str, text: str) -> video.Texture:
-        # All text is off-white, so style and text decide the texture.
-        key = (style, text)
+    def _text_texture(
+        self,
+        style: str,
+        text: str,
+        colour: tuple[int, int, int] = OFF_WHITE,
+    ) -> video.Texture:
+        key = (style, text, colour)
         texture = self._texts.get(key)
         if texture is None:
             # Centred wrapped text is as wide as the wrap length, so only
@@ -854,7 +983,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             surface = self._fonts[style].render(
                 text.translate(_GLYPH_FALLBACK),
                 True,
-                OFF_WHITE,
+                colour,
                 wraplength=wrap,
             )
             texture = video.Texture.from_surface(self._renderer, surface)

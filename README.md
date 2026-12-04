@@ -133,15 +133,12 @@ Richtwerte für das Intervall:
 Einstellungen für Player und Recorder stehen, falls nötig, in
 `~/zeitmaschine-data/config.toml` (Abschnitte `display`, `params`,
 `loader`, `keys`, `camera`, `recorder`; ein Tippfehler bricht den Start
-mit einer Meldung ab). Ohne die Datei gelten die Standardwerte. Den
-Fortschrittsbalken im Overlay schaltet ab:
+mit einer Meldung ab). Ohne die Datei gelten die Standardwerte. Was das
+Overlay zeigt (Titel, Symbol, Fortschrittsbalken, Tag, Stunden, Minuten)
+und wie lange die Titelkarte vor jeder Szene steht, stellt die
+Weboberfläche unter System → Player ein; das wirkt ohne Neustart.
 
-```toml
-[display]
-progress_bar = false
-```
-
-Nach einer Änderung:
+Nach einer Änderung der `config.toml`:
 
 ```bash
 sudo systemctl restart zeitmaschine-player zeitmaschine-recorder

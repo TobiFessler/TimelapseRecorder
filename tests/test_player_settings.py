@@ -1,0 +1,99 @@
+"""player.json: title card and overlay of the player (S6, O10)."""
+
+import pytest
+
+from zeitmaschine.core.player_settings import (
+    PLAYER_FILE,
+    OverlaySettings,
+    PlayerSettings,
+    Visibility,
+    default_settings,
+    read_settings,
+    remove_settings,
+    write_settings,
+)
+
+
+def test_settings_survive_writing_and_reading(tmp_path):
+    settings = PlayerSettings(
+        preview_s=1.5,
+        overlay=OverlaySettings(
+            title=Visibility.ALWAYS, progress_bar=Visibility.NEVER
+        ),
+    )
+    write_settings(tmp_path, settings)
+
+    assert read_settings(tmp_path, PlayerSettings()) == settings
+
+
+def test_s6_a_title_card_held_until_a_press_survives_too(tmp_path):
+    write_settings(tmp_path, PlayerSettings(preview_s=None))
+
+    assert read_settings(tmp_path, PlayerSettings()).preview_s is None
+
+
+def test_without_the_file_the_default_holds(tmp_path):
+    default = default_settings(progress_bar=False, vorschau_dauer=5.0)
+
+    assert read_settings(tmp_path, default) is default
+    assert default.overlay.progress_bar is Visibility.NEVER
+    assert default.preview_s == 5.0
+    assert default_settings().overlay.progress_bar is Visibility.ON_PRESS
+
+
+def test_the_default_title_card_stays_within_what_the_phone_sets():
+    assert default_settings(vorschau_dauer=30.0).preview_s == 10.0
+    assert default_settings(vorschau_dauer=-1.0).preview_s == 0.0
+
+
+def test_a_missing_key_keeps_the_default(tmp_path):
+    (tmp_path / PLAYER_FILE).write_text(
+        '{"overlay": {"day": "always"}}', encoding="utf-8"
+    )
+    default = default_settings(progress_bar=False, vorschau_dauer=4.0)
+
+    settings = read_settings(tmp_path, default)
+
+    assert settings.overlay.day is Visibility.ALWAYS
+    assert settings.overlay.progress_bar is Visibility.NEVER
+    assert settings.preview_s == 4.0
+
+
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [
+        ("{", "player.json"),
+        ("[]", "expected a JSON object"),
+        ('{"colour": "red"}', "colour: unknown key"),
+        ('{"preview_s": 11}', "preview_s: expected 0 to 10"),
+        ('{"preview_s": true}', "preview_s: expected"),
+        ('{"overlay": []}', "overlay: expected an object"),
+        ('{"overlay": {"colour": "red"}}', "overlay.colour: unknown key"),
+        ('{"overlay": {"day": "sometimes"}}', "overlay.day: expected one of"),
+    ],
+)
+def test_a_bad_file_raises_naming_the_problem(tmp_path, text, names):
+    (tmp_path / PLAYER_FILE).write_text(text, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=names):
+        read_settings(tmp_path, PlayerSettings())
+
+
+@pytest.mark.parametrize(
+    ("hours", "minutes", "shown"),
+    [
+        (Visibility.NEVER, Visibility.ALWAYS, Visibility.NEVER),
+        (Visibility.ON_PRESS, Visibility.ALWAYS, Visibility.ON_PRESS),
+        (Visibility.ALWAYS, Visibility.ON_PRESS, Visibility.ON_PRESS),
+    ],
+)
+def test_o10_minutes_never_show_more_than_hours(hours, minutes, shown):
+    assert OverlaySettings(hours=hours, minutes=minutes).minutes is shown
+
+
+def test_removing_the_file_goes_back_to_the_default(tmp_path):
+    write_settings(tmp_path, PlayerSettings(preview_s=0.0))
+    remove_settings(tmp_path)
+    remove_settings(tmp_path)  # gone already: no error
+
+    assert not (tmp_path / PLAYER_FILE).exists()

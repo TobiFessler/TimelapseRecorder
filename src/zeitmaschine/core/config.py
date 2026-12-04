@@ -38,7 +38,8 @@ _BUTTON_NAMES = {button.name.lower() for button in Button}
 class DisplaySettings:
     """The [display] section; size None means the display's own size.
 
-    progress_bar: show the progress bar in the overlay (O3).
+    progress_bar: the progress bar's default in the overlay (O3), on a
+    press or never, while player.json does not set it (O10).
     """
 
     size: tuple[int, int] | None = None
