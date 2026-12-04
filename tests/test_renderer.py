@@ -682,6 +682,8 @@ MAX_STATUS = (
 LONGEST = NetworkState(
     NetworkMode.HOTSPOT, "Z" * 32, "192.168.100.100", "p;" * 31 + "p"
 )
+# With a .local name the IP address takes one more, smaller line.
+LONGEST_PAGE = wlan_page(LONGEST, "zeitmaschine-festival.local")
 
 
 @pytest.mark.parametrize(
@@ -692,7 +694,7 @@ def test_e8_qr_codes_and_captions_fit_the_screen_readable(
 ):
     view = View(service=ServiceView(lines=MAX_STATUS, page=ServicePage.WLAN))
 
-    make_renderer(size=size).draw(view, None, None, wlan=wlan_page(LONGEST))
+    make_renderer(size=size).draw(view, None, None, wlan=LONGEST_PAGE)
 
     screen = pygame.Rect((0, 0), size)
     assert len(drawn_codes) == 2
@@ -709,10 +711,12 @@ def test_e6_e8_the_wlan_view_drops_status_lines_but_not_the_camera_lines(
     renderer = make_renderer(size=(1920, 1080))
     view = View(service=ServiceView(lines=MAX_STATUS, page=ServicePage.WLAN))
 
-    renderer.draw(view, None, None, wlan=wlan_page(LONGEST))
+    renderer.draw(view, None, None, wlan=LONGEST_PAGE)
 
     shown = {text.split(":")[0] for text in rendered}
     assert {"Letzte Aufnahme", "Letzter Fehler", "Letzte Aktion"} <= shown
+    assert "Adresse: http://zeitmaschine-festival.local/" in rendered
+    assert "oder http://192.168.100.100/" in rendered
     # Repeated by the view itself, a second free space figure.
     assert not {"WLAN", "Frei laut Recorder"} & shown
     assert len(drawn_codes) == 2

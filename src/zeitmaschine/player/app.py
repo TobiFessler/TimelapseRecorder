@@ -39,7 +39,7 @@ from zeitmaschine.core.scenes.format import (
     capture_interval,
 )
 from zeitmaschine.inputs.input_gate import InputGate
-from zeitmaschine.pi.network import NetworkState
+from zeitmaschine.pi.network import NetworkState, local_name
 from zeitmaschine.pi.system import Actions
 from zeitmaschine.player.director import Director
 from zeitmaschine.player.frames import Frame, FrameLoader, jpeg_decoder
@@ -440,7 +440,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         network = self._actions.network_state()
         if network != self._network:
             self._network = network
-            self._wlan_page = wlan_page(network)
+            self._wlan_page = wlan_page(network, local_name())
         self._status_lines = (session, self._read_status(network, session))
 
     # Action thread

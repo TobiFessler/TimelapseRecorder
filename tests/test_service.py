@@ -62,7 +62,7 @@ def test_e8_the_web_interface_url_is_the_address_on_port_80():
 
 
 @pytest.mark.parametrize(
-    ("state", "lines", "codes"),
+    ("state", "lines", "note", "codes"),
     [
         pytest.param(
             HOTSPOT,
@@ -70,8 +70,9 @@ def test_e8_the_web_interface_url_is_the_address_on_port_80():
                 "Modus: Hotspot",
                 "Netzname: Zeitmaschine",
                 "Passwort: geheim",
-                "Adresse: http://10.42.0.1/",
+                "Adresse: http://zeitmaschine.local/",
             ),
+            "oder http://10.42.0.1/",
             (
                 ("WLAN verbinden", "WIFI:T:WPA;S:Zeitmaschine;P:geheim;;"),
                 ("Webinterface öffnen", "http://10.42.0.1/"),
@@ -83,24 +84,51 @@ def test_e8_the_web_interface_url_is_the_address_on_port_80():
             (
                 "Modus: Client",
                 "Netzname: Atelier",
-                "Adresse: http://192.168.1.20/",
+                "Adresse: http://zeitmaschine.local/",
             ),
+            "oder http://192.168.1.20/",
             (),
             id="client",
         ),
         pytest.param(
             NetworkState(),
-            ("Modus: unbekannt", "Netzname: —", "Adresse: —"),
+            (
+                "Modus: unbekannt",
+                "Netzname: —",
+                "Adresse: http://zeitmaschine.local/",
+            ),
+            "",
             (),
             id="unknown",
         ),
     ],
 )
-def test_e8_wlan_view_shows_qr_codes_only_in_hotspot_mode(state, lines, codes):
-    page = wlan_page(state)
+def test_e8_wlan_view_shows_qr_codes_only_in_hotspot_mode(
+    state, lines, note, codes
+):
+    page = wlan_page(state, "zeitmaschine.local")
 
     assert page.lines == lines
+    assert page.note == note
     assert tuple((code.caption, code.payload) for code in page.codes) == codes
+
+
+@pytest.mark.parametrize(
+    ("state", "address", "codes"),
+    [
+        pytest.param(HOTSPOT, "Adresse: http://10.42.0.1/", 2, id="hotspot"),
+        pytest.param(CLIENT, "Adresse: http://192.168.1.20/", 0, id="client"),
+        pytest.param(NetworkState(), "Adresse: —", 0, id="unknown"),
+    ],
+)
+def test_e8_without_a_name_the_wlan_view_shows_the_ip_address(
+    state, address, codes
+):
+    page = wlan_page(state, None)
+
+    assert page.lines[-1] == address
+    assert page.note == ""
+    assert len(page.codes) == codes
 
 
 def test_e8_a_qr_code_has_dark_modules_inside_a_light_quiet_zone():

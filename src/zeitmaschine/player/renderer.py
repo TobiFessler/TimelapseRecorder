@@ -741,7 +741,10 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
     def _wlan_text_height(self, wlan: WlanPage) -> float:
         """From the top of the WLAN lines to the top of the codes."""
         line_step = self._fonts["time"].get_height() * _WLAN_LINE_STEP
-        return len(wlan.lines) * line_step + self._logical[0] * _MARGIN
+        note = self._fonts["small"].get_height() * _WLAN_LINE_STEP
+        margin = self._logical[0] * _MARGIN
+        note_room = note + margin / 3 if wlan.note else 0.0  # in the margin
+        return len(wlan.lines) * line_step + max(margin, note_room)
 
     def _qr_bottom(self) -> float:
         """Where the codes must end, so their captions fit below them."""
@@ -755,7 +758,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             return
         width, _ = self._logical
         margin = width * _MARGIN
-        self._draw_wlan_lines(wlan.lines, top)
+        self._draw_wlan_lines(wlan, top)
         top += self._wlan_text_height(wlan)
         gap = width * _QR_GAP
         count = max(len(wlan.codes), 1)
@@ -769,11 +772,14 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             self._draw_qr(texture, code.caption, (left, top, cell, side))
         self._qr_textures = textures
 
-    def _draw_wlan_lines(self, lines: tuple[str, ...], top: float) -> None:
+    def _draw_wlan_lines(self, wlan: WlanPage, top: float) -> None:
         margin = self._logical[0] * _MARGIN
         step = self._fonts["time"].get_height() * _WLAN_LINE_STEP
-        for index, line in enumerate(lines):
+        for index, line in enumerate(wlan.lines):
             self._text("time", line, 1.0, topleft=(margin, top + index * step))
+        if wlan.note:  # the IP address under the .local name
+            top += len(wlan.lines) * step
+            self._text("small", wlan.note, 1.0, topleft=(margin, top))
 
     def _draw_qr(
         self,

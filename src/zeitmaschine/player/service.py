@@ -82,10 +82,12 @@ class QrCode:
 
 @dataclass(frozen=True)
 class WlanPage:
-    """The WLAN view (E8): text lines and the QR codes below them."""
+    """The WLAN view (E8): text lines, a smaller note under them (empty
+    for none) and the QR codes below."""
 
     lines: tuple[str, ...]
     codes: tuple[QrCode, ...]
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -114,9 +116,10 @@ def _wifi_escape(text: str) -> str:
     return "".join(f"\\{char}" if char in '\\;,":' else char for char in text)
 
 
-def web_url(address: str) -> str:
-    """The web interface's URL (docs/web-contract.md)."""
-    return f"http://{address}/"
+def web_url(host: str) -> str:
+    """The web interface's URL at an address or name
+    (docs/web-contract.md)."""
+    return f"http://{host}/"
 
 
 def qr_code(caption: str, payload: str) -> QrCode:
@@ -125,10 +128,20 @@ def qr_code(caption: str, payload: str) -> QrCode:
     return QrCode(caption, payload, np.pad(matrix, QR_QUIET_ZONE))
 
 
-def wlan_page(state: NetworkState) -> WlanPage:
-    """E8: mode, network name, address; in hotspot mode also the password
-    and two QR codes, to join the WLAN and to open the web interface."""
-    url = web_url(state.address) if state.address else None
+def wlan_page(state: NetworkState, name: str | None = None) -> WlanPage:
+    """E8: mode, network name and the web interface's address; in hotspot
+    mode also the password and two QR codes, to join the WLAN and to open
+    the web interface.
+
+    name is the Pi's .local name (pi.network.local_name). The address
+    line shows it, the same in both modes, so it is the one to remember;
+    the IP address stays as the note below, for a phone that cannot
+    resolve the name. The QR code opens the IP address: in hotspot mode
+    it is always 10.42.0.1 and needs no name lookup, so scanning works
+    even where mDNS does not; nobody reads a QR code anyway.
+    """
+    address_url = web_url(state.address) if state.address else None
+    name_url = web_url(name) if name else None
     lines = [
         f"Modus: {state.mode.value}",
         f"Netzname: {state.ssid or UNKNOWN}",
@@ -139,10 +152,11 @@ def wlan_page(state: NetworkState) -> WlanPage:
         if state.ssid and state.password:
             payload = wifi_payload(state.ssid, state.password)
             codes.append(qr_code("WLAN verbinden", payload))
-        if url:
-            codes.append(qr_code("Webinterface öffnen", url))
-    lines.append(f"Adresse: {url or UNKNOWN}")
-    return WlanPage(tuple(lines), tuple(codes))
+        if address_url:
+            codes.append(qr_code("Webinterface öffnen", address_url))
+    lines.append(f"Adresse: {name_url or address_url or UNKNOWN}")
+    note = f"oder {address_url}" if name_url and address_url else ""
+    return WlanPage(tuple(lines), tuple(codes), note)
 
 
 def live_title(confirmed: bool, today: date, titles: Iterable[str]) -> str:
