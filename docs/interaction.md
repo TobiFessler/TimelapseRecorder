@@ -197,6 +197,31 @@ einem Neustart die Uhrzeit nicht.
 - **L9** Eine Uhrzeit wird nur angezeigt, wenn sie für das Bild per
   Netzwerk-Zeitabgleich bestätigt war (O6).
 
+### Pause und Ende einer Aufnahme
+
+- **L10** Die Live-Szene kann im Webinterface pausiert und fortgesetzt
+  werden.
+  - Pausiert bleibt sie die Live-Szene und steht weiter an erster Stelle
+    (L1), aber die Kamera nimmt keine Bilder auf. Das Kamerabild zum
+    Ausrichten gibt es weiter.
+  - Fortsetzen nimmt in derselben Szene weiter auf. Der Takt bleibt: War
+    die Pause kürzer als die Zeit bis zum nächsten Bild, kommt es, wann es
+    ohnehin fällig war, sodass Pausieren kein Bild vorzieht. War sie
+    länger, kommt das nächste Bild gleich, ohne erst ein ganzes Intervall
+    abzuwarten. Dauert die Pause länger als zwei Intervalle, ist sie eine
+    Lücke wie jede andere (L8).
+  - Im Player altert eine pausierte Live-Szene wie eine, deren Kamera
+    ausgefallen ist (L6): Nach `LIVE_FRISCH` (Standard: 3 ×
+    Aufnahmeintervall) verschwindet `JETZT`. Von der Pause selbst zeigt das Display nichts;
+    Besucher müssen sie nicht kennen.
+- **L11** Wann immer eine Aufnahme endet (Beenden im Webinterface oder eine
+  neue Live-Szene aus dem Servicemenü oder dem Webinterface), wird die
+  beendete Szene die erste normale Szene: direkt nach dem Platz der
+  Live-Szene, ob vorher eine Reihenfolge festgelegt war oder nicht. Alle
+  anderen Szenen behalten ihre Reihenfolge untereinander. Sie ist die
+  neueste Szene, deshalb steht sie vorn; im Webinterface lässt sie sich
+  danach woandershin ziehen.
+
 ## 6. Automatischer Ablauf
 
 - **A1** Nach dem Einschalten startet die Wiedergabe ohne Bedienung, mit der

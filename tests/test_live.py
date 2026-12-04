@@ -477,6 +477,7 @@ def test_e6_service_screen_shows_the_recorder_status(data_dir, content, lines):
     ("state", "status_age_s", "line"),
     [
         pytest.param("recording", 180.0, "Recorder: nimmt auf", id="fresh"),
+        pytest.param("paused", 180.0, "Recorder: pausiert", id="paused"),
         pytest.param(
             "recording",
             181.0,

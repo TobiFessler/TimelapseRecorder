@@ -28,7 +28,23 @@ const injectedRtkApi = api.injectEndpoints({
       StopRecordingApiResponse,
       StopRecordingApiArg
     >({
-      query: () => ({ url: `/api/recording/stop`, method: "POST" }),
+      query: (queryArg) => ({
+        url: `/api/recording/stop`,
+        method: "POST",
+        body: queryArg.body,
+      }),
+    }),
+    pauseRecording: build.mutation<
+      PauseRecordingApiResponse,
+      PauseRecordingApiArg
+    >({
+      query: () => ({ url: `/api/recording/pause`, method: "POST" }),
+    }),
+    resumeRecording: build.mutation<
+      ResumeRecordingApiResponse,
+      ResumeRecordingApiArg
+    >({
+      query: () => ({ url: `/api/recording/resume`, method: "POST" }),
     }),
     listScenes: build.query<ListScenesApiResponse, ListScenesApiArg>({
       query: () => ({ url: `/api/scenes` }),
@@ -83,7 +99,15 @@ export type ChangeIntervalApiArg = {
 };
 export type StopRecordingApiResponse =
   /** status 200 Successful Response */ Recording;
-export type StopRecordingApiArg = void;
+export type StopRecordingApiArg = {
+  body: Ending | null;
+};
+export type PauseRecordingApiResponse =
+  /** status 200 Successful Response */ Recording;
+export type PauseRecordingApiArg = void;
+export type ResumeRecordingApiResponse =
+  /** status 200 Successful Response */ Recording;
+export type ResumeRecordingApiArg = void;
 export type ListScenesApiResponse =
   /** status 200 Successful Response */ SceneSummary[];
 export type ListScenesApiArg = void;
@@ -109,12 +133,14 @@ export type RebootApiArg = void;
 export type GetHealthApiResponse = /** status 200 Successful Response */ Health;
 export type GetHealthApiArg = void;
 export type RecorderStatus = {
-  /** recording, no_live_scene, disk_low, disk_error, camera_error, write_error, error or stopped; null without a readable status file or before the recorder's first step */
+  /** recording, paused, no_live_scene, disk_low, disk_error, camera_error, write_error, error or stopped; null without a readable status file or before the recorder's first step. A recorder newer than this may report other values */
   state: string | null;
   /** The status file is readable and was rewritten within the last 180 s; false means the recorder hangs or does not run */
   reporting: boolean;
   live_scene_id: string | null;
   live_scene_title: string | null;
+  /** The live scene is paused (L10), from its scene.toml, so also while the recorder does not run; false without one */
+  paused: boolean;
   /** The live scene's capture interval, bounded to 1 s … 1 day */
   interval_s: number | null;
   /** Seconds since the last stored frame */
@@ -176,9 +202,15 @@ export type HttpValidationError = {
 export type NewRecording = {
   title: string;
   interval_s: number;
+  description?: string | null;
 };
 export type IntervalChange = {
   interval_s: number;
+};
+export type Ending = {
+  title?: string;
+  description?: string | null;
+  hidden?: boolean;
 };
 export type SceneSummary = {
   /** The folder name (slug) */
@@ -257,6 +289,8 @@ export const {
   useStartRecordingMutation,
   useChangeIntervalMutation,
   useStopRecordingMutation,
+  usePauseRecordingMutation,
+  useResumeRecordingMutation,
   useListScenesQuery,
   useOrderScenesMutation,
   useChangeSceneMutation,

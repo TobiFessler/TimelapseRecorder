@@ -267,6 +267,10 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         self._last_mono: float | None = None
         self._earlier_lines = False
         self._start_pending = False
+        # Whether the live scene's pause was taken up (L10), and the state
+        # it hides, given back on the resume.
+        self._in_pause = False
+        self._before_pause: str | None = None
         # What was logged last, so a repeat is not logged again.
         self._ignored_start: datetime | None = None
         self._clamped_interval: float | None = None
@@ -338,11 +342,16 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         finally:
             self._write_status()
 
-    def _step(self) -> float:
+    # One return per reason to wait, each with its own delay.
+    def _step(self) -> float:  # pylint: disable=too-many-return-statements
         scene = self._live_scene()
         if scene is None:
             return IDLE_RECHECK_S
         scene_dir, meta = scene
+        if meta.paused:
+            return self._paused()
+        if self._in_pause:
+            self._resumed()
         now = self._machine.monotonic()
         if now < self._due:
             return self._due - now
@@ -396,6 +405,51 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         self._clock_due = now + CLOCK_CHECK_S
         return confirmed
 
+    def _paused(self) -> float:
+        """L10: no capture while the live scene is paused.
+
+        The schedule stays: after a pause shorter than the time left to the
+        next capture, that capture comes when it was due anyway, so pausing
+        and resuming never brings a frame forward. After a longer one it is
+        overdue, and the first tick after the resume captures. _last_mono
+        stays, so a pause of more than two intervals marks the gap (L8).
+        """
+        state = self.status["state"]
+        if not self._in_pause:
+            # Once, not per tick: a preview's camera_error stays until a
+            # good preview frame gives "paused" back.
+            logger.info("%s paused; no capture until resumed", self._scene_id)
+            if state == "camera_error" and self._before_preview_error:
+                # A preview's error: the state it hides is the one to give
+                # back. If the camera still fails, the next preview says so.
+                state = self._before_preview_error
+            self._before_pause = state
+            self.status["state"] = "paused"
+            self._in_pause = True
+        elif state == "error":
+            # An unexpected error in a paused tick (tick()): "paused" again
+            # for the rest of the pause, and what it hid stays for later.
+            self.status["state"] = "paused"
+        # _retry_at stays, so a capture after the resume still waits for
+        # it; previews ignore it meanwhile (_next_grab). A capture due
+        # before the next recheck is not delayed by a resume in between.
+        now = self._machine.monotonic()
+        if now < self._due:
+            return min(IDLE_RECHECK_S, self._due - now)
+        return IDLE_RECHECK_S
+
+    def _resumed(self) -> None:
+        """Give back the state the pause hid; the next capture sets its own.
+
+        Else "paused" would stay until the next capture, up to an interval.
+        """
+        logger.info("%s resumed", self._scene_id)
+        if self.status["state"] == "paused":
+            self.status["state"] = self._before_pause
+        if self._before_preview_error == "paused":
+            self._before_preview_error = self._before_pause
+        self._in_pause = False
+
     def _camera_failed(self, error: CameraError, backoff: float) -> float:
         """Close the camera and report; returns the next, doubled backoff."""
         self._close_camera()
@@ -444,8 +498,10 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         return max(0.0, min(delay - (later - now), self._next_grab() - later))
 
     def _next_grab(self) -> float:
-        # A capture error holds off grabs too: it closed the camera.
-        return max(self._preview_due, self._retry_at, self._preview_retry_at)
+        # A capture error holds off grabs too: it closed the camera. Not
+        # while paused, when no capture is tried that the grab could hurt.
+        retry_at = -math.inf if self._in_pause else self._retry_at
+        return max(self._preview_due, retry_at, self._preview_retry_at)
 
     def _end_preview_error(self) -> None:
         """Give back the state a preview error hid, unless a newer one is set.
@@ -549,6 +605,7 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         self._scene_dir = scene[0] if scene else None
         self._scene_id = scene[0].name if scene else None
         self._due, self._index, self._last_mono = -math.inf, None, None
+        self._in_pause = False
         # The capture keys describe a frame of the live scene; another
         # scene's index would read as a new frame here (L6).
         self.status.update(

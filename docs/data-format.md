@@ -64,6 +64,7 @@ start_wall = "2026-07-01T12:00:00+02:00"
 | `crop` | inline table | no | Insets in pixels cut off each edge (`left`, `top`, `right`, `bottom`; missing sides are 0) |
 | `start_wall` | string or TOML datetime | no | ISO 8601 wall time of the recording start, only when it was confirmed by network time (L9) |
 | `hidden` | bool | no | Hidden in the web interface: not in the player's collection (S11). A hidden live scene is still recorded. Written only as `hidden = true`; a visible scene has no `hidden` key |
+| `paused` | bool | no | The live scene is paused (L10): it stays live, but the recorder captures nothing into it. Counts only on the live scene. Written only as `paused = true`; a scene that is not paused has no `paused` key |
 
 Integers are accepted for `interval_s`. Unknown keys are ignored. An
 optional key with a bad value (wrong type, negative crop inset, a time that
@@ -132,14 +133,35 @@ All writes go through `scenes.py`:
 
   | Writer | Caller | Writes |
   | ------ | ------ | ------ |
-  | `new_scene()` | `scene new`, web | a new scene; `live = false` on all others, then `live = true` on it (L1) |
-  | recorder `start_wall` | recorder | `start_wall`, once, from the first confirmed frame |
-  | `update_scene_meta()` | web | `title` (not empty), `description`, `order`, `hidden`, `interval_s` (1 s … 86400 s), `live` only to `false`; any other key is refused |
+  | `new_scene()` | `scene new`, service menu, web | a new scene with `title`, `interval_s` and an optional `description`, never `paused`; ends the recording as `end_live()` does, then `live = true` on the new scene (L1) |
+  | `end_live()` | `new_scene()`, `stop_live()` | `live = false` and no `paused` on every live scene; on the one that was recording (see One live scene) the fields of the ending, and `order` = 1, the other scenes 2, 3, … (L11, see below). How a recording ends |
+  | `stop_live()` | web | `end_live()` with an optional `title` (not empty), `description` and `hidden` for the scene that was recording; returns that scene. With `scene`, nothing is written if another scene is recording |
+  | `pause_live()` | web | `paused = true`, or no `paused` key, on the recording scene only; nothing if it already is so |
+  | recorder `start_wall` | recorder | `start_wall`, once, from the first confirmed frame; keeps every other key, `paused` included |
+  | `update_scene_meta()` | web | `title` (not empty), `description`, `order`, `hidden`, `interval_s` (1 s … 86400 s), `live` only to `false`, as a plain field: no placement, `paused` not cleared, and no web route offers it; any other key is refused |
   | `set_scene_order()` | web | `order` = 1, 2, … for the given ids, which must name each scene the catalog lists, hidden ones included, exactly once |
-  | `stop_live()` | web | `live = false` on every live scene; returns the one that was recording (see One live scene) |
+  | `retime_live()` | web | `interval_s` of the recording scene, paused or not |
 
   Going live only happens through `new_scene()`, which stops the others
-  first.
+  first. Each writer takes the lock once for its whole change: the ending
+  and the placement of `end_live()` run inside the lock of `new_scene()`
+  or `stop_live()`. Both list the scenes for the placement before taking
+  the lock, from the catalog or from `scene.toml` and the first frame of
+  each scene. Under the lock `end_live()` numbers the listed scenes by
+  their `order` as it reads them then, ties and scenes without one in
+  list order, so a reorder after the listing is kept; a scene with frames
+  that the listing lacks comes after them. It first writes the numbers
+  that fall (a scene without `order` counts as falling) from the first
+  to the last, then those that grow from the last to the first, then
+  ends the recording scene with `order` = 1 last: a crash midway leaves
+  that scene live (a `new_scene()` cut short goes on recording into it),
+  and since the old orders rise along the listed scenes, every state in
+  between shows them in the same order. Numbering is best effort: a
+  scene that cannot be read or written (gone, read-only) keeps its
+  `order`, with a warning, and the ending goes on. Switching off another
+  live scene is not: if that write fails, the ending stops, the
+  recording goes on unchanged, `new_scene()` removes the folder it just
+  made, and the web answers with its German 500.
 - `scene import-frames` (step 3.4) writes a scene that is not live from a
   folder of stills in the same order, except that each JPEG is hard-linked
   from its source straight under its final name (copied through a temp
@@ -241,7 +263,7 @@ system clock, so it need not be confirmed.
 
 | Key | Content |
 | --- | ------- |
-| `state` | `recording`, `no_live_scene`, `disk_low` (free space below `[recorder] min_free_mb`), `disk_error` (free space could not be read; retried each interval), `camera_error` (retried with backoff up to 60 s), `write_error`, `error` (an unforeseen error, logged with its traceback; retried after 1, 2, 4 s, then every 5 s), `stopped` (the service ended); `null` before the first step |
+| `state` | `recording`, `paused` (the live scene is paused, L10; set at the first tick that sees it; the first tick after the resume gives back the state from before the pause), `no_live_scene`, `disk_low` (free space below `[recorder] min_free_mb`), `disk_error` (free space could not be read; retried each interval), `camera_error` (retried with backoff up to 60 s), `write_error`, `error` (an unforeseen error, logged with its traceback; retried after 1, 2, 4 s, then every 5 s), `stopped` (the service ended); `null` before the first step |
 | `live_scene` | Slug of the scene the recorder captures into, `null` without one |
 | `interval_s` | That scene's capture interval; one below 1 s is raised to 1 s, one above 86400 s (a day) lowered to 86400 s |
 | `last_capture_wall` | System clock at the last stored frame, ISO 8601 with offset; trustworthy only with `last_capture_wall_confirmed` (L9) |
@@ -255,6 +277,20 @@ system clock, so it need not be confirmed.
 | `preview_index` | Counts the preview frames written since the recorder started, from 0; a reader that sees it change knows `preview.jpg` is new |
 
 Values not known yet are `null`.
+
+While the live scene is paused (L10) the recorder captures nothing, but
+keeps its run, its monotonic clock and the time of the last frame; it
+looks at `scene.toml` at every tick, at most 5 s apart. The schedule
+stays: after a pause shorter than the time left to the next capture,
+that capture comes when it was due anyway, so pausing never brings a
+frame forward. After a longer pause it is overdue, and the first tick
+after the resume captures, within about 5 s; the next one comes an
+interval after it: no captures are made up. That
+frame's `elapsed_s` grows by the real time of the pause, and its
+`gap_before` is `1` when more than two intervals passed since the last
+frame, by the rule for frames of the same run. A pause across a restart
+of the recorder follows the rules for a restart. Previews are still
+served.
 
 The three `last_capture_*` keys describe a frame of `live_scene`: they are
 `null` again whenever the recorder takes up another live scene, until its

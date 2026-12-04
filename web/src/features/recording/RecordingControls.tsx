@@ -151,7 +151,8 @@ function StopDialog({ title }: { title: string }) {
 
   async function confirm() {
     try {
-      await stop().unwrap();
+      // An empty ending keeps title, description and visibility.
+      await stop({ body: {} }).unwrap();
       toast.success(`Aufnahme „${title}“ beendet.`);
     } catch (error) {
       toast.error(failureText(error));

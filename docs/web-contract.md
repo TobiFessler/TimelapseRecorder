@@ -58,10 +58,18 @@ process. Through the safe scene-meta writers in `scenes.py` (each under
 `.meta.lock`, re-reading inside it) it changes `scene.toml`:
 
 - `update_scene_meta`: `title`, `description`, `hidden` (S11),
-  `interval_s`, and `live = false` only;
+  `interval_s`, and `live = false` only (the web sends only `title`,
+  `description` and `hidden`);
 - `set_scene_order`: `order` 1..n over all scenes;
-- `stop_live`: `live = false` on every live scene;
-- `scenes.new_scene()`: a new live scene (L1).
+- `stop_live`: ends the recording through `end_live` (L11): `live = false`
+  and no `paused` on every live scene; the one that was recording takes
+  the optional `title`, `description`, `hidden` and becomes order 1, the
+  others 2, 3, …; with `scene` (the web's stop body sends it) it ends
+  only that scene and writes nothing if another one is recording (409);
+- `retime_live`: `interval_s` of the recording scene;
+- `pause_live`: `paused` on the recording scene (L10);
+- `scenes.new_scene()`: a new live scene (L1), ending the recording as
+  `stop_live` does.
 
 The player picks the changes up on its catalog refresh. `hidden` and the
 writers come from zm/5-web step 5.1 (666769e); zm/5-service carries them by
@@ -74,7 +82,9 @@ polkit rule file, `deploy/zeitmaschine.rules`, installed by `zm install`.
 zm/5-service adds reboot and the network actions to it. zm/5-web's
 deployment step (5.8) extends that same file and `zm`, it adds no rule file
 of its own. zm/5-web's steps 5.1–5.7 touch neither `zm`, `deploy/` nor
-`app.py`. Merge order: zm/5-service first, zm/5-web rebases onto it.
+`app.py`, except one entry in `app.py`: the service screen names the
+recorder state `paused` (L10, allowed by the zm/5-service lead). Merge
+order: zm/5-service first, zm/5-web rebases onto it.
 
 ## Network mode
 

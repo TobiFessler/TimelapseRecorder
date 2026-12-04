@@ -61,7 +61,7 @@
     "/api/recording": {
       "post": {
         "summary": "Start Recording",
-        "description": "Start a new live scene; the one recording so far stops (L1).",
+        "description": "Start a new live scene; the one recording so far ends (L1, L11).",
         "operationId": "start_recording",
         "requestBody": {
           "content": {
@@ -137,8 +137,73 @@
     "/api/recording/stop": {
       "post": {
         "summary": "Stop Recording",
-        "description": "Stop the live scene; 409 if none is live.",
+        "description": "End the live scene, with the fields sent; 409 if none is live.\n\nThe ended scene becomes the first one in the list (L11).",
         "operationId": "stop_recording",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Ending"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recording"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/recording/pause": {
+      "post": {
+        "summary": "Pause Recording",
+        "description": "Pause the live scene (L10); 409 if none is live.",
+        "operationId": "pause_recording",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recording"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/recording/resume": {
+      "post": {
+        "summary": "Resume Recording",
+        "description": "Resume the paused live scene (L10); 409 if none is live.",
+        "operationId": "resume_recording",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -505,6 +570,35 @@
         "title": "DiskStatus",
         "description": "Free space on the data file system and how long it lasts."
       },
+      "Ending": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "hidden": {
+            "type": "boolean",
+            "title": "Hidden"
+          }
+        },
+        "type": "object",
+        "title": "Ending",
+        "description": "How the ended scene is kept; a field left out stays as it is.\n\nChecked as a scene edit is. title and hidden have no usable default:\nnull is refused like any bad value, while leaving the field out keeps\nit."
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -561,6 +655,18 @@
             "maximum": 86400.0,
             "minimum": 1.0,
             "title": "Interval S"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           }
         },
         "type": "object",
@@ -569,7 +675,7 @@
           "interval_s"
         ],
         "title": "NewRecording",
-        "description": "A scene to record from now on; the title is stored trimmed."
+        "description": "A scene to record from now on; title and description stored trimmed."
       },
       "PlayerStatus": {
         "properties": {
@@ -671,7 +777,7 @@
               }
             ],
             "title": "State",
-            "description": "recording, no_live_scene, disk_low, disk_error, camera_error, write_error, error or stopped; null without a readable status file or before the recorder's first step"
+            "description": "recording, paused, no_live_scene, disk_low, disk_error, camera_error, write_error, error or stopped; null without a readable status file or before the recorder's first step. A recorder newer than this may report other values"
           },
           "reporting": {
             "type": "boolean",
@@ -699,6 +805,11 @@
               }
             ],
             "title": "Live Scene Title"
+          },
+          "paused": {
+            "type": "boolean",
+            "title": "Paused",
+            "description": "The live scene is paused (L10), from its scene.toml, so also while the recorder does not run; false without one"
           },
           "interval_s": {
             "anyOf": [
@@ -777,6 +888,7 @@
           "reporting",
           "live_scene_id",
           "live_scene_title",
+          "paused",
           "interval_s",
           "last_capture_age_s",
           "last_error",

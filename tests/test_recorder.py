@@ -52,7 +52,12 @@ from zeitmaschine.scenes import (
     SceneMeta,
 )
 from zeitmaschine.scenes import next_index as next_free_index
-from zeitmaschine.scenes import read_scene_meta, slugify, write_scene_meta
+from zeitmaschine.scenes import (
+    pause_live,
+    read_scene_meta,
+    slugify,
+    write_scene_meta,
+)
 
 MB = 1024 * 1024
 START = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=2)))
@@ -151,7 +156,8 @@ def test_l1_a_crash_during_scene_new_never_leaves_two_live_scenes(
             raise Crash
         real_write(scene_dir, scene_meta)
 
-    monkeypatch.setattr(scenes, "write_scene_meta", crashing_write)
+    # The new scene, the old one ended by scenes.end_live(), the new live.
+    monkeypatch.setattr("zeitmaschine.scenes.write_scene_meta", crashing_write)
     with pytest.raises(Crash):
         new_scene(tmp_path, "Neu")
 
@@ -1292,3 +1298,324 @@ def test_sigterm_during_a_preview_exits_0_with_the_camera_closed(
     assert (tmp_path / PREVIEW_FILE).exists()
     assert not camera.is_open
     assert status(tmp_path)["state"] == "stopped"
+
+
+# --- Pause (L10) --------------------------------------------------------------
+
+
+def times_and_gaps(data_dir, scene):
+    """(elapsed_s, gap_before) of each frame of a scene."""
+    return [(f.elapsed_s, f.gap_before) for f in frames(data_dir, scene)]
+
+
+def test_l10_no_frames_while_paused_and_the_status_says_so(tmp_path, machine):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()
+    pause_live(tmp_path, True)
+
+    assert tick_and_wait(rec, machine, 12) == [IDLE_RECHECK_S] * 12
+    assert len(frames(tmp_path, scene)) == 1
+    assert status(tmp_path)["state"] == "paused"
+    assert status(tmp_path)["live_scene"] == scene
+
+
+def test_l10_a_recorder_started_on_a_paused_scene_captures_nothing(
+    tmp_path, machine
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    pause_live(tmp_path, True)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+
+    tick_and_wait(rec, machine, 3)
+
+    assert frames(tmp_path, scene) == []
+    assert status(tmp_path)["state"] == "paused"
+
+
+def test_l10_a_short_pause_keeps_the_schedule(tmp_path, machine):
+    scene = new_scene(tmp_path, "Lang", interval_s=3600)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()  # the next capture is due an hour later
+    pause_live(tmp_path, True)
+    tick_and_wait(rec, machine, 2)
+    pause_live(tmp_path, False)
+
+    assert rec.tick() == 3600 - 10
+    assert times_and_gaps(tmp_path, scene) == [(0.0, False)]
+    assert status(tmp_path)["state"] == "recording"
+
+
+def test_l10_toggling_faster_than_the_interval_gives_no_extra_frame(
+    tmp_path, machine
+):
+    scene = new_scene(tmp_path, "Live", interval_s=30)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    for second in range(61):
+        pause_live(tmp_path, second % 2 == 1)
+        rec.tick()
+        machine.advance(1)
+
+    elapsed = [f.elapsed_s for f in frames(tmp_path, scene)]
+    assert elapsed == [0.0, 30.0, 60.0]
+
+
+def test_l10_a_pause_longer_than_the_interval_captures_at_the_resume(
+    tmp_path, machine
+):
+    scene = new_scene(tmp_path, "Live", interval_s=30)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()
+    pause_live(tmp_path, True)
+    run_for(rec, machine, 47)
+    pause_live(tmp_path, False)
+
+    assert rec.tick() == 30
+    assert times_and_gaps(tmp_path, scene) == [(0.0, False), (50.0, False)]
+
+
+@pytest.mark.parametrize(
+    ("before", "kept"),
+    [("recording", "recording"), ("disk_low", "disk_low")],
+)
+def test_l10_the_resume_gives_back_the_state_the_pause_hid(
+    tmp_path, machine, before, kept
+):
+    new_scene(tmp_path, "Live", interval_s=60)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    if before == "disk_low":
+        machine.free = 0
+    rec.tick()
+    assert status(tmp_path)["state"] == before
+    pause_live(tmp_path, True)
+    machine.advance(rec.tick())
+    assert status(tmp_path)["state"] == "paused"
+    pause_live(tmp_path, False)
+
+    rec.tick()  # long before the next capture is due
+
+    assert status(tmp_path)["state"] == kept
+
+
+def test_l10_paused_again_after_an_unexpected_error_while_paused(
+    tmp_path, machine, monkeypatch
+):
+    new_scene(tmp_path, "Live", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()
+    pause_live(tmp_path, True)
+    machine.advance(rec.tick())
+    real_paused = rec._paused  # pylint: disable=protected-access
+
+    def failing_once():
+        monkeypatch.setattr(rec, "_paused", real_paused)
+        raise RuntimeError("einmal")
+
+    monkeypatch.setattr(rec, "_paused", failing_once)
+    machine.advance(rec.tick())
+    assert status(tmp_path)["state"] == "error"
+
+    rec.tick()
+
+    assert status(tmp_path)["state"] == "paused"
+
+
+def test_l10_the_resume_after_an_unexpected_error_is_not_error(
+    tmp_path, machine, monkeypatch
+):
+    new_scene(tmp_path, "Live", interval_s=3600)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()
+    pause_live(tmp_path, True)
+    machine.advance(rec.tick())
+    real_paused = rec._paused  # pylint: disable=protected-access
+
+    def failing_once():
+        monkeypatch.setattr(rec, "_paused", real_paused)
+        raise RuntimeError("einmal")
+
+    monkeypatch.setattr(rec, "_paused", failing_once)
+    machine.advance(rec.tick())
+    assert status(tmp_path)["state"] == "error"
+    machine.advance(rec.tick())
+    pause_live(tmp_path, False)
+
+    rec.tick()  # long before the next capture is due
+
+    assert status(tmp_path)["state"] == "recording"
+
+
+def test_l10_a_preview_error_before_the_pause_is_not_given_back_once_fixed(
+    tmp_path, machine
+):
+    new_scene(tmp_path, "Live", interval_s=3600)
+    camera = FakeCamera()
+    rec = Recorder(tmp_path, camera, machine=machine)
+    rec.tick()
+    machine.advance(1)
+    camera.unplugged = True
+    request_preview(tmp_path, machine)
+    rec.tick()
+    assert status(tmp_path)["state"] == "camera_error"
+    pause_live(tmp_path, True)
+    machine.advance(1)
+    rec.tick()  # paused; the preview fails again
+    camera.unplugged = False
+    machine.advance(5)
+    request_preview(tmp_path, machine)
+    rec.tick()  # a good preview frame
+    assert status(tmp_path)["preview_index"] == 1
+    assert status(tmp_path)["state"] == "paused"
+    pause_live(tmp_path, False)
+    machine.advance(1)
+
+    rec.tick()  # long before the next capture is due
+
+    assert status(tmp_path)["state"] == "recording"
+
+
+def test_l10_a_short_pause_just_before_a_capture_does_not_delay_it(
+    tmp_path, machine
+):
+    scene = new_scene(tmp_path, "Live", interval_s=60)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()
+    machine.advance(57)
+    pause_live(tmp_path, True)
+    wait = rec.tick()
+    assert wait == 3
+    machine.advance(1)
+    pause_live(tmp_path, False)  # at 58
+    machine.advance(wait - 1)
+
+    rec.tick()
+
+    assert [f.elapsed_s for f in frames(tmp_path, scene)] == [0.0, 60.0]
+
+
+def test_l10_pause_and_resume_keep_the_camera_retry_delay(tmp_path, machine):
+    new_scene(tmp_path, "Live", interval_s=10)
+    camera = FakeCamera()
+    rec = Recorder(tmp_path, camera, machine=machine)
+    rec.tick()
+    machine.advance(10)
+    camera.unplugged = True
+    tick_and_wait(rec, machine, 5)  # retries after 1, 2, 4, 8, 16 s
+    assert rec.tick() == 32  # the next retry 32 s later
+    opened = camera.opens
+
+    for _ in range(10):  # 4 s, far within the 32 s retry delay
+        pause_live(tmp_path, True)
+        rec.tick()
+        machine.advance(0.2)
+        pause_live(tmp_path, False)
+        rec.tick()
+        machine.advance(0.2)
+
+    assert camera.opens == opened
+    assert status(tmp_path)["state"] == "camera_error"
+    # The retry delay holds off captures, not previews while paused.
+    pause_live(tmp_path, True)
+    camera.unplugged = False
+    request_preview(tmp_path, machine)
+    rec.tick()
+    assert status(tmp_path)["preview_index"] == 1
+
+
+def test_l10_resume_is_noticed_within_one_idle_recheck(tmp_path, machine):
+    new_scene(tmp_path, "Live", interval_s=3600)
+    pause_live(tmp_path, True)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    waits = []
+
+    def wait(delay):
+        waits.append(delay)
+        if len(waits) == 3:
+            rec.stop()
+        machine.advance(delay)
+
+    rec.run(wait)
+
+    # run() waits at most this long, so a resume is seen that soon.
+    assert waits == [IDLE_RECHECK_S] * 3
+
+
+def test_l10_no_catch_up_burst_after_a_long_pause(tmp_path, machine):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()
+    pause_live(tmp_path, True)
+    run_for(rec, machine, 100)
+    pause_live(tmp_path, False)
+
+    run_for(rec, machine, 35)
+
+    elapsed = [f.elapsed_s for f in frames(tmp_path, scene)]
+    assert elapsed == [0.0, 100.0, 110.0, 120.0, 130.0]
+
+
+def test_l10_preview_is_served_while_paused(tmp_path, machine):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()
+    pause_live(tmp_path, True)
+
+    run_for(rec, machine, 5, lambda: request_preview(tmp_path, machine))
+
+    assert status(tmp_path)["preview_index"] == 5
+    assert status(tmp_path)["state"] == "paused"
+    assert len(frames(tmp_path, scene)) == 1
+
+
+@pytest.mark.parametrize(
+    ("pause_s", "gap"), [(15, False), (20, False), (25, True), (300, True)]
+)
+def test_l8_l10_a_pause_over_two_intervals_shows_as_a_gap(
+    tmp_path, machine, pause_s, gap
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()
+    pause_live(tmp_path, True)
+    rec.tick()
+    machine.advance(pause_s)
+    pause_live(tmp_path, False)
+
+    rec.tick()
+
+    assert times_and_gaps(tmp_path, scene) == [(0.0, False), (pause_s, gap)]
+
+
+def test_l10_paused_survives_the_recorder_writing_start_wall(
+    tmp_path, machine, monkeypatch
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    real_write_frame = recorder.write_frame
+
+    def paused_from_the_web_meanwhile(*args):
+        real_write_frame(*args)
+        pause_live(tmp_path, True)
+
+    monkeypatch.setattr(recorder, "write_frame", paused_from_the_web_meanwhile)
+    rec.tick()  # captures, the web pauses, then start_wall is written
+
+    written = meta(tmp_path, scene)
+    assert (written.start_wall, written.paused) == (START, True)
+
+
+@pytest.mark.parametrize("value", ['"ja"', "1", "{ a = 1 }", "[true]"])
+def test_l10_a_bad_paused_value_is_ignored_with_a_warning(
+    tmp_path, machine, caplog, value
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    toml = tmp_path / SCENES_DIR / scene / SCENE_FILE
+    toml.write_text(toml.read_text() + f"paused = {value}\n")
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+
+    with caplog.at_level(logging.WARNING, logger="zeitmaschine.scenes"):
+        tick_and_wait(rec, machine, 2)
+
+    assert any("paused ignored" in r.message for r in caplog.records)
+    assert len(frames(tmp_path, scene)) == 2
+    assert status(tmp_path)["state"] == "recording"

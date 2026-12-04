@@ -689,6 +689,7 @@ _STATUS_STALE_S = 3 * STATUS_REWRITE_S
 
 _RECORDER_STATES = {
     "recording": "nimmt auf",
+    "paused": "pausiert",
     "no_live_scene": "keine Live-Szene",
     "disk_low": "pausiert, Speicher knapp",
     "disk_error": "pausiert, freier Speicher unbekannt",

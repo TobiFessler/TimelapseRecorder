@@ -1,10 +1,14 @@
+# One module per format, as the source is; its rules share the helpers.
+# pylint: disable=too-many-lines
 """Scene format and catalog (step 2.1): S10, L1, L7, O6.
 
 Hidden scenes and scene.toml updates (step 5.1): S11.
+Pause and ending (step 5.7d-1): L10, L11.
 """
 
 import logging
 import os
+import shutil
 import threading
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -24,14 +28,17 @@ from zeitmaschine.scenes import (
     Catalog,
     Crop,
     FrameEntry,
+    SceneError,
     SceneMeta,
     append_frame,
+    catalog_order,
     create_frames_file,
     live_scenes,
     load_scene,
     lock_file,
     new_scene,
     next_index,
+    pause_live,
     read_scene_meta,
     retime_live,
     set_scene_order,
@@ -861,3 +868,467 @@ def test_l1_retime_live_retimes_the_scene_live_when_it_gets_the_lock(
     assert read_scene_meta(alt_dir / SCENE_FILE).interval_s == 10.0
     neu = read_scene_meta(data_dir / SCENES_DIR / "neu" / SCENE_FILE)
     assert neu.interval_s == 60.0
+
+
+# --- Pause and ending (L10, L11) ----------------------------------------------
+
+
+def toml_text(data_dir, slug):
+    """A scene's scene.toml as text."""
+    return (data_dir / SCENES_DIR / slug / SCENE_FILE).read_text()
+
+
+def file_state(data_dir, slug):
+    """Inode and mtime of a scene.toml: an atomic write changes both."""
+    stat = (data_dir / SCENES_DIR / slug / SCENE_FILE).stat()
+    return stat.st_ino, stat.st_mtime_ns
+
+
+def test_l10_pause_live_writes_paused_only_while_paused(data_dir):
+    make_scene(data_dir, "live", LIVE, frames=[timed(0)])
+    make_scene(data_dir, "other", frames=[timed(0)])
+
+    assert pause_live(data_dir, True) == "live"
+    assert "paused = true" in toml_text(data_dir, "live")
+    assert read_scene_meta(data_dir / SCENES_DIR / "live" / SCENE_FILE).paused
+    assert [path.name for path, _ in live_scenes(data_dir)] == ["live"]
+
+    assert pause_live(data_dir, False) == "live"
+    assert "paused" not in toml_text(data_dir, "live")
+    assert "paused" not in toml_text(data_dir, "other")
+
+
+@pytest.mark.parametrize("paused", [True, False])
+def test_l10_pause_live_without_a_live_scene_writes_nothing(data_dir, paused):
+    make_scene(data_dir, "a", frames=[timed(0)])
+    before = file_state(data_dir, "a")
+
+    assert pause_live(data_dir, paused) is None
+    assert file_state(data_dir, "a") == before
+
+
+@pytest.mark.parametrize("paused", [True, False])
+def test_l10_asking_for_the_state_the_scene_has_writes_nothing(
+    data_dir, paused
+):
+    make_scene(data_dir, "live", replace(LIVE, paused=paused))
+    before = file_state(data_dir, "live")
+
+    assert pause_live(data_dir, paused) == "live"
+    assert file_state(data_dir, "live") == before
+
+
+def test_l10_pause_live_pauses_the_scene_live_when_it_gets_the_lock(
+    data_dir,
+):
+    make_scene(data_dir, "alt", LIVE, frames=[timed(0)])
+    paused = []
+    with lock_file(data_dir / META_LOCK):
+        thread = threading.Thread(
+            target=lambda: paused.append(pause_live(data_dir, True))
+        )
+        thread.start()
+        thread.join(0.5)
+        assert thread.is_alive()  # waiting for the lock
+        write_scene_meta(data_dir / SCENES_DIR / "alt", META)
+        make_scene(data_dir, "neu", LIVE)
+    thread.join()
+
+    assert paused == ["neu"]
+    assert "paused" not in toml_text(data_dir, "alt")
+    assert "paused = true" in toml_text(data_dir, "neu")
+
+
+def test_l10_new_scene_ends_the_pause_with_the_live_scene_it_stops(data_dir):
+    make_scene(data_dir, "alt", replace(LIVE, paused=True), frames=[timed(0)])
+
+    scene_id = new_scene(data_dir, "Neu", 10.0, description="Am Teich")
+
+    alt = read_scene_meta(data_dir / SCENES_DIR / "alt" / SCENE_FILE)
+    assert (alt.live, alt.paused) == (False, False)
+    assert "paused" not in toml_text(data_dir, "alt")
+    neu = read_scene_meta(data_dir / SCENES_DIR / scene_id / SCENE_FILE)
+    assert neu == SceneMeta("Neu", True, 10.0, description="Am Teich")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"title": "Neuer Titel", "description": "Zeile 1\nZeile 2"},
+        {"description": None, "hidden": True},
+        {"hidden": False},
+    ],
+)
+def test_l11_ending_applies_the_fields_sent_and_ends_live_and_pause(
+    data_dir, changes
+):
+    old = replace(LIVE, description="Alt", hidden=True, paused=True)
+    make_scene(data_dir, "live", old, frames=[timed(0)])
+
+    assert stop_live(data_dir, **changes) == "live"
+
+    ended = read_scene_meta(data_dir / SCENES_DIR / "live" / SCENE_FILE)
+    assert ended == replace(old, live=False, paused=False, order=1, **changes)
+    assert "paused" not in toml_text(data_dir, "live")
+
+
+def test_l11_ending_stops_every_live_scene_and_its_pause(data_dir):
+    for slug in ("a", "b"):
+        make_scene(data_dir, slug, replace(LIVE, paused=True), [timed(0)])
+    os.utime(data_dir / SCENES_DIR / "b" / FRAMES_FILE, (5, 5))
+    os.utime(data_dir / SCENES_DIR / "a" / FRAMES_FILE, (9, 9))
+
+    assert stop_live(data_dir, title="Beendet") == "a"
+
+    a, b = (
+        read_scene_meta(data_dir / SCENES_DIR / slug / SCENE_FILE)
+        for slug in ("a", "b")
+    )
+    assert (a.title, a.live, a.paused) == ("Beendet", False, False)
+    assert (b.title, b.live, b.paused) == ("Live", False, False)
+
+
+HOUR = timedelta(hours=1)
+
+
+def end_by_stop(data_dir):
+    """Beenden in the web interface; no new live scene."""
+    stop_live(data_dir)
+    return []
+
+
+def end_by_new_scene(data_dir):
+    """A new live scene, from the service menu or the web."""
+    return [new_scene(data_dir, "Neu")]
+
+
+@pytest.mark.parametrize("end", [end_by_stop, end_by_new_scene])
+@pytest.mark.parametrize(
+    ("orders", "before"),
+    [
+        ({}, ["live", "a", "b", "c"]),
+        ({"live": 4, "a": 3, "b": 1, "c": 2}, ["live", "b", "c", "a"]),
+        ({"c": 1}, ["live", "c", "a", "b"]),
+    ],
+    ids=["no order", "order on all", "order on some"],
+)
+def test_l11_the_ended_scene_becomes_the_first_the_others_keep_their_order(
+    data_dir, orders, before, end
+):
+    # a, b, c started an hour apart; b is hidden.
+    make_scene(
+        data_dir,
+        "live",
+        replace(LIVE, order=orders.get("live")),
+        frames=[timed(0, START + 3 * HOUR)],
+    )
+    for number, slug in enumerate("abc"):
+        make_scene(
+            data_dir,
+            slug,
+            replace(META, order=orders.get(slug), hidden=slug == "b"),
+            frames=[timed(0, START + number * HOUR)],
+        )
+    assert ids(Catalog(data_dir, include_hidden=True)) == before
+
+    new = end(data_dir)
+
+    # L1: a new live scene comes first, the ended one right after it.
+    assert ids(Catalog(data_dir, include_hidden=True)) == [*new, *before]
+    assert ids(Catalog(data_dir)) == [*new, *(i for i in before if i != "b")]
+    assert [
+        read_scene_meta(data_dir / SCENES_DIR / slug / SCENE_FILE).order
+        for slug in before
+    ] == [1, 2, 3, 4]
+
+
+def test_l11_a_later_recording_goes_before_the_ended_scene(data_dir):
+    make_scene(data_dir, "live", LIVE, frames=[timed(0)])
+    make_scene(data_dir, "a", replace(META, order=1), frames=[timed(0)])
+    stop_live(data_dir)
+
+    new = new_scene(data_dir, "Neu")
+
+    assert ids(Catalog(data_dir, include_hidden=True)) == [new, "live", "a"]
+
+
+@pytest.mark.parametrize("end", [end_by_stop, end_by_new_scene])
+def test_l11_new_scene_and_stop_take_the_meta_lock_once(
+    data_dir, monkeypatch, end
+):
+    make_scene(data_dir, "live", LIVE, frames=[timed(0)])
+    make_scene(data_dir, "a", frames=[timed(0)])
+    locks = []
+
+    def counted(real_lock):
+        def lock(path, wait=True):
+            locks.append(path)
+            return real_lock(path, wait)
+
+        return lock
+
+    monkeypatch.setattr(scenes, "lock_file", counted(scenes.lock_file))
+    end(data_dir)
+
+    assert locks == [data_dir / META_LOCK]
+
+
+def test_l11_the_ended_scene_moves_up_from_any_place(data_dir):
+    make_scene(data_dir, "a", replace(META, order=1), frames=[timed(0)])
+    make_scene(data_dir, "b", replace(META, order=2), frames=[timed(0)])
+    make_scene(data_dir, "live", replace(LIVE, order=3), frames=[timed(0)])
+
+    stop_live(data_dir)
+
+    assert ids(Catalog(data_dir, include_hidden=True)) == ["live", "a", "b"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"title": ""},
+        {"title": " \n\t"},
+        {"title": None},
+        {"title": "\ud800"},
+        {"description": 3},
+        {"description": "\ud800"},
+        {"hidden": 1},
+        {"hidden": None},
+        {"order": 5},
+        {"interval_s": 60.0},
+        {"live": True},
+        {"paused": True},
+    ],
+)
+def test_l11_ending_with_a_bad_field_writes_nothing(data_dir, changes):
+    make_scene(data_dir, "live", replace(LIVE, paused=True), [timed(0)])
+    make_scene(data_dir, "a", frames=[timed(0)])
+    before = {slug: file_state(data_dir, slug) for slug in ("live", "a")}
+
+    with pytest.raises(ValueError):
+        stop_live(data_dir, **changes)
+
+    assert {slug: file_state(data_dir, slug) for slug in before} == before
+
+
+class Crash(BaseException):
+    """The process dies here; BaseException, so nothing catches it."""
+
+
+def ordered_scenes(data_dir, orders=(1, 2, 3)):
+    """A live scene without order, then a, b, c with these orders."""
+    make_scene(data_dir, "live", LIVE, frames=[timed(0, START + 3 * HOUR)])
+    for number, (slug, order) in enumerate(zip("abc", orders), start=1):
+        make_scene(
+            data_dir,
+            slug,
+            replace(META, order=order),
+            frames=[timed(0, START + number * HOUR)],
+        )
+    return catalog_order(data_dir)
+
+
+def metas(data_dir):
+    """Each readable scene.toml, by slug."""
+    found = {}
+    for path in (data_dir / SCENES_DIR).iterdir():
+        try:
+            found[path.name] = read_scene_meta(path / SCENE_FILE)
+        except SceneError:
+            pass  # a new scene cut short before its first write
+    return found
+
+
+def orders_by_slug(data_dir):
+    """Each scene's order, by slug."""
+    return {slug: meta.order for slug, meta in metas(data_dir).items()}
+
+
+def live_flags(data_dir):
+    """The slugs flagged live."""
+    return sorted(slug for slug, meta in metas(data_dir).items() if meta.live)
+
+
+def stop_with(data_dir, listed):
+    """Beenden with the listing given."""
+    stop_live(data_dir, listed)
+    return []
+
+
+def new_with(data_dir, listed):
+    """A new live scene with the listing given."""
+    return [new_scene(data_dir, "Neu", listed=listed)]
+
+
+@pytest.mark.parametrize("end", [stop_with, new_with])
+@pytest.mark.parametrize("fault", ["read-only", "vanished"])
+def test_l11_a_scene_that_cannot_be_placed_does_not_stop_the_ending(
+    data_dir, caplog, end, fault
+):
+    listed = ordered_scenes(data_dir)
+    b_dir = data_dir / SCENES_DIR / "b"
+    if fault == "vanished":
+        shutil.rmtree(b_dir)
+    else:
+        if os.geteuid() == 0:
+            pytest.skip("root writes into a read-only folder")
+        b_dir.chmod(0o555)
+    try:
+        with caplog.at_level(logging.WARNING, logger="zeitmaschine.scenes"):
+            new = end(data_dir, listed)
+    finally:
+        if b_dir.exists():
+            b_dir.chmod(0o755)
+
+    assert live_flags(data_dir) == new
+    assert any("scene b not placed" in r.message for r in caplog.records)
+    placed = orders_by_slug(data_dir)
+    if fault == "vanished":
+        assert placed == {"live": 1, "a": 2, "c": 3, **dict.fromkeys(new)}
+    else:
+        assert placed == {
+            "live": 1,
+            "a": 2,
+            "b": 2,  # kept
+            "c": 4,
+            **dict.fromkeys(new),
+        }
+
+
+# new_scene: its scene, a, b and c in some order, the ended one, the new
+# one live. Orders that only grow, none (imported, older data), hand-set
+# gaps that fall, and a mix of both.
+@pytest.mark.parametrize(
+    "orders",
+    [(1, 2, 3), (None, None, None), (10, 20, 30), (1, None, None)],
+    ids=["growing", "none", "falling", "mixed"],
+)
+@pytest.mark.parametrize(
+    ("end", "crash_at"),
+    [(stop_with, n) for n in range(1, 5)]
+    + [(new_with, n) for n in range(1, 7)],
+)
+def test_l11_a_crash_at_any_write_of_an_ending_leaves_one_live_and_an_order(
+    data_dir, monkeypatch, end, crash_at, orders
+):
+    listed = ordered_scenes(data_dir, orders)
+    real_write = scenes.write_scene_meta
+    writes = []
+
+    def crashing_write(scene_dir, scene_meta):
+        writes.append(scene_dir.name)
+        if len(writes) == crash_at:
+            raise Crash
+        real_write(scene_dir, scene_meta)
+
+    monkeypatch.setattr(scenes, "write_scene_meta", crashing_write)
+    with pytest.raises(Crash):
+        end(data_dir, listed)
+
+    # The ending is the last write, before only the new scene goes live.
+    ended = end is new_with and crash_at == 6
+    assert live_flags(data_dir) == ([] if ended else ["live"])
+    # Live first while recording, order 1 once ended: the same list.
+    assert ids(Catalog(data_dir, include_hidden=True)) == listed
+    numbers = [orders_by_slug(data_dir)[slug] for slug in "abc"]
+    known = [number for number in numbers if number is not None]
+    assert known == sorted(set(known))
+
+
+def test_l1_a_stuck_other_live_scene_stops_new_scene_and_leaves_no_folder(
+    data_dir,
+):
+    if os.geteuid() == 0:
+        pytest.skip("root writes into a read-only folder")
+    make_scene(data_dir, "rec", LIVE, frames=[timed(0, START + HOUR)])
+    make_scene(data_dir, "stuck", LIVE, frames=[timed(0, START)])
+    os.utime(data_dir / SCENES_DIR / "stuck" / FRAMES_FILE, (1, 1))
+    stuck = data_dir / SCENES_DIR / "stuck"
+    stuck.chmod(0o555)
+    try:
+        for _ in range(2):  # a retry leaves no neu-2 behind either
+            with pytest.raises(OSError):
+                new_scene(data_dir, "Neu", listed=catalog_order(data_dir))
+    finally:
+        stuck.chmod(0o755)
+
+    assert sorted(p.name for p in (data_dir / SCENES_DIR).iterdir()) == [
+        "rec",
+        "stuck",
+    ]
+    assert live_scenes(data_dir)[0][0].name == "rec"  # still recording
+    assert orders_by_slug(data_dir) == {"rec": None, "stuck": None}
+
+
+@pytest.mark.parametrize("end", [stop_with, new_with])
+def test_l11_a_reorder_after_the_listing_is_kept(data_dir, end):
+    listed = ordered_scenes(data_dir)
+    set_scene_order(data_dir, ["live", "c", "a", "b"])
+
+    new = end(data_dir, listed)
+
+    expected = [*new, "live", "c", "a", "b"]
+    assert ids(Catalog(data_dir, include_hidden=True)) == expected
+
+
+@pytest.mark.parametrize("end", [stop_with, new_with])
+def test_l11_a_scene_made_after_the_listing_comes_after_the_listed(
+    data_dir, end
+):
+    listed = ordered_scenes(data_dir)
+    make_scene(data_dir, "x", replace(META, order=1), frames=[timed(0)])
+    make_scene(data_dir, "leer", replace(META, order=1))
+
+    new = end(data_dir, listed)
+
+    expected = [*new, "live", "a", "b", "c", "x"]
+    assert ids(Catalog(data_dir, include_hidden=True)) == expected
+    assert orders_by_slug(data_dir) == {
+        "live": 1,
+        "a": 2,
+        "b": 3,
+        "c": 4,
+        "x": 5,
+        "leer": 1,  # not shown, so not numbered
+        **dict.fromkeys(new),
+    }
+
+
+def test_catalog_order_is_the_catalogs_without_reading_every_frame(
+    data_dir, monkeypatch
+):
+    # Live, a live one that lost (L1), hidden, with and without order and
+    # start_wall, frameless, and scenes the catalog skips.
+    make_scene(data_dir, "live", replace(LIVE, hidden=True), frames=[])
+    make_scene(data_dir, "verloren", LIVE, frames=[timed(0, START)])
+    os.utime(data_dir / SCENES_DIR / "verloren" / FRAMES_FILE, (1, 1))
+    make_scene(data_dir, "versteckt", replace(META, hidden=True, order=2))
+    add_frame(data_dir / SCENES_DIR / "versteckt", timed(0))
+    make_scene(data_dir, "eins", replace(META, order=1), [timed(0)])
+    make_scene(data_dir, "zwei", replace(META, order=2), [timed(0)])
+    late = START + 5 * HOUR
+    make_scene(data_dir, "spaet", frames=[timed(0, late)])
+    make_scene(
+        data_dir, "start", replace(META, start_wall=late - HOUR), [timed(0)]
+    )
+    # The first line has no JPEG and the next one is bad: the third counts.
+    first = make_scene(data_dir, "dritte", frames=[timed(0)], jpegs=False)
+    append_raw(first, b"kaputt\n")
+    add_frame(first, timed(1, START - HOUR))
+    make_scene(data_dir, "ohne-uhr", frames=[entry(0, 0.0)])
+    make_scene(data_dir, "leer")
+    make_scene(data_dir, "halb", frames=[])
+    append_raw(data_dir / SCENES_DIR / "halb", b"0,000000.jpg")
+    (data_dir / SCENES_DIR / "kaputt").mkdir()
+    (data_dir / SCENES_DIR / "kaputt" / SCENE_FILE).write_text("title =")
+    make_scene(data_dir, "kopf", frames=[timed(0)])
+    (data_dir / SCENES_DIR / "kopf" / FRAMES_FILE).write_text("index\n1\n")
+    expected = ids(Catalog(data_dir, include_hidden=True))
+    assert "live" in expected and "leer" not in expected
+
+    def no_full_read(*_):
+        raise AssertionError("a scene read in full")
+
+    monkeypatch.setattr(scenes.Scene, "_read_lines", no_full_read)
+    assert catalog_order(data_dir) == expected

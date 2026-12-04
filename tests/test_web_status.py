@@ -90,6 +90,7 @@ def test_status_reports_recorder_disk_system_and_player(tmp_path):
         "reporting": True,
         "live_scene_id": "garten",
         "live_scene_title": "Garten",
+        "paused": False,
         "interval_s": 10.0,
         "last_capture_age_s": 12.0,
         "last_error": "camera: camera 0 did not open (v4l2)",
@@ -195,6 +196,36 @@ def test_a_failing_first_read_starts_the_service_with_503_until_a_good_one(
     assert failing.status_code == 503
     assert failing.json() == {"detail": "Der Status ist noch nicht gelesen."}
     assert recovered.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "live, paused, status_file, expected",
+    [
+        (True, True, {"state": "paused"}, True),
+        (True, True, None, True),  # the recorder does not run
+        (True, True, {"state": "stopped"}, True),
+        (True, False, {"state": "recording"}, False),
+        (True, False, None, False),
+        # Only the live scene's pause counts.
+        (False, True, {"state": "no_live_scene"}, False),
+    ],
+)
+def test_l10_paused_comes_from_the_live_scene_not_the_recorder(
+    tmp_path, live, paused, status_file, expected
+):
+    make_scene(tmp_path, "garten", live=live, frame_sizes=[1])
+    write_scene_meta(
+        tmp_path / SCENES_DIR / "garten",
+        SceneMeta("Garten", live, 30.0, paused=paused),
+    )
+    if status_file is not None:
+        write_status(tmp_path, **status_file)
+
+    with web(tmp_path) as client:
+        recorder = client.get("/api/status").json()["recorder"]
+
+    assert recorder["paused"] is expected
+    assert recorder["state"] == (status_file or {}).get("state")
 
 
 # --- Forecast ----------------------------------------------------------------

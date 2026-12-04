@@ -6,11 +6,11 @@ the id a request sent. Bad fields are answered as in recording.py.
 
 from datetime import datetime
 from enum import IntEnum
-from typing import Annotated, Any
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field
 
 from zeitmaschine.scenes import (
     Catalog,
@@ -18,10 +18,8 @@ from zeitmaschine.scenes import (
     set_scene_order,
     update_scene_meta,
 )
-from zeitmaschine.web.recording import Title, in_german, written
+from zeitmaschine.web.recording import Description, Title, written
 
-# Shown under the title on the display's preview card (S6): a short text.
-DESCRIPTION_MAX = 300
 UNKNOWN_SCENE = "Diese Szene gibt es nicht."
 ORDER_OUTDATED = (
     "Die Reihenfolge passt nicht mehr zur Sammlung. Bitte neu laden."
@@ -29,16 +27,6 @@ ORDER_OUTDATED = (
 # A frame file never changes once written (decision 14), and the URL names
 # it by its own index, which no reload shifts.
 THUMB_CACHE_CONTROL = "public, max-age=31536000, immutable"
-
-Description = Annotated[
-    str | None,
-    StringConstraints(strip_whitespace=True, max_length=DESCRIPTION_MAX),
-    # An empty description is none: the display shows no empty line.
-    AfterValidator(lambda text: text or None),
-    in_german(
-        f"Die Beschreibung darf höchstens {DESCRIPTION_MAX} Zeichen lang sein."
-    ),
-]
 
 
 class SceneSummary(BaseModel):

@@ -11,6 +11,7 @@ export function makeStatus(
       reporting: true,
       live_scene_id: "2026-12-01-garten",
       live_scene_title: "Garten",
+      paused: false,
       interval_s: 30,
       last_capture_age_s: 12,
       last_error: null,

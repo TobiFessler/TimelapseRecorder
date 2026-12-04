@@ -39,9 +39,10 @@ class RecorderStatus(BaseModel):
     """What the recorder does, from recorder-status.json and the scenes."""
 
     state: str | None = Field(
-        description="recording, no_live_scene, disk_low, disk_error,"
-        " camera_error, write_error, error or stopped; null without a"
-        " readable status file or before the recorder's first step"
+        description="recording, paused, no_live_scene, disk_low,"
+        " disk_error, camera_error, write_error, error or stopped; null"
+        " without a readable status file or before the recorder's first"
+        " step. A recorder newer than this may report other values"
     )
     reporting: bool = Field(
         description="The status file is readable and was rewritten within"
@@ -49,6 +50,10 @@ class RecorderStatus(BaseModel):
     )
     live_scene_id: str | None
     live_scene_title: str | None
+    paused: bool = Field(
+        description="The live scene is paused (L10), from its scene.toml,"
+        " so also while the recorder does not run; false without one"
+    )
     interval_s: float | None = Field(
         description="The live scene's capture interval, bounded to 1 s … 1 day"
     )
@@ -208,6 +213,7 @@ class StatusReader:  # pylint: disable=too-few-public-methods
             and status_age <= STALE_STATUS_S,
             live_scene_id=None if live is None else live.id,
             live_scene_title=None if live is None else live.meta.title,
+            paused=live is not None and live.meta.paused,
             interval_s=(
                 None if live is None else capture_interval(live.meta.interval_s)
             ),

@@ -79,6 +79,7 @@ pass on the Pi.
 | 17 | Phones joining the Pi's hotspot get the web interface as a captive portal: known probe paths redirect to it. Page GETs under a foreign host name redirect to the local address; /api answers 403 to a foreign Host | The user chose this knowing that phones then see the hotspot as 'no internet' and Android may send traffic over mobile data. The DNS wildcard that sends the probes to the Pi comes from zm/5-service | user + lead |
 | 18 | Drag & drop reorder with `@dnd-kit/react` by a handle replaces decision 12; the recorder card with its controls moves to the Szenen tab | User's choice after trying it on the phone | user |
 | 19 | A guide page (Anleitung) as a sub-page of System at `/system/anleitung`, reached by a row at the top of the System page; the tab bar keeps four tabs and System stays marked. The button pins come from config.txt on the device, with the defaults as fallback | The guide is rarely needed during operation; ▶\| is still open (GPIO 18 or 27), so the page shows the pins the Pi actually uses | user |
+| 20 | Pause/resume and an ending step with title, description and visibility; ended scene goes first (L10, L11) | User's workflow after trying 5.7b | user |
 
 ## Models
 
@@ -553,6 +554,102 @@ the rebase); step 5.9 none (mechanical).
 - Review: one round; a delta round only if a fix changes behaviour.
 - Mechanical: no
 
+### Step 5.7d-1: Recording workflow: contract, recorder, API
+
+- Goal: pause and resume the live scene, end it with a closing step, and
+  give a new recording a description (decision 20), before any UI.
+  High risk: it changes the recorder loop and the stored data.
+- Files: `docs/interaction.md` (L10, L11 in section 5a),
+  `docs/data-format.md` (`paused`, writers table, state `paused`),
+  `src/zeitmaschine/scenes.py`, `src/zeitmaschine/recorder.py`,
+  `src/zeitmaschine/web/recording.py`, `src/zeitmaschine/web/scenes.py`
+  (shared validators), `src/zeitmaschine/web/status.py`,
+  `web/openapi.json`, regenerated API, the frontend's test fixtures for
+  the new field, `static/`, `tests/test_scenes.py`,
+  `tests/test_recorder.py`, `tests/test_web_recording.py`,
+  `tests/test_web_status.py`.
+- Spec: L10 Pause (the live scene stays live and first, no capture,
+  preview still served; resume continues in the same scene; a pause of
+  more than two intervals is a gap; the player treats a paused scene as a
+  stale live scene, L6, and shows nothing about the pause). L11 Ending
+  (whenever a recording ends, by Beenden or by a new live scene from the
+  service menu or the web, the ended scene becomes the first normal
+  scene; everything else keeps its relative order).
+- Interfaces: `scene.toml` key `paused` (bool, written only when true);
+  `scenes.pause_live(data_dir, paused) -> str | None`;
+  `scenes.end_live(data_dir, listed, **changes)`, the one place a
+  recording ends, under the caller's lock, used by
+  `stop_live(data_dir, listed=None, **changes)` (title, description,
+  hidden) and `new_scene(…, description=, listed=)`; recorder status
+  `state` value `paused`. API: `POST /api/recording/pause` and
+  `/resume` (409 without a live scene, a repeat is a 200 no-op),
+  `POST /api/recording/stop` with an optional body
+  `{title?, description?, hidden?}` checked as PATCH /api/scenes,
+  `POST /api/recording` with an optional `description`;
+  `Status.recorder.paused` from the live scene's meta.
+- Acceptance criteria: every scene.toml write holds `.meta.lock` and
+  re-reads inside it; no frame while paused; the schedule stays, so a
+  short pause brings no frame forward and after a pause past the due
+  time the first tick after the resume captures; no catch-up burst; a bad `paused` value is
+  ignored with a warning and never stops the recorder;
+  `recording_clock.py`, the player and `director.py` are unchanged; a
+  refused ending field writes nothing; `./tool.sh lint` (incl. the
+  freshness check) stays green.
+- Tests: pytest: pause/resume and no-op writes, ending with and without
+  fields, L11 placement by stop and by new_scene with no, all and some
+  `order` (hidden scenes included), one lock per ending, refused fields;
+  recorder with the fake camera and clock: no frames while paused, no
+  extra frame from toggling, a capture at the first tick after a long
+  pause, no burst, preview while paused, state
+  `paused`, `paused` kept by the `start_wall` write, gap only after more
+  than two intervals, bad values; API tables for 409s, no-ops, the stop
+  body, 422s, the start description, a start while paused, and
+  `Status.recorder.paused` with and without the recorder running.
+- Review: per commit, R1 + fix, a delta round if a fix changes
+  behaviour.
+- Mechanical: no
+
+### Step 5.7d-2: Recording workflow: UI
+
+- Goal: pause, resume, end and start a recording from one card at the
+  top of the Szenen tab (decision 20), on the API of step 5.7d-1.
+- Files: `web/src/features/recording/`, `web/src/features/scenes/`,
+  `web/src/features/status/`, `static/`.
+- Frontend/Behaviour:
+  - One recording card in the top slot of the scene list replaces the
+    5.7b recorder card and the live scene's own row. "Läuft": latest
+    thumbnail, title (link to the scene), "● Live · seit …", frames and
+    interval with the 5.7b pencil, the last error, [Pausieren]
+    [Beenden] (lucide `Pause`, `Square`). "Pausiert": badge "Pausiert",
+    "seit HH:MM" only if the data gives it cheaply, [Fortsetzen]
+    [Beenden] (`Play`, `Square`). "Keine Aufnahme": a dashed card with
+    [Neue Aufnahme] across the full width. The live scene has no drag
+    handle (L1).
+  - Beenden opens a sheet that confirms and closes: a summary line
+    (duration · frames), Titel and Beschreibung prefilled, a switch "In
+    der Wiedergabe zeigen" (default on; off = hidden), "Beenden und
+    speichern" (destructive, `Square`) and "Abbrechen". One
+    POST /recording/stop with the body; then a toast naming the scene's
+    new place with an action that opens it, and the card shows "Keine
+    Aufnahme". The 5.7b StopDialog goes away.
+  - Neue Aufnahme (only without a live scene) opens a sheet: Titel
+    (required), Beschreibung (optional), Intervall as chips 10 s / 30 s /
+    1 min / 5 min / Eigenes, a small live camera image while the sheet is
+    open (the camera page's mechanism, its notice when the recorder does
+    not run), how long the storage lasts at that interval if the status
+    gives it without new fields, and "Aufnahme starten" (`Plus`).
+  - Status tab: the compact recorder row shows "Pausiert".
+- Acceptance criteria: at 360 px both two-button rows fit with their
+  icons, no label cut or wrapped (report if not); `./tool.sh lint`
+  (incl. the freshness check) stays green.
+- Tests: vitest: the three card states with their buttons by role and
+  name; the stop sheet sends title, description and hidden in one
+  request; the new sheet sends the description; pause and resume call
+  their endpoints.
+- Review: per commit, R1 + fix, a delta round if a fix changes
+  behaviour.
+- Mechanical: no
+
 ### Step 5.8: Deployment on the Pi (after M4)
 
 - Precondition: the lead reports M4 accepted. The orchestrator rebases
@@ -576,6 +673,10 @@ the rebase); step 5.9 none (mechanical).
   5.7c: a test that the guide's fallback pins (`web/buttons.py`
   `DEFAULTS`) equal `deploy/config-txt.block` rendered with
   `NEXT_GPIO=27`.
+- From step 5.7d-1: zm/5-service shares recorder.py, scenes.py and
+  data-format.md; the rebase must reconcile L10/L11, `paused` and the new
+  state value with their side. Their `new_scene` lives in scenes.py: the
+  `end_live()` call moves into it with no logic to carry over.
 - Check from step 5.7c: compare the guide's Servicemodus text
   (`web/src/features/guide/GuidePage.tsx`) with the final E6/E7 after the
   rebase and adjust it.

@@ -17,11 +17,12 @@ import logging
 import math
 import os
 import re
+import shutil
 import time
 import tomllib
 import unicodedata
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -69,6 +70,10 @@ class SceneError(Exception):
     """A scene folder that cannot be loaded."""
 
 
+class NotRecording(Exception):
+    """The scene a stop names is not the one recording now."""
+
+
 @dataclass(frozen=True)
 class Crop:
     """Insets in pixels cut off each edge of a frame."""
@@ -84,7 +89,8 @@ class SceneMeta:  # pylint: disable=too-many-instance-attributes
     """The contents of scene.toml.
 
     start_wall is the confirmed wall time of the recording start; hidden
-    takes the scene out of the player's collection (S11).
+    takes the scene out of the player's collection (S11); paused stops
+    the recorder capturing into the live scene (L10).
     """
 
     title: str
@@ -95,6 +101,7 @@ class SceneMeta:  # pylint: disable=too-many-instance-attributes
     crop: Crop | None = None
     start_wall: datetime | None = None
     hidden: bool = False
+    paused: bool = False
 
 
 @dataclass(frozen=True)
@@ -289,6 +296,8 @@ def _scene_toml(meta: SceneMeta) -> str:
     # Only when true, so the files of visible scenes stay as they were.
     if meta.hidden:
         lines.append("hidden = true")
+    if meta.paused:
+        lines.append("paused = true")
     lines.append(f"interval_s = {float(meta.interval_s)!r}")
     if meta.crop is not None:
         crop = meta.crop
@@ -346,6 +355,7 @@ def read_scene_meta(path: Path) -> SceneMeta:
         ("crop", (dict,), _crop),
         ("start_wall", (str, datetime), _start_wall),
         ("hidden", (bool,), None),
+        ("paused", (bool,), None),
     ):
         if key in data:
             try:
@@ -636,7 +646,7 @@ class Scene:  # pylint: disable=too-many-instance-attributes
         for raw in complete.split(b"\n")[:-1]:
             self._line_number += 1
             if self._header is None:
-                self._header = self._parse_header(raw)
+                self._header = _parse_header(raw)
                 continue
             try:
                 entry = _parse_frame(raw, self._header)
@@ -664,20 +674,50 @@ class Scene:  # pylint: disable=too-many-instance-attributes
             )
         return kept
 
-    def _parse_header(self, raw: bytes) -> list[str]:
-        try:
-            header = _parse_row(raw)
-        except (ValueError, csv.Error) as error:
-            raise SceneError(f"{FRAMES_FILE} header: {error}") from error
-        lacking = [name for name in FRAME_COLUMNS if name not in header]
-        if lacking:
-            raise SceneError(f"{FRAMES_FILE} header lacks {lacking}")
-        return header
+
+def _parse_header(raw: bytes) -> list[str]:
+    try:
+        header = _parse_row(raw)
+    except (ValueError, csv.Error) as error:
+        raise SceneError(f"{FRAMES_FILE} header: {error}") from error
+    lacking = [name for name in FRAME_COLUMNS if name not in header]
+    if lacking:
+        raise SceneError(f"{FRAMES_FILE} header lacks {lacking}")
+    return header
 
 
 def load_scene(path: Path) -> Scene:
     """Load a scene folder; raises SceneError if scene.toml is unusable."""
     return Scene(path)
+
+
+def _first_frame(scene_dir: Path) -> FrameEntry | None:
+    """The first frame a Scene of this folder would hold, None without one.
+
+    Reads frames.csv only up to that frame: a complete line that parses
+    and whose JPEG exists, as Scene keeps them. Raises SceneError for a
+    header Scene refuses, OSError if the file cannot be read.
+    """
+    try:
+        file = (scene_dir / FRAMES_FILE).open("rb")
+    except FileNotFoundError:
+        return None
+    with file:
+        header = None
+        for raw in file:
+            if not raw.endswith(b"\n"):
+                return None  # a partial last line, as Scene leaves it
+            raw = raw[:-1]
+            if header is None:
+                header = _parse_header(raw)
+                continue
+            try:
+                entry = _parse_frame(raw, header)
+            except (ValueError, csv.Error):
+                continue
+            if (scene_dir / entry.file).is_file():
+                return entry
+    return None
 
 
 # --- Catalog ---------------------------------------------------------------
@@ -911,17 +951,25 @@ def _live_scene(scenes: list[Scene], problems: set[str]) -> Scene | None:
 
 def _sort_key(scene: Scene, is_live: bool) -> tuple[Any, ...]:
     """L1: live first, then order, then start time, then slug."""
-    order = scene.meta.order
-    start = scene.meta.start_wall
-    if start is None and scene.frames:
-        start = scene.frames[0].wall
+    first = scene.frames[0] if scene.frames else None
+    return _order_key(scene.id, scene.meta, first, is_live)
+
+
+def _order_key(
+    slug: str, meta: SceneMeta, first: FrameEntry | None, is_live: bool
+) -> tuple[Any, ...]:
+    """_sort_key() from what it reads: the meta and the first frame."""
+    order = meta.order
+    start = meta.start_wall
+    if start is None and first is not None:
+        start = first.wall
     return (
         not is_live,
         order is None,
         order or 0,
         start is None,
         0.0 if start is None else start.timestamp(),
-        scene.id,
+        slug,
     )
 
 
@@ -976,26 +1024,20 @@ _UPDATABLE = {
     "interval_s": (int, float),
     "live": (bool,),
 }
+# The keys an ending may change on the scene it ends (L11).
+_ENDING = ("title", "description", "hidden")
 
 
 def update_scene_meta(scene_dir: Path, **changes: Any) -> SceneMeta:
     """Change keys of a scene's scene.toml; returns the meta as written.
 
     live can only be switched off: going live must stop every other scene
-    (L1), which only new_scene() does. Raises ValueError for any
-    other key, a wrong type, an empty title or an interval out of bounds.
+    (L1), which only new_scene() does. A plain write of the keys given:
+    ending a recording with its pause and place (L10, L11) is end_live()'s.
+    Raises ValueError for any other key, a wrong type, an empty title or an
+    interval out of bounds.
     """
-    for key, value in changes.items():
-        if key not in _UPDATABLE:
-            raise ValueError(f"{key} cannot be changed")
-        if type(value) not in _UPDATABLE[key]:
-            raise ValueError(f"{key}: unexpected value {value!r}")
-    if changes.get("live"):
-        raise ValueError("live can only be switched off")
-    if "title" in changes and not changes["title"].strip():
-        raise ValueError("title is empty")
-    if "interval_s" in changes:
-        changes["interval_s"] = _checked_interval(changes["interval_s"])
+    changes = _checked_changes(changes, _UPDATABLE)
     # Resolved, as the parent of a relative path like "a" is not the data dir.
     with lock_file(scene_dir.resolve().parent.parent / META_LOCK):
         meta = replace(read_scene_meta(scene_dir / SCENE_FILE), **changes)
@@ -1011,38 +1053,213 @@ def set_scene_order(
     ids must hold each scene the catalog lists, hidden ones included,
     exactly once, else ValueError: a scene left out would keep an old
     number among the new ones. listed: those ids from a catalog the caller
-    just refreshed, which spares reading every frame again; without it a
-    new catalog lists them. Listed before taking the lock either way, as
-    reading every frame takes a while and the recorder must not wait.
+    just refreshed; without it catalog_order() lists them. Listed before
+    taking the lock either way, so the recorder never waits on a listing.
     """
     if listed is None:
-        listed = [
-            info.id for info in Catalog(data_dir, include_hidden=True).scenes()
-        ]
+        listed = catalog_order(data_dir)
     if len(set(ids)) != len(ids) or set(ids) != set(listed):
         raise ValueError(
             f"order must name each scene once: {sorted(listed)},"
             f" got {list(ids)}"
         )
     with lock_file(data_dir / META_LOCK):
-        for number, scene_id in enumerate(ids, start=1):
-            scene_dir = data_dir / SCENES_DIR / scene_id
-            meta = read_scene_meta(scene_dir / SCENE_FILE)
-            if meta.order != number:
-                write_scene_meta(scene_dir, replace(meta, order=number))
+        _number(data_dir, ids)
 
 
-def stop_live(data_dir: Path) -> str | None:
-    """Switch off live on every scene; the id that was recording, if any.
+def stop_live(
+    data_dir: Path,
+    listed: Sequence[str] | None = None,
+    *,
+    scene: str | None = None,
+    **changes: Any,
+) -> str | None:
+    """End the recording; the id that was recording, if any.
 
-    That is the one pick_live() chooses, as recorder and catalog do (L1).
+    As end_live() does it, with changes (title, description, hidden)
+    checked as update_scene_meta() checks them, else ValueError before any
+    write. scene: the id the caller means to end; if another scene is
+    recording, NotRecording is raised under the lock and nothing written,
+    so the fields meant for one scene never land on another. listed: as
+    for end_live(); without it catalog_order() lists them, before the lock
+    is taken.
+    """
+    changes = _checked_changes(changes, _ENDING)
+    if listed is None:
+        listed = catalog_order(data_dir)
+    with lock_file(data_dir / META_LOCK):
+        if scene is not None:
+            recording = _recording(_flagged_live(data_dir))
+            if recording is not None and recording != scene:
+                raise NotRecording(f"{scene} is not recording, {recording} is")
+        return end_live(data_dir, listed, **changes)
+
+
+def end_live(
+    data_dir: Path, listed: Sequence[str], **changes: Any
+) -> str | None:
+    """Switch off live and paused on every live scene; hold the meta lock.
+
+    How a recording ends (L11), for stop_live() and new_scene()
+    alike. The scene that was recording, which pick_live() chooses as
+    recorder and catalog do (L1), also takes the checked changes and
+    becomes the first scene that is not live: order 1, the others 2, 3, …
+    as _place_others() numbers them. listed: the ids in the catalog's
+    display order, hidden ones included, as catalog_order() gives them.
+    Returns the id that was recording, None if none was.
+
+    Written so a crash at any point leaves at most one scene live: first
+    the other live ones are switched off, then the others numbered, the
+    recording one last. Until that last write it is still live, so a
+    new_scene() cut short leaves it recording. Only these live writes
+    raise; numbering the others is best effort.
+    """
+    live = _flagged_live(data_dir)
+    scene_id = _recording(live)
+    for name, (scene_dir, meta, _) in live.items():
+        if name != scene_id:
+            write_scene_meta(scene_dir, replace(meta, live=False, paused=False))
+            logger.info("scene %s is no longer live", name)
+    if scene_id is None:
+        return None
+    _place_others(data_dir, scene_id, listed)
+    scene_dir, meta, _ = live[scene_id]
+    write_scene_meta(
+        scene_dir,
+        replace(meta, live=False, paused=False, order=1, **changes),
+    )
+    logger.info("scene %s is no longer live", scene_id)
+    return scene_id
+
+
+def _place_others(data_dir: Path, ended: str, listed: Sequence[str]) -> None:
+    """Number the scenes but ended 2, 3, …; hold the meta lock (L11).
+
+    In the order of their order as read now, so a reorder made after the
+    listing is kept; ties and scenes without one stay in listed order.
+    A scene with frames made after the listing comes after them. First
+    the scenes whose number falls (none counts as falling) are written,
+    from the first to the last, then those whose number grows, from the
+    last to the first: as the sort leaves the old orders of the listed
+    ones rising, a crash midway keeps them in order. Best effort: a
+    scene that cannot be read or written keeps its order, with a warning,
+    and the ending goes on (P7).
+    """
+    scenes_dir = data_dir / SCENES_DIR
+    metas: dict[str, SceneMeta] = {}
+    for slug in listed:
+        if slug == ended:
+            continue
+        try:
+            metas[slug] = read_scene_meta(scenes_dir / slug / SCENE_FILE)
+        except SceneError as error:
+            logger.warning("scene %s not placed: %s", slug, error)
+    ids = sorted(
+        metas, key=lambda s: (metas[s].order is None, metas[s].order or 0)
+    )
+    ids += _unlisted(data_dir, {*listed, ended}, metas)
+    numbered = list(enumerate(ids, start=2))
+    falling = [
+        (number, slug)
+        for number, slug in numbered
+        if metas[slug].order is None or metas[slug].order > number
+    ]
+    growing = [
+        (number, slug)
+        for number, slug in numbered
+        if metas[slug].order is not None and metas[slug].order < number
+    ]
+    for number, slug in falling + growing[::-1]:
+        try:
+            write_scene_meta(
+                scenes_dir / slug, replace(metas[slug], order=number)
+            )
+        except OSError as error:
+            logger.warning("scene %s not placed: %s", slug, error)
+
+
+def _unlisted(
+    data_dir: Path, listed: Collection[str], metas: dict[str, SceneMeta]
+) -> list[str]:
+    """Scenes with frames that listed lacks, in catalog order; their metas.
+
+    A frameless one, like the scene new_scene() is making, is not shown,
+    so it needs no number.
+    """
+    keys = {}
+    try:
+        folders = sorted((data_dir / SCENES_DIR).iterdir())
+    except OSError:
+        return []
+    for folder in folders:
+        if folder.name in listed or folder.name.startswith("."):
+            continue
+        try:
+            meta = read_scene_meta(folder / SCENE_FILE)
+            first = _first_frame(folder)
+        except (SceneError, OSError):
+            continue
+        if first is not None:
+            metas[folder.name] = meta
+            keys[folder.name] = _order_key(folder.name, meta, first, False)
+    return sorted(keys, key=keys.__getitem__)
+
+
+def catalog_order(data_dir: Path) -> list[str]:
+    """The ids a new catalog lists, hidden ones included, in its order.
+
+    Without building one: the order needs only each scene.toml and the
+    first frame (L1: a scene without start_wall starts at it, one without
+    frames is not listed unless live), so frames.csv is read up to that.
+    Call it before taking the meta lock all the same.
+    """
+    try:
+        folders = sorted(
+            path
+            for path in (data_dir / SCENES_DIR).iterdir()
+            if path.is_dir() and not path.name.startswith(".")
+        )
+    except OSError:
+        return []
+    loaded = {}
+    for folder in folders:
+        try:  # what the catalog skips (S10)
+            meta = read_scene_meta(folder / SCENE_FILE)
+            sig = _signature(folder / FRAMES_FILE)
+            first = None if sig is None else _first_frame(folder)
+        except (SceneError, OSError):
+            continue
+        mtime = 0.0 if sig is None else sig.mtime_ns / 1e9
+        loaded[folder.name] = (meta, first, mtime)
+    live = pick_live(
+        {slug: mtime for slug, (meta, _, mtime) in loaded.items() if meta.live}
+    )
+    keys = {
+        slug: _order_key(slug, meta, first, slug == live)
+        for slug, (meta, first, _) in loaded.items()
+        if first is not None or slug == live
+    }
+    return sorted(keys, key=keys.__getitem__)
+
+
+def pause_live(data_dir: Path, paused: bool) -> str | None:
+    """Pause or resume the recording scene (L10); its id, None if none.
+
+    Picked and written under one lock, as retime_live() does. A scene
+    that already is as asked is not written again.
     """
     with lock_file(data_dir / META_LOCK):
         live = _flagged_live(data_dir)
-        for scene_dir, meta, _ in live.values():
-            write_scene_meta(scene_dir, replace(meta, live=False))
-            logger.info("scene %s is no longer live", scene_dir.name)
-    return pick_live({name: mtime for name, (_, _, mtime) in live.items()})
+        scene_id = _recording(live)
+        if scene_id is None:
+            return None
+        scene_dir, meta, _ = live[scene_id]
+        if meta.paused != paused:
+            write_scene_meta(scene_dir, replace(meta, paused=paused))
+            logger.info(
+                "scene %s %s", scene_id, "paused" if paused else "resumed"
+            )
+    return scene_id
 
 
 def live_scenes(data_dir: Path) -> list[tuple[Path, SceneMeta]]:
@@ -1078,16 +1295,29 @@ def live_scenes(data_dir: Path) -> list[tuple[Path, SceneMeta]]:
 
 
 def new_scene(
-    data_dir: Path, title: str, interval_s: float = DEFAULT_INTERVAL_S
+    data_dir: Path,
+    title: str,
+    interval_s: float = DEFAULT_INTERVAL_S,
+    *,
+    description: str | None = None,
+    listed: Sequence[str] | None = None,
 ) -> str:
     """Create a scene and make it the only live one (L1); returns its id.
 
     The new scene goes live only after all others stopped being live, so a
-    crash in between leaves no live scene, never two.
+    crash in between leaves no live scene, never two. The recording ends
+    as end_live() ends it: no longer paused (L10) and placed first after
+    the new one (L11). listed: the scenes in the catalog's order, as for
+    end_live(); without it catalog_order() lists them, before the lock is
+    taken. The new scene starts unpaused. If the ending fails, the new
+    folder is removed again and the error raised on.
     """
     if not (math.isfinite(interval_s) and interval_s > 0):
         raise ValueError(f"interval must be positive: {interval_s}")
     scenes_dir = data_dir / SCENES_DIR
+    if listed is None:
+        # Without a scenes folder there is nothing to list or warn about.
+        listed = catalog_order(data_dir) if scenes_dir.exists() else []
     scenes_dir.mkdir(parents=True, exist_ok=True)
     # Under the lock, so the recorder cannot write an old scene.toml back
     # in between and leave two scenes live (L1).
@@ -1104,19 +1334,19 @@ def new_scene(
                 break
             except FileExistsError:
                 continue
-        meta = SceneMeta(title, live=False, interval_s=interval_s)
+        meta = SceneMeta(
+            title, live=False, interval_s=interval_s, description=description
+        )
         write_scene_meta(scene_dir, meta)
         create_frames_file(scene_dir)
-        for other in sorted(scenes_dir.iterdir()):
-            if other == scene_dir or other.name.startswith("."):
-                continue
-            try:
-                old = read_scene_meta(other / SCENE_FILE)
-            except SceneError:
-                continue  # not a scene the catalog loads, so not live either
-            if old.live:
-                write_scene_meta(other, replace(old, live=False))
-                logger.info("scene %s is no longer live", other.name)
+        # Not live yet, so the recording that ends is never this one.
+        try:
+            end_live(data_dir, listed)
+        except Exception:
+            # Neither live nor with frames: gone, a retry leaves no
+            # neu-2, neu-3 behind. Still under the lock, then raised on.
+            shutil.rmtree(scene_dir, ignore_errors=True)
+            raise
         write_scene_meta(scene_dir, replace(meta, live=True))
         return scene_dir.name
 
@@ -1130,14 +1360,57 @@ def retime_live(data_dir: Path, interval_s: float) -> str | None:
     interval_s = _checked_interval(interval_s)
     with lock_file(data_dir / META_LOCK):
         live = _flagged_live(data_dir)
-        scene_id = pick_live(
-            {name: mtime for name, (_, _, mtime) in live.items()}
-        )
+        scene_id = _recording(live)
         if scene_id is None:
             return None
         scene_dir, meta, _ = live[scene_id]
         write_scene_meta(scene_dir, replace(meta, interval_s=interval_s))
     return scene_id
+
+
+def _checked_changes(
+    changes: dict[str, Any], allowed: Collection[str]
+) -> dict[str, Any]:
+    """changes as they may be written, else ValueError.
+
+    Only keys in allowed, each with a type of _UPDATABLE; live only to
+    false, a title not empty, an interval within bounds. Text that cannot
+    be stored as UTF-8 is refused here, before anything is written.
+    """
+    for key, value in changes.items():
+        if key not in allowed:
+            raise ValueError(f"{key} cannot be changed")
+        if type(value) not in _UPDATABLE[key]:
+            raise ValueError(f"{key}: unexpected value {value!r}")
+    if changes.get("live"):
+        raise ValueError("live can only be switched off")
+    for key in ("title", "description"):
+        if isinstance(changes.get(key), str):
+            changes[key].encode("utf-8")  # UnicodeEncodeError: a ValueError
+    if "title" in changes and not changes["title"].strip():
+        raise ValueError("title is empty")
+    if "interval_s" in changes:
+        changes = changes | {
+            "interval_s": _checked_interval(changes["interval_s"])
+        }
+    return changes
+
+
+def _number(data_dir: Path, ids: Sequence[str]) -> None:
+    """Write order 1, 2, … in the order of ids; hold the meta lock.
+
+    A scene that already has its number is not written again.
+    """
+    for number, scene_id in enumerate(ids, start=1):
+        scene_dir = data_dir / SCENES_DIR / scene_id
+        meta = read_scene_meta(scene_dir / SCENE_FILE)
+        if meta.order != number:
+            write_scene_meta(scene_dir, replace(meta, order=number))
+
+
+def _recording(live: dict[str, tuple[Path, SceneMeta, float]]) -> str | None:
+    """Of the scenes _flagged_live() found, the one recording (L1)."""
+    return pick_live({name: mtime for name, (_, _, mtime) in live.items()})
 
 
 def _flagged_live(data_dir: Path) -> dict[str, tuple[Path, SceneMeta, float]]:
