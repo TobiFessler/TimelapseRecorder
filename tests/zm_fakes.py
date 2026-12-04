@@ -25,7 +25,11 @@ deploy/zeitmaschine-web.service from the checkout, and git cat-file -e
 finds it not in that commit.
 
 NetworkManager knows the profile last loaded, state["nm_profile"], and
-wlan0 runs it ("hotspot") or a client network, Atelier ("client"). With
+the client profile Atelier, and wlan0 runs the hotspot ("hotspot") or
+Atelier ("client"), tries to join Atelier ("joining", as with a wrong
+password) or is disconnected ("none"). A scan finds the SSIDs in
+state["in_range"] and takes 3 s. sleep and scans move the clock in
+$ZM_ROOT/proc/uptime, if there is one. With
 state["radio"] "disabled" (no WLAN country) the hotspot does not come up;
 nmcli says enabled and yes in German under a German locale, as nmcli(1)
 warns, unless LC_ALL=C. The verb in state["nm_timeout"] switches but tells
@@ -176,7 +180,16 @@ def _beat(state, new_start=False):
     beat.write_text(json.dumps(state["life"]) + "\n", encoding="utf-8")
 
 
-def _sleep(state, _args):
+def _tick(seconds):
+    """Move the clock in the fake root's /proc/uptime on."""
+    uptime = Path(os.environ.get("ZM_ROOT", ""), "proc/uptime")
+    if uptime.is_file():
+        now, idle = uptime.read_text(encoding="ascii").split()
+        uptime.write_text(f"{float(now) + seconds:.2f} {idle}\n", "ascii")
+
+
+def _sleep(state, args):
+    _tick(float(args[0]))
     if _PLAYER not in state["active"]:
         return 0
     if state["first_frame_sleeps"]:
@@ -276,12 +289,13 @@ def _nmcli(state, args):
         print("Error: NetworkManager is not running.", file=sys.stderr)
         return 8
     profile = _profile(state)
-    hotspot = state["wlan"] == "hotspot"
-    active = profile["uuid"] if hotspot else CLIENT_UUID
+    wlan = state["wlan"]
+    active = {"hotspot": profile.get("uuid"), "none": ""}.get(wlan, CLIENT_UUID)
     if args[0] == "--wait":
         args = args[2:]
-    if args[-1] == "general":  # -t -f RUNNING general
-        print("running")
+    listing = _listing(state, args, profile)
+    if listing is not None:
+        print(listing)
     elif args[-2:] == ["radio", "wifi"]:  # [-t] radio wifi
         return _radio(state)
     elif args[:2] == ["connection", "load"]:
@@ -295,9 +309,8 @@ def _nmcli(state, args):
         return _switch(state, args[1], args[3], profile)
     elif args[-1] == "--active":  # -t -f UUID connection show --active
         print(active)
-    elif "device" in args:  # -t -f GENERAL.CON-UUID,IP4.ADDRESS device show
-        address = "10.42.0.1/24" if hotspot else "192.168.1.20/24"
-        print(f"GENERAL.CON-UUID:{active}\nIP4.ADDRESS[1]:{address}")
+    elif "device" in args:  # -t -f GENERAL.STATE,GENERAL.CON-UUID,... show
+        _device(wlan, active)
     elif args[-1] not in (CLIENT_UUID, profile.get("uuid")):
         print(f"Error: {args[-1]} - no such connection profile.")
         return 10
@@ -310,6 +323,40 @@ def _nmcli(state, args):
             ("ja" if yes else "nein") if _german() else ("yes" if yes else "no")
         )
     return 0
+
+
+def _listing(state, args, profile):
+    """What nmcli lists for zm's helper at boot, None for other calls."""
+    if args[-1] == "general":  # -t -f RUNNING general
+        return "running"
+    if args[-2:] == ["connection", "show"]:  # -t -f UUID,TYPE
+        return (
+            f"{profile.get('uuid')}:802-11-wireless\n"
+            f"{CLIENT_UUID}:802-11-wireless\n"
+            "5f2c7a90-aaaa-4bbb-8ccc-0123456789ab:802-3-ethernet"
+        )
+    if "list" in args:  # -t -e no -f SSID device wifi list --rescan yes
+        _tick(3)
+        return "\n".join(["", "Nachbarn", *state["in_range"]])
+    return None
+
+
+def _device(wlan, active):
+    """nmcli -t -f ... device show wlan0, every field zm, its helper and
+    pi/network.py ask for."""
+    print(
+        "GENERAL.STATE:"
+        + {
+            "hotspot": "100 (connected)",
+            "client": "100 (connected)",
+            "joining": "60 (connecting (need authentication))",
+            "none": "30 (disconnected)",
+        }[wlan]
+    )
+    print(f"GENERAL.CON-UUID:{active}")
+    address = {"hotspot": "10.42.0.1/24", "client": "192.168.1.20/24"}
+    if wlan in address:
+        print(f"IP4.ADDRESS[1]:{address[wlan]}")
 
 
 def _radio(state):

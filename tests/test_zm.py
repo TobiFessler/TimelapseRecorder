@@ -76,6 +76,7 @@ UNITS = [
     "zeitmaschine-desktop.service",
     "zeitmaschine-festival.service",
     "zeitmaschine-wlan@.service",
+    "zeitmaschine-wlan-boot.service",
 ]
 WEB = "zeitmaschine-web.service"
 SERVICES = ["zeitmaschine-player.service", "zeitmaschine-recorder.service", WEB]
@@ -117,6 +118,7 @@ class Pi:  # pylint: disable=too-many-instance-attributes
         self.previous = self.repo / ".git/zm-previous-head"
         self.helper = self.root / "usr/local/sbin/zeitmaschine-wlan"
         self.password = self.root / "etc/zeitmaschine/wlan-password"
+        self.fallback = self.root / "run/zeitmaschine/wlan-auto"
         self.profile = (
             self.root / "etc/NetworkManager/system-connections"
             "/zeitmaschine-hotspot.nmconnection"
@@ -164,6 +166,7 @@ class Pi:  # pylint: disable=too-many-instance-attributes
             "nm_running": True,
             "nm_profile": None,
             "wlan": "client",
+            "in_range": [],
             "radio": "enabled",
             "nm_timeout": None,
             "up_kills_caller": False,
@@ -187,6 +190,7 @@ class Pi:  # pylint: disable=too-many-instance-attributes
             (self.root / "etc/os-release", TRIXIE),
             (self.config_txt, OLD_CONFIG),
             (self.root / "proc/meminfo", "MemTotal: 3884136 kB\n"),
+            (self.root / "proc/uptime", "100.00 350.00\n"),
             (self.autostart, OLD_AUTOSTART),
         ]:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1670,6 +1674,180 @@ def test_e8_zm_wlan_without_network_manager_fails_and_says_why(pi):
     assert pi.zm("wlan", "status").out == (
         "wlan:    unknown: Error: NetworkManager is not running.\n"
     )
+
+
+BOOT = "zeitmaschine-wlan-boot.service"
+SCAN = ["nmcli", "-t", "-e", "no", "-f", "SSID", "device", "wifi", "list"]
+
+
+def boot_run(pi):
+    """The boot unit's command, as systemd runs it once per boot: the run
+    and the seconds it took on the fake clock, which sleep and scans
+    move."""
+    before = uptime(pi)
+    run = pi.run(pi.helper, "boot")
+    return run, uptime(pi) - before
+
+
+def uptime(pi):
+    """The fake clock."""
+    return float((pi.root / "proc/uptime").read_text().split()[0])
+
+
+def scans(run):
+    """How often the run scanned for networks."""
+    return sum(call[: len(SCAN)] == SCAN for call in run.calls)
+
+
+def test_e8_install_enables_the_boot_fallback_without_holding_up_the_player(
+    pi,
+):
+    """Type=exec: started is enough, so the targets and the player behind
+    them never wait the minute it may take."""
+    assert unit_lines(pi, BOOT) == [
+        "[Unit]",
+        "Description=Zeitmaschine: hotspot at boot if no known WLAN (E8)",
+        "After=NetworkManager.service wpa_supplicant.service",
+        "[Service]",
+        "Type=exec",
+        "ExecStart=/usr/local/sbin/zeitmaschine-wlan boot",
+        "RuntimeMaxSec=180",
+        "[Install]",
+        "WantedBy=multi-user.target",
+    ]
+    assert BOOT in pi.state["enabled"]
+
+
+@pytest.mark.parametrize(
+    "in_range",
+    [
+        pytest.param([], id="nothing"),
+        pytest.param(["Café Kosmos"], id="unknown-networks"),
+    ],
+)
+def test_e8_boot_without_a_known_network_starts_the_hotspot_after_18_s(
+    pi, in_range
+):
+    """For this boot only: autoconnect, the mode at boot, stays off, so a
+    reboot at home joins the home network again."""
+    pi.state |= {"wlan": "none", "in_range": in_range}
+    profile = pi.profile.read_text()
+
+    run, took = boot_run(pi)
+
+    assert run.code == 0, run.err
+    assert 18 <= took <= 20
+    assert scans(run) == 2
+    assert nm_changes(run) == [nmcli_hotspot("up")]
+    assert pi.state["wlan"] == "hotspot"
+    assert pi.profile.read_text() == profile
+    assert keyfile(pi.profile)["connection.autoconnect"] == "false"
+    assert pi.fallback.read_text() == "no-network\n"
+    assert mode_of(pi.fallback) == 0o644
+    assert pi.zm("wlan", "status").out == (
+        "wlan:    hotspot now (Zeitmaschine, 10.42.0.1;"
+        " automatic: no known Wi-Fi found), client at boot\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "wlan, scanned",
+    [
+        # A wrong password: NetworkManager tries, and tries again.
+        pytest.param("joining", 0, id="joining"),
+        pytest.param("none", 1, id="in-range"),
+    ],
+)
+def test_e8_boot_with_a_known_network_not_joined_waits_60_s(pi, wlan, scanned):
+    pi.state |= {"wlan": wlan, "in_range": ["Atelier"]}
+
+    run, took = boot_run(pi)
+
+    assert run.code == 0, run.err
+    assert 60 <= took <= 62
+    assert scans(run) == scanned
+    assert nm_changes(run) == [nmcli_hotspot("up")]
+    assert keyfile(pi.profile)["connection.autoconnect"] == "false"
+    assert pi.fallback.read_text() == "not-connected\n"
+    assert pi.zm("wlan", "status").out == (
+        "wlan:    hotspot now (Zeitmaschine, 10.42.0.1;"
+        " automatic: known Wi-Fi not joined), client at boot\n"
+    )
+
+
+def test_e8_boot_with_the_home_network_joined_changes_nothing(pi):
+    pi.state |= {"in_range": ["Atelier"]}
+
+    run, took = boot_run(pi)
+
+    assert run.code == 0, run.err
+    assert took == 0
+    assert nm_changes(run) == []
+    assert pi.state["wlan"] == "client"
+    assert not pi.fallback.exists()
+
+
+@pytest.mark.parametrize("wlan", ["hotspot", "none"])
+def test_e8_boot_in_hotspot_mode_leaves_it_to_network_manager(pi, wlan):
+    """Its autoconnect starts the hotspot, up already or not yet."""
+    assert pi.zm("wlan", "hotspot").code == 0
+    pi.state["wlan"] = wlan
+
+    run, _ = boot_run(pi)
+
+    assert run.code == 0, run.err
+    assert nm_changes(run) == []
+    assert scans(run) == 0
+    assert pi.state["wlan"] == wlan
+    assert not pi.fallback.exists()
+
+
+def test_e8_boot_with_a_hotspot_that_does_not_come_up_stays_client(pi):
+    pi.state |= {"wlan": "none", "radio": "disabled"}
+
+    run, _ = boot_run(pi)
+
+    assert run.code != 0
+    assert "the hotspot did not come up; client mode stays" in run.err
+    assert pi.state["wlan"] == "none"
+    assert keyfile(pi.profile)["connection.autoconnect"] == "false"
+    assert not pi.fallback.exists()
+
+
+def test_e8_boot_waits_30_s_for_network_manager(pi):
+    pi.state["nm_running"] = False
+
+    run, took = boot_run(pi)
+
+    assert run.code != 0
+    assert "NetworkManager is not running" in run.err
+    assert 30 <= took <= 32
+
+
+@pytest.mark.parametrize(
+    "mode, boot_mode", [("client", "client"), ("hotspot", "hotspot")]
+)
+def test_e8_a_switch_by_hand_after_the_fallback_is_no_longer_automatic(
+    pi, mode, boot_mode
+):
+    pi.state["wlan"] = "none"
+    assert boot_run(pi)[0].code == 0
+
+    run = pi.zm("wlan", mode)
+
+    assert run.code == 0, run.err
+    assert not pi.fallback.exists()
+    assert f"wlan:    {mode} now (" in run.out
+    assert "automatic" not in run.out
+    assert run.out.endswith(f", {boot_mode} at boot\n")
+
+
+def test_e8_logs_include_the_boot_fallback(pi):
+    run = pi.zm("logs", "-n", "30")
+
+    assert run.code == 0, run.err
+    journal = next(call for call in run.calls if call[0] == "journalctl")
+    assert ["-u", BOOT] == journal[journal.index(BOOT) - 1 :][:2]
 
 
 def test_e6_e8_polkit_rule_allows_the_user_exactly_these_actions(pi):

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Rendered by zm install from deploy/zeitmaschine-wlan.
-# zeitmaschine-wlan setup|hotspot|client|new-password: the WLAN modes of
-# the Zeitmaschine (spec E8), as root. zm install runs setup; the units
-# zeitmaschine-wlan@hotspot, @client and @new-password run the others, for
-# zm wlan and for the player (the polkit rule lets it start exactly these).
+# zeitmaschine-wlan setup|hotspot|client|new-password|boot: the WLAN modes
+# of the Zeitmaschine (spec E8), as root. zm install runs setup; the units
+# zeitmaschine-wlan@hotspot, @client and @new-password run the next three,
+# for zm wlan and for the player (the polkit rule lets it start exactly
+# these); zeitmaschine-wlan-boot.service runs boot once per boot.
 #
 # The hotspot is the NetworkManager profile "Zeitmaschine": WPA2, SSID
 # Zeitmaschine on wlan0, IPv4 shared on a fixed address, where
@@ -20,6 +21,11 @@
 # next to the file first, goes into the profile, and only then takes the
 # file's name. The password never goes to the output nor onto a command
 # line: builtins write it, through stdin.
+#
+# boot is the fallback for a Pi that boots in client mode where no known
+# network is: it starts the hotspot for this boot only, leaving the
+# profile's autoconnect, the mode at the next boot, as it is. Back home a
+# reboot joins the home network again. Nothing switches later on, nor back.
 #
 # ZM_ROOT prefixes the paths; only the tests set it, sudo and systemd
 # never pass it on. Written for bash 3.2 as well, like zm.
@@ -50,6 +56,26 @@ ALPHABET=abcdefghijkmnpqrstuvwxyz23456789
 # access point is up in a few seconds; NetworkManager goes on after nmcli
 # stops waiting in any case.
 WAIT_S=15
+# There while the hotspot runs because boot started it: the reason,
+# no-network or not-connected. /run is empty at every boot; a switch by
+# hand removes it. zm wlan status and pi/network.py read it.
+FALLBACK_FILE=$ROOT/run/zeitmaschine/wlan-auto
+# boot's clock: seconds since the kernel started, which a clock set by NTP
+# does not move. The tests' sleep moves theirs.
+UPTIME=$ROOT/proc/uptime
+# boot's times, in seconds from its start, which follows NetworkManager's
+# (After= in the unit). It looks at wlan0 every BOOT_POLL_S. It scans at
+# BOOT_SCANS_S; NetworkManager scans by itself at start, so the first one
+# mostly has results at once, and a scan takes some 3-5 s. No known
+# network in any of them: the hotspot at BOOT_NO_NETWORK_S. One in range,
+# or NetworkManager joining one, but not joined (wrong password, a router
+# slow to hand out an address): at BOOT_NOT_JOINED_S. NetworkManager
+# itself gets BOOT_NM_WAIT_S to come up.
+BOOT_POLL_S=2
+BOOT_SCANS_S=(5 12)
+BOOT_NO_NETWORK_S=18
+BOOT_NOT_JOINED_S=60
+BOOT_NM_WAIT_S=30
 
 say() {
     echo "zeitmaschine-wlan: $*"
@@ -220,6 +246,161 @@ switch() {
     return "$code"
 }
 
+# --- boot ----------------------------------------------------------------
+
+# Whole seconds on boot's clock; bash's own if the file cannot be read.
+uptime_s() {
+    local up=""
+    { read -r up _ <"$UPTIME"; } 2>/dev/null || true
+    up=${up%%.*}
+    if [[ $up =~ ^[0-9]+$ ]]; then
+        echo "$up"
+    else
+        echo "$SECONDS"
+    fi
+}
+
+# wait_for_network_manager START: until nmcli reaches it, BOOT_NM_WAIT_S
+# after START at most.
+wait_for_network_manager() {
+    until nm_running; do
+        if (($(uptime_s) - $1 >= BOOT_NM_WAIT_S)); then
+            die "NetworkManager is not running"
+        fi
+        sleep "$BOOT_POLL_S"
+    done
+}
+
+# KNOWN: the SSIDs of the saved WLAN profiles but the hotspot, one per
+# line; empty without any.
+read_known() {
+    local list uuid type ssid
+    KNOWN=""
+    list=$(nmcli -t -f UUID,TYPE connection show) || list=""
+    while IFS=: read -r uuid type; do
+        if [[ $type != 802-11-wireless || $uuid == "$UUID" ]]; then
+            continue
+        fi
+        # stdin is the list: nmcli must not read it.
+        ssid=$(nmcli -e no -g 802-11-wireless.ssid connection show uuid \
+            "$uuid" </dev/null 2>/dev/null) || ssid=""
+        if [[ -n $ssid ]]; then
+            KNOWN=$KNOWN$ssid$'\n'
+        fi
+    done <<<"$list"
+}
+
+# Whether a scan finds a known network; says which. --rescan yes waits
+# for the scan, or for the one running already (nmcli(1)).
+known_in_range() {
+    local visible ssid
+    visible=$(nmcli -t -e no -f SSID device wifi list --rescan yes \
+        2>/dev/null) || visible=""
+    while IFS= read -r ssid; do
+        if [[ -n $ssid && $'\n'$visible$'\n' == *$'\n'"$ssid"$'\n'* ]]; then
+            say "known network in range: $ssid"
+            return 0
+        fi
+    done <<<"$KNOWN"
+    return 1
+}
+
+# STATE and CON: wlan0's state (NMDeviceState: 100 connected, 40-90 on
+# the way there) and the profile it runs or activates; 0 and empty if
+# nmcli cannot tell.
+read_device() {
+    local text line
+    STATE=0
+    CON=""
+    text=$(nmcli -t -f GENERAL.STATE,GENERAL.CON-UUID device show wlan0 \
+        2>/dev/null) || text=""
+    while IFS= read -r line; do
+        case $line in
+            GENERAL.STATE:*) STATE=${line#*:} ;;
+            GENERAL.CON-UUID:*) CON=${line#*:} ;;
+        esac
+    done <<<"$text"
+    STATE=${STATE%% *}
+    if [[ ! $STATE =~ ^[0-9]+$ ]]; then
+        STATE=0
+    fi
+    if [[ $CON == -- ]]; then
+        CON=""
+    fi
+}
+
+# Client mode at boot: wait for NetworkManager to join a known network;
+# if it does not, the hotspot for this boot.
+cmd_boot() {
+    local start elapsed scan=0 seen=false reason
+    start=$(uptime_s)
+    wait_for_network_manager "$start"
+    if [[ $(autoconnect) == true ]]; then
+        say "hotspot mode at boot; NetworkManager starts it itself"
+        return 0
+    fi
+    read_known
+    while :; do
+        read_device
+        if [[ -n $CON && $CON == "$UUID" ]] && ((STATE >= 40)); then
+            # Switched by hand meanwhile.
+            say "the hotspot is on already"
+            return 0
+        fi
+        if ((STATE == 100)); then
+            say "client mode: joined a known network"
+            return 0
+        fi
+        if ! $seen && [[ -n $CON ]] && ((STATE >= 40)); then
+            # NetworkManager only joins what it saw, or a hidden network.
+            say "client mode: joining a known network"
+            seen=true
+        fi
+        elapsed=$(($(uptime_s) - start))
+        if ! $seen && ((scan < ${#BOOT_SCANS_S[@]})) &&
+            ((elapsed >= BOOT_SCANS_S[scan])); then
+            scan=$((scan + 1))
+            if known_in_range; then
+                seen=true
+            fi
+            continue
+        fi
+        if $seen && ((elapsed >= BOOT_NOT_JOINED_S)); then
+            reason=not-connected
+            break
+        fi
+        if ! $seen && ((scan == ${#BOOT_SCANS_S[@]})) &&
+            ((elapsed >= BOOT_NO_NETWORK_S)); then
+            reason=no-network
+            break
+        fi
+        sleep "$BOOT_POLL_S"
+    done
+    if [[ $reason == no-network ]]; then
+        say "no known network in range after $elapsed s"
+    else
+        say "a known network is in range, but not joined after $elapsed s"
+    fi
+    fall_back "$reason"
+}
+
+# fall_back REASON: the hotspot for this boot. Its autoconnect, the mode
+# at the next boot, stays off; a hotspot that cannot come up goes down
+# again, so NetworkManager may still join a network.
+fall_back() {
+    if ! nmcli --wait "$WAIT_S" connection up uuid "$UUID"; then
+        if hotspot_active; then
+            nmcli --wait 3 connection down uuid "$UUID" || true
+        fi
+        die "the hotspot did not come up; client mode stays"
+    fi
+    printf '%s\n' "$1" | write_file "$FALLBACK_FILE" 644 root
+    say "hotspot on for this boot: $SSID, http://$ADDRESS/;" \
+        "client mode again after a reboot"
+}
+
+# --- the switches -------------------------------------------------------
+
 # Once: a re-run keeps the password, and the mode in the profile.
 cmd_setup() {
     local password
@@ -243,6 +424,8 @@ cmd_setup() {
 cmd_hotspot() {
     local password
     password=$(<"$PASSWORD_FILE")
+    # By hand now, also if boot started it.
+    rm -f "$FALLBACK_FILE"
     if hotspot_active; then
         say "the hotspot is on already"
     else
@@ -264,6 +447,7 @@ cmd_hotspot() {
 
 # With the hotspot down, NetworkManager joins the known networks itself.
 cmd_client() {
+    rm -f "$FALLBACK_FILE"
     write_profile false "$(<"$PASSWORD_FILE")"
     if hotspot_active; then
         switch down
@@ -292,10 +476,15 @@ cmd_new_password() {
     say "new hotspot password in $PASSWORD_FILE"
 }
 
+USAGE="usage: zeitmaschine-wlan setup|hotspot|client|new-password|boot"
+
 main() {
-    (($# == 1)) || die "usage: zeitmaschine-wlan setup|hotspot|client|new-password"
+    (($# == 1)) || die "$USAGE"
     if [[ $1 != setup ]]; then
         [[ -s $PASSWORD_FILE ]] || die "no $PASSWORD_FILE; run zm install"
+    fi
+    # At boot NetworkManager may still be starting: boot waits for it.
+    if [[ $1 != setup && $1 != boot ]]; then
         nm_running || die "NetworkManager is not running"
     fi
     case $1 in
@@ -303,7 +492,8 @@ main() {
         hotspot) cmd_hotspot ;;
         client) cmd_client ;;
         new-password) cmd_new_password ;;
-        *) die "usage: zeitmaschine-wlan setup|hotspot|client|new-password" ;;
+        boot) cmd_boot ;;
+        *) die "$USAGE" ;;
     esac
 }
 

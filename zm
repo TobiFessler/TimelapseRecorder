@@ -46,12 +46,16 @@ RECORDER=zeitmaschine-recorder.service
 WATCHER=zeitmaschine-watcher.service
 WEB=zeitmaschine-web.service
 WLAN_UNIT=zeitmaschine-wlan@.service
+# Client mode at boot without a known network: the hotspot for this boot.
+WLAN_BOOT=zeitmaschine-wlan-boot.service
+# There while that hotspot runs, with the reason (deploy/zeitmaschine-wlan).
+WLAN_FALLBACK=$ROOT/run/zeitmaschine/wlan-auto
 # Publishes <host name>.local over mDNS, the link the screens show, in
 # client and hotspot mode. Raspberry Pi OS has it; multi-user.target, which
 # the festival target requires, wants it.
 AVAHI=avahi-daemon.service
 UNITS="$FESTIVAL $PLAYER $RECORDER $WATCHER $WEB zeitmaschine-desktop.service
-    zeitmaschine-festival.service $WLAN_UNIT"
+    zeitmaschine-festival.service $WLAN_UNIT $WLAN_BOOT"
 # The player rewrites its heartbeat every 5 s (HEARTBEAT_FILE in
 # core/scenes/format.py).
 HEARTBEAT_NAME=player-heartbeat.json
@@ -541,7 +545,7 @@ install_system_files() {
     if ((WROTE)); then
         run_root systemctl daemon-reload
     fi
-    for unit in $PLAYER $RECORDER $WATCHER $WEB $AVAHI; do
+    for unit in $PLAYER $RECORDER $WATCHER $WEB $WLAN_BOOT $AVAHI; do
         if ! systemctl is-enabled --quiet "$unit" 2>/dev/null; then
             run_root systemctl enable "$unit"
         fi
@@ -857,7 +861,7 @@ json_value() {
 
 cmd_logs() {
     run journalctl -u "$PLAYER" -u "$RECORDER" -u "$WATCHER" -u "$WEB" \
-        -u 'zeitmaschine-wlan@*' "$@"
+        -u 'zeitmaschine-wlan@*' -u "$WLAN_BOOT" "$@"
 }
 
 # The permanent switch; it also switches now.
@@ -876,10 +880,12 @@ cmd_mode() {
     fi
 }
 
-# The WLAN mode now and at the next boot, network name and address (E8);
-# never the hotspot password, which only the service mode shows.
+# The WLAN mode now and at the next boot, network name and address (E8),
+# and why a hotspot that came up by itself at boot did; never the hotspot
+# password, which only the service mode shows.
 wlan_line() {
     local text line uuid="" address="" ssid="" now=client boot=client
+    local why=""
     if ! text=$(nmcli -t -f GENERAL.CON-UUID,IP4.ADDRESS device show wlan0 \
         2>&1); then
         echo "wlan:    unknown: ${text%%$'\n'*}"
@@ -891,7 +897,13 @@ wlan_line() {
             'IP4.ADDRESS[1]:'*) address=${line#*:} ;;
         esac
     done <<<"$text"
-    if [[ $uuid == "$HOTSPOT_UUID" ]]; then now=hotspot; fi
+    if [[ $uuid == "$HOTSPOT_UUID" ]]; then
+        now=hotspot
+        case $(cat "$WLAN_FALLBACK" 2>/dev/null) in
+            no-network) why="; automatic: no known Wi-Fi found" ;;
+            not-connected) why="; automatic: known Wi-Fi not joined" ;;
+        esac
+    fi
     if [[ -n $uuid && $uuid != -- ]]; then
         ssid=$(nmcli -e no -g 802-11-wireless.ssid connection show uuid \
             "$uuid" 2>/dev/null || true)
@@ -901,8 +913,8 @@ wlan_line() {
         boot=hotspot
     fi
     address=${address%/*}
-    echo "wlan:    $now now (${ssid:-no network}, ${address:-no address})," \
-        "$boot at boot"
+    echo "wlan:    $now now (${ssid:-no network}," \
+        "${address:-no address}$why), $boot at boot"
 }
 
 # Through the root unit, as the player does: a switch that cuts the SSH
