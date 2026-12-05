@@ -214,7 +214,7 @@ const SERVICE: [string, string][] = [
     "Ansichten",
     "Jede Taste schließt sie, zurück ins Menü. Der Tastentest schließt erst nach 5 s ohne Tastendruck.",
   ],
-  ["Ohne Eingabe", "Nach 30 s schließt sich der Servicemodus."],
+  ["Ohne Eingabe", "Nach 2 min schließt sich der Servicemodus."],
   [
     "Desktop",
     "Hin über den Eintrag „Desktop“. Zurück: |◀ und ▶| wieder 5 s halten oder das Symbol „Zeitmaschine starten“.",

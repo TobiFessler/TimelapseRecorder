@@ -115,8 +115,8 @@ allem: [README](../README.md) und [operations.md](operations.md).
 - [ ] Servicemodus zeigt Version, Szenen, freien Speicher, verlorene
       Frames, Uhrzeit (bestätigt/unbestätigt), WLAN-Modus und Adresse,
       Recorder und Kamera; alle Zeilen passen auf den Bildschirm.
-- [ ] Menü: ◀◀/▶▶ wählen, ▶/❚❚ öffnet, |◀ oder ▶| schließt; 30 s ohne
-      Eingabe schließt.
+- [ ] Menü: ◀◀/▶▶ wählen, ▶/❚❚ öffnet, |◀ oder ▶| schließt; 2 min ohne
+      Eingabe schließen.
 - [ ] Stromzeile: `vcgencmd get_throttled` am Pi ablesen. Bei `0x0`
       (offizielles Netzteil) zeigt der Servicemodus keine Zeile „Strom:“;
       am schwachen Netzteil (`0x50005` oder `0x50000`) steht sie ganz oben

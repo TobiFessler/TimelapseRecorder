@@ -350,8 +350,8 @@ einem Neustart die Uhrzeit nicht.
   Desktop (auch Esc, E7) und ein zweites Update sagen nur „Update läuft“. Der neu
   gestartete Player öffnet den Servicemodus einmal von selbst, um das
   Ergebnis zu zeigen. Solange der
-  Servicemodus offen ist, wirken die Tasten nicht auf die Wiedergabe. 30 s
-  ohne Eingabe schließt ihn (während eines Updates 20 min); ein offener
+  Servicemodus offen ist, wirken die Tasten nicht auf die Wiedergabe. 2 min
+  ohne Eingabe schließen ihn (während eines Updates 20 min); ein offener
   Dialog gilt dann als abgebrochen.
   Mit einer USB-Tastatur (ohne Maus) geht es auch: F1 öffnet den
   Servicemodus sofort, ohne Halten; wer eine Tastatur ansteckt, ist Personal.

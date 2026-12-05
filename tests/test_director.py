@@ -1471,8 +1471,8 @@ def test_e6_service_closes_after_30_s_without_a_press(presses, idle, is_open):
 
 
 def test_the_service_mode_stays_open_while_the_update_runs():
-    """pip takes minutes; the outcome must find the mode open. Its 30 s
-    count from the update's end."""
+    """pip takes minutes; the outcome must find the mode open. Its
+    SERVICE_TIMEOUT counts from the update's end."""
     director, _ = make(scene("a"))
     t = open_service(director, 10.0)
     director.set_update_running(True)

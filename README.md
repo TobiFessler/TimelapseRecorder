@@ -77,7 +77,7 @@ The top shows the status: version, scenes, free space, time, Wi-Fi and
 address, recorder and camera. Below is the menu:
 
 - ◀◀ / ▶▶ select, ▶/❚❚ opens
-- |◀ or ▶| closes, as do 30 s without input
+- |◀ or ▶| closes, as do 2 min without input
 
 | Entry | What it does |
 | --- | --- |

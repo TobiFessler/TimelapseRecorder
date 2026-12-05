@@ -62,8 +62,10 @@ OVERLAY_FADE = 0.3
 # stays at EDGE_HOLD while the ride pushes on, and fades out this long.
 BUMP_FLASH = 0.3
 EDGE_HOLD = 0.5
-# The service mode closes after this long without a press (E6).
-SERVICE_TIMEOUT = 30.0
+# The service mode closes after this long without a press (E6): long
+# enough to read the status and the WLAN view at ease; |◀ and ▶| close it
+# at once anyway.
+SERVICE_TIMEOUT = 120.0
 # While zm update runs the service mode waits for its outcome, but no
 # longer than this after the last press: a hung update must not keep the
 # menu in front of visitors (the unit gives up after 45 min).
