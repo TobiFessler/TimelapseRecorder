@@ -3,12 +3,14 @@
 import dataclasses
 import json
 import os
+import subprocess
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from zeitmaschine.core.clock import clock_confirmed
 from zeitmaschine.core.events import Button, ButtonEvent
 from zeitmaschine.core.params import Params
 from zeitmaschine.core.scenes.catalog import (
@@ -455,6 +457,109 @@ def test_l8_shown_time_never_runs_backwards(
             for time in times
             if time.wall_confirmed
         )
+
+
+# --- A festival day (L9, O6) -------------------------------------------------
+
+CEST = timezone(timedelta(hours=2))
+FESTIVAL_INTERVAL_S = 1800.0
+
+
+class FestivalMachine:
+    """A Pi without battery clock: its wall clock lags the real time until
+    network time sets it, and timedatectl answers as told. The real
+    clock_confirmed decides, so the per-boot marker takes part."""
+
+    def __init__(self, data_dir):
+        self.data_dir = data_dir
+        self.boot_id = "b1"
+        self.mono = 40.0
+        self.real = datetime(2026, 7, 3, 21, 30, tzinfo=CEST)
+        # After a power cut the clock comes back at the last saved time,
+        # behind the real one.
+        self.lag = timedelta(days=4, hours=7, minutes=3, seconds=17)
+        self.ntp = False
+
+    def monotonic(self):
+        """The fake monotonic clock."""
+        return self.mono
+
+    def wall_now(self):
+        """The Pi's system clock."""
+        return self.real - self.lag
+
+    def clock_confirmed(self, failed):
+        """As on the Pi, with the marker in the test's data folder."""
+        return clock_confirmed(
+            self.data_dir,
+            self.boot_id,
+            failed=failed,
+            platform="linux",
+            run=self._timedatectl,
+            wall_now=self.wall_now,
+        )
+
+    def _timedatectl(self, args, **_):
+        answer = "yes" if self.ntp else "no"
+        return subprocess.CompletedProcess(
+            args, 0, f"NTPSynchronized={answer}\n", ""
+        )
+
+    def free_bytes(self, _path):
+        """Plenty."""
+        return 10**10
+
+    def advance(self, seconds):
+        """Let real time pass; both clocks of the Pi run along."""
+        self.mono += seconds
+        self.real += timedelta(seconds=seconds)
+
+
+@pytest.mark.usefixtures("berlin")
+def test_l9_o6_a_confirmation_dates_its_boot_and_a_later_boot_shows_days(
+    data_dir,
+):
+    machine, camera = FestivalMachine(data_dir), FakeCamera()
+    scene_id = new_scene(data_dir, "Festival", FESTIVAL_INTERVAL_S)
+    catalog = Catalog(data_dir, clock=machine.monotonic)
+    reals = []  # the real local time of each frame: the test's truth
+
+    def capture(recorder, frames, every=FESTIVAL_INTERVAL_S):
+        for _ in range(frames):
+            recorder.tick()
+            reals.append(machine.real)
+            machine.advance(every)
+        catalog.refresh()  # as the player does
+        times = [catalog.frame_time(scene_id, i) for i in range(len(reals))]
+        assert None not in times  # each tick took a frame
+        return times
+
+    # Boot b1 from 21:30, unconfirmed; the recorder restarts at 23:00.
+    capture(Recorder(data_dir, camera, machine=machine), 3)
+    machine.advance(300.0)
+    recorder = Recorder(data_dir, camera, machine=machine)
+    before = capture(recorder, 3)
+    # Network time at 00:35; it drops at 01:35 while the clock stays good.
+    machine.lag, machine.ntp = timedelta(0), True
+    capture(recorder, 2)
+    machine.ntp = False
+    after = capture(recorder, 2)
+    # A power cut at 02:35, back an hour later: boot b2 never confirms.
+    machine.advance(3600.0)
+    machine.boot_id, machine.mono = "b2", 30.0
+    machine.lag = timedelta(hours=1, minutes=12)
+    times = capture(Recorder(data_dir, camera, machine=machine), 6, 5 * 3600)
+
+    assert not any(time.wall_confirmed for time in before)
+    start = reals[0].date()
+    assert [(t.wall_confirmed, t.wall, t.day) for t in after] == [
+        (True, real, (real.date() - start).days + 1)
+        for real in reals[: len(after)]
+    ]
+    days = [time.day for time in times]
+    assert not any(time.wall_confirmed for time in times[len(after) :])
+    assert days == sorted(days)
+    assert days[-1] == 3  # b2 runs into the next day
 
 
 # --- Service screen (E6) -----------------------------------------------------
