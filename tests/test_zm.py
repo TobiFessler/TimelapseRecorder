@@ -10,6 +10,7 @@ zm runs as it is, in bash, with fake system commands first on PATH
 
 import copy
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -2150,6 +2151,9 @@ def test_e8_join_hands_the_network_to_network_manager_client_at_boot(pi):
         ["nmcli", "--wait", "45", "connection", "up", "uuid", JOIN_UUID],
     ]
     assert pi.state["wlan"] == "joined"
+    # Autoconnect only once joined.
+    modify = ["connection", "modify", "uuid", JOIN_UUID]
+    assert ["nmcli", *modify, "connection.autoconnect", "yes"] in run.calls
     assert keyfile(pi.profile)["connection.autoconnect"] == "false"
     assert join_result(pi) == ["connected", "", JOIN_SSID]
     assert (pi.root / "run/zeitmaschine/wlan-manual").exists()
@@ -2190,6 +2194,51 @@ def test_e8_a_failed_join_brings_the_hotspot_back_and_says_why(pi, reason):
     up = first(run.calls, "nmcli", "--wait", "45", "connection", "up")
     assert first(run.calls, "nmcli", "connection", "delete") > up
     assert pi.zm("wlan", "status").out.endswith(", hotspot at boot\n")
+
+
+def test_e8_a_failed_join_in_the_boot_fallback_keeps_it_for_this_boot(pi):
+    """Back home, a reboot still joins the home network."""
+    assert pi.run(pi.helper, "hotspot").code == 0
+    assert pi.zm("wlan", "client").code == 0
+    pi.state["wlan"] = "hotspot"  # as zeitmaschine-wlan boot leaves it
+    pi.fallback.write_text("no-network\n")
+    pi.state["join_outcome"] = "wrong-password"
+    join_request(pi, f"{JOIN_SSID}\n{JOIN_PSK}\n")
+
+    run = pi.run(pi.helper, "join")
+
+    assert run.code != 0
+    assert pi.state["wlan"] == "hotspot"
+    assert keyfile(pi.profile)["connection.autoconnect"] == "false"
+    assert pi.fallback.read_text() == "no-network\n"
+
+
+def test_e8_a_failed_join_from_client_mode_leaves_client_at_boot(pi):
+    pi.state["join_outcome"] = "not-found"
+    join_request(pi, f"{JOIN_SSID}\n{JOIN_PSK}\n")
+
+    run = pi.run(pi.helper, "join")
+
+    assert run.code != 0
+    assert pi.state["wlan"] == "hotspot"
+    assert pi.zm("wlan", "status").out.endswith(", client at boot\n")
+
+
+def test_e8_a_hotspot_that_will_not_come_back_is_left_to_network_manager(
+    pi,
+):
+    """Three tries, then autoconnect: NetworkManager keeps trying, and
+    the next boot is the hotspot too."""
+    pi.state |= {"join_outcome": "wrong-password", "radio": "disabled"}
+    join_request(pi, f"{JOIN_SSID}\n{JOIN_PSK}\n")
+
+    run = pi.run(pi.helper, "join")
+
+    assert run.code != 0
+    assert run.calls.count(nmcli_hotspot("up")) == 3
+    assert keyfile(pi.profile)["connection.autoconnect"] == "true"
+    assert "NetworkManager keeps trying" in run.err
+    assert join_files(pi) == []
 
 
 def test_e8_a_join_stopped_halfway_still_brings_the_hotspot_back(pi):
@@ -2264,6 +2313,24 @@ def test_e8_join_refuses_an_invalid_request_changing_no_wlan(pi, request_bytes):
     assert not request.exists()
 
 
+@pytest.mark.parametrize("kind", ["folder", "hard-link"])
+def test_e8_join_reads_no_folder_nor_hard_link_as_request(pi, kind):
+    request = pi.root / "run/zeitmaschine-web/wlan-join"
+    request.parent.mkdir(parents=True)
+    if kind == "folder":
+        request.mkdir()
+        (request / "inside").write_text("Atelier\nlang genug\n")
+    else:
+        os.link(pi.password, request)
+
+    run = pi.run(pi.helper, "join")
+
+    assert run.code != 0
+    assert nm_changes(run) == []
+    assert join_result(pi) == ["failed", "invalid", ""]
+    assert pi.password.exists()
+
+
 def test_e8_join_reads_no_file_the_request_links_to(pi):
     request = pi.root / "run/zeitmaschine-web/wlan-join"
     request.parent.mkdir(parents=True)
@@ -2314,7 +2381,8 @@ def test_e8_the_web_starts_join_by_its_unit_which_runs_roots_helper(pi):
     lines = unit_lines(pi, JOIN)
     assert "ExecStart=/usr/local/sbin/zeitmaschine-wlan join" in lines
     assert "Type=oneshot" in lines
-    assert "TimeoutStartSec=120" in lines
+    assert "TimeoutStartSec=150" in lines
+    assert "After=NetworkManager.service" in lines
     assert "IgnoreOnIsolate=yes" in lines
     assert "User=" not in " ".join(lines)
 

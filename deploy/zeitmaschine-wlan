@@ -33,8 +33,8 @@
 # command line nor into the output. The hotspot goes down for it, as the
 # Pi's WLAN chip cannot run both at once reliably; if the network is not
 # joined within JOIN_WAIT_S, its profile goes and the hotspot comes back,
-# so the phone finds the web interface again. Joined, the Pi stays in
-# client mode, also at boot. The outcome is in JOIN_RESULT for the web
+# so the phone finds the web interface again, with the mode at boot as it
+# was. Joined, the Pi stays in client mode, also at boot. The outcome is in JOIN_RESULT for the web
 # interface and the service mode.
 #
 # ZM_ROOT prefixes the paths; only the tests set it, sudo and systemd
@@ -91,8 +91,9 @@ CONNECTIONS=$ROOT/etc/NetworkManager/system-connections
 NEW_UUID=$ROOT/proc/sys/kernel/random/uuid
 # join waits JOIN_DELAY_S before the hotspot goes down, for the web
 # service's answer to reach the phone, and JOIN_WAIT_S for the network:
-# a scan, the association and DHCP. Going back to the hotspot adds up to
-# 15 + 3 s: the whole stays well below the unit's TimeoutStartSec=120.
+# a scan, the association and DHCP. Going back to the hotspot takes up to
+# three tries of WAIT_S: the whole stays below the unit's
+# TimeoutStartSec=150.
 JOIN_DELAY_S=3
 JOIN_WAIT_S=45
 # boot's clock: seconds since the kernel started, which a clock set by NTP
@@ -560,7 +561,8 @@ bytes() {
 
 # join_profile UUID: the client profile for SSID and PSK. The SSID as a
 # list of its bytes, which NetworkManager reads for any name, also one of
-# digits or semicolons (nm-keyfile.c, get_bytes()).
+# digits or semicolons (nm-keyfile.c, get_bytes()). Autoconnect only once
+# joined: one a power cut leaves behind is never tried by itself.
 join_profile() {
     local byte ssid=""
     for byte in $(bytes "$SSID" u1); do
@@ -573,7 +575,7 @@ id=$(kf_string "$SSID")
 uuid=$1
 type=wifi
 interface-name=wlan0
-autoconnect=true
+autoconnect=false
 
 [wifi]
 mode=infrastructure
@@ -603,14 +605,16 @@ claim_request() {
         die "no request from the web interface"
     fi
     mkdir -p "$(dirname "$JOIN_CLAIMED")"
-    mv -f "$JOIN_REQUEST" "$JOIN_CLAIMED"
-    # Not a link to another file, nor a FIFO that would hang the read. The
-    # dot keeps the newlines at the end.
-    if [[ -f $JOIN_CLAIMED && ! -L $JOIN_CLAIMED ]]; then
+    rm -rf "$JOIN_CLAIMED"
+    mv -fT "$JOIN_REQUEST" "$JOIN_CLAIMED"
+    # A plain file, not a link to another, a hard link to one of root's, a
+    # folder or a FIFO that would hang the read. The dot keeps the
+    # newlines at the end.
+    if [[ -n $(find "$JOIN_CLAIMED" -maxdepth 0 -type f -links 1) ]]; then
         request=$(head -c 200 "$JOIN_CLAIMED" && echo .)
         request=${request%.}
     fi
-    rm -f "$JOIN_CLAIMED"
+    rm -rf "$JOIN_CLAIMED"
     if [[ $request == *$'\n'*$'\n' ]]; then
         SSID=${request%%$'\n'*}
         PSK=${request#*$'\n'}
@@ -638,18 +642,36 @@ join_reason() {
     esac
 }
 
-# join_back REASON: the new profile gone, the hotspot on again, as
-# zm wlan hotspot, also after a reboot. Also on a kill or an error
-# halfway, by the trap in cmd_join.
+# join_back REASON: the new profile gone, the hotspot on again, also on a
+# kill or an error halfway (the traps in cmd_join). The mode at boot and
+# the boot fallback's mark go back to what they were before the join
+# (BOOT_WAS, AUTO_WAS): a fallback hotspot stays one for this boot only.
+# A stop meanwhile waits: only systemd's SIGKILL can cut it short.
 join_back() {
-    trap - EXIT TERM INT
+    local tries=0
+    trap - EXIT
+    trap '' TERM INT
     set +e
     say "not joined ($1); the hotspot comes back"
     nmcli connection delete uuid "$JOIN_UUID" >/dev/null 2>&1
     rm -f "$JOIN_FILE"
     join_result failed "$1"
-    set -e
-    cmd_hotspot
+    until nmcli --wait "$WAIT_S" connection up uuid "$UUID"; do
+        tries=$((tries + 1))
+        if ((tries == 3)); then
+            # The last resort: NetworkManager keeps trying by itself, and
+            # the next boot is the hotspot too.
+            write_profile true "$(<"$PASSWORD_FILE")"
+            die "the hotspot did not come up; NetworkManager keeps trying"
+        fi
+        sleep 2
+    done
+    if [[ -n $AUTO_WAS ]]; then
+        printf '%s\n' "$AUTO_WAS" | write_file "$FALLBACK_FILE" 644 root
+    fi
+    write_profile "$BOOT_WAS" "$(<"$PASSWORD_FILE")" ||
+        say "the hotspot is on, but its mode at boot may be off"
+    say "hotspot on again: http://$ADDRESS/"
 }
 
 # Hotspot down, the new network up; not joined, the hotspot back.
@@ -662,9 +684,6 @@ cmd_join() {
     trap 'join_result failed failed' EXIT
     trap 'exit 143' TERM INT
     sleep "$JOIN_DELAY_S"
-    # By hand, as zm wlan: boot leaves the WLAN alone from now on.
-    mark "$MANUAL_FILE"
-    rm -f "$FALLBACK_FILE"
     JOIN_UUID=$(<"$NEW_UUID")
     hex=$(bytes "$SSID" x1 | tr -d ' \n')
     JOIN_FILE=$CONNECTIONS/zeitmaschine-join-$hex-$JOIN_UUID.nmconnection
@@ -675,9 +694,14 @@ cmd_join() {
         rm -f "$JOIN_FILE"
         die "NetworkManager did not load the profile; the WLAN stays as it is"
     fi
+    BOOT_WAS=$(autoconnect)
+    AUTO_WAS=$(cat "$FALLBACK_FILE" 2>/dev/null) || AUTO_WAS=""
     trap 'join_back failed' EXIT
+    # By hand, as zm wlan: boot leaves the WLAN alone from now on.
+    mark "$MANUAL_FILE"
+    rm -f "$FALLBACK_FILE"
     # Client mode at boot from here on: after a power cut halfway, boot
-    # brings the hotspot back if the network is not there.
+    # brings the hotspot back if no known network is there.
     write_profile false "$(<"$PASSWORD_FILE")"
     if hotspot_active; then
         nmcli --wait 3 connection down uuid "$UUID" || true
@@ -693,6 +717,8 @@ cmd_join() {
         exit 1
     fi
     trap - EXIT TERM INT
+    nmcli connection modify uuid "$JOIN_UUID" connection.autoconnect yes ||
+        say "joined, but NetworkManager may not join it again by itself"
     # Joined: an older profile of join's for the same network goes, so
     # NetworkManager never tries an old password.
     for old in "$CONNECTIONS/zeitmaschine-join-$hex-"*.nmconnection; do

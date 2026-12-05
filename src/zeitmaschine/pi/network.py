@@ -40,9 +40,9 @@ JOIN_UNIT = "zeitmaschine-wlan-join.service"
 # systemd starts the unit and it takes the request within a second, also
 # on a Pi 3; one still there after this was not taken and goes.
 JOIN_CLAIM_S = 10.0
-# A join takes some 70 s at most (TimeoutStartSec=120 in its unit). One
-# that says it joins for longer was cut off, by a kill or a power cut.
-JOIN_STALE_S = 150.0
+# A join takes some two minutes at most (TimeoutStartSec=150 in its
+# unit). One that says it joins for longer was cut off, by a kill.
+JOIN_STALE_S = 180.0
 # WPA's limits: the SSID's bytes, a passphrase's printable ASCII
 # characters; an open network has none.
 SSID_BYTES = 32

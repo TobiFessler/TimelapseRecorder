@@ -55,7 +55,8 @@ state["load_refusals"] is true. A loaded zeitmaschine-join-* profile goes
 to state["join_profiles"], its UUID to its file; up joins it ("joined") as
 state["join_outcome"] says: "joins", or fails with "wrong-password",
 "not-found" or "timeout" as nmcli says these, leaving wlan0 disconnected.
-delete forgets the profile and its file. A started zeitmaschine-wlan@
+delete forgets the profile and its file; modify turns its autoconnect
+on, as NetworkManager rewrites the file. A started zeitmaschine-wlan@
 unit, or zeitmaschine-wlan-join, runs its ExecStart under the fake root,
 its output going to journal.log next to $ZM_FAKE_LOG.
 """
@@ -358,7 +359,12 @@ def _nmcli(state, args):
         return _radio(state)
     elif args[:2] == ["connection", "load"]:
         return _load(state, Path(args[2]))
-    elif args[0] == "connection" and args[1] in ("up", "down", "delete"):
+    elif args[0] == "connection" and args[1] in (
+        "up",
+        "down",
+        "delete",
+        "modify",
+    ):
         return _switch(state, args[1], args[3], profile)
     elif args[-1] == "--active":  # -t -f UUID connection show --active
         print(active)
@@ -399,7 +405,16 @@ def _load(state, path):
 
 
 def _join_verb(state, verb, uuid):
-    """nmcli connection up|delete uuid UUID of one of join's profiles."""
+    """nmcli connection up|delete|modify uuid UUID of one of join's
+    profiles."""
+    if verb == "modify":  # modify uuid UUID connection.autoconnect yes
+        path = Path(state["join_profiles"][uuid])
+        text = path.read_text(encoding="utf-8")
+        path.write_text(
+            text.replace("autoconnect=false", "autoconnect=true"),
+            encoding="utf-8",
+        )
+        return 0
     if verb == "delete":
         Path(state["join_profiles"].pop(uuid)).unlink(missing_ok=True)
         if state["joined"] == uuid:
@@ -481,8 +496,8 @@ def _german():
 
 # pylint: disable-next=too-many-return-statements
 def _switch(state, verb, uuid, profile):
-    """nmcli connection up|down|delete uuid UUID, as nmcli(1) and its
-    errors."""
+    """nmcli connection up|down|delete|modify uuid UUID, as nmcli(1) and
+    its errors."""
     if uuid in state["join_profiles"]:
         return _join_verb(state, verb, uuid)
     if uuid != profile.get("uuid"):

@@ -165,15 +165,20 @@ the page loses its connection with the switch:
 2. Joined: the Pi stays in it, also after a reboot (client mode). Put the
    phone into the same Wi-Fi and open `http://<host name>.local/`.
 3. Not joined (wrong password, the Wi-Fi not in range, no answer): the
-   new profile is deleted and the hotspot is back after about a minute,
-   also as the mode at boot. Join it again; the System page says why it
-   failed, and so does the service mode as „Letzte Aktion“.
+   new profile is deleted and the hotspot is back after about a minute.
+   The mode at boot stays as it was before: a hotspot that came up by
+   itself at boot stays one for this boot only. Join it again; the System
+   page says why it failed, and so does the service mode as „Letzte
+   Aktion“. Should the hotspot not come up after three tries, it becomes
+   the mode at boot, so NetworkManager keeps trying and a reboot brings
+   it.
 
 The list of networks is only NetworkManager's last scan: while the
 hotspot runs the Pi hardly scans, so it is often empty or old. Typing the
 name always works. A password has 8 to 63 characters without umlauts;
 empty means an open Wi-Fi. Wi-Fis that need more than a password (a
-sign-in page, WPA3 only, enterprise logins) are not supported. Joining the
+sign-in page, WPA3 only, enterprise logins) and hidden Wi-Fis are not
+supported. Joining the
 same Wi-Fi again, e.g. with a new password, replaces the profile of the
 earlier join.
 

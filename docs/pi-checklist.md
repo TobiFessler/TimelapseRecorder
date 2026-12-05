@@ -297,7 +297,9 @@ kennt, z. B. der persönliche Hotspot eines zweiten Handys.
       `cat /run/zeitmaschine/wlan-join` zeigt `failed`,
       `wrong-password`; `sudo ls /etc/NetworkManager/system-connections/`
       zeigt kein `zeitmaschine-join-*`; `./zm wlan status`
-      `hotspot now (…), hotspot at boot`. Welchen Grund nennt nmcli
+      `hotspot now (…), hotspot at boot` (vorher von Hand im Hotspot).
+      Im automatischen Hotspot beim Start dagegen bleibt es bei
+      `client at boot` und „automatisch“. Welchen Grund nennt nmcli
       wirklich (`./zm logs -n 30`, Zeile `nmcli: …`)? Ergebnis: _offen_
 - [ ] WLAN nicht da: ein erfundener Name → derselbe Ablauf, Grund „Das
       WLAN war nicht zu finden.“ (oder „In 45 Sekunden …“). Ergebnis:
