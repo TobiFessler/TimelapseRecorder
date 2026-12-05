@@ -14,6 +14,7 @@ from collections import Counter, OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic as _monotonic
 from typing import Protocol
 
 import numpy as np
@@ -26,6 +27,8 @@ _PAUSED_NEIGHBOURS = 2
 # Decode times and lags are kept for the last this many.
 _SAMPLES = 500
 _JOIN_TIMEOUT_S = 2.0
+# A frame whose file was missing is tried again after this long.
+MISSING_RETRY_S = 5.0
 
 _Key = tuple[str, int]
 # Returns the RGB pixels and their scale (see Frame).
@@ -169,7 +172,10 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
         self._in_flight: set[_Key] = set()
         # In flight when their scene was forgotten: not to be stored.
         self._forgotten: set[_Key] = set()
-        self._failed: set[_Key] = set()
+        # Failed frames and when to try each again: never, until the
+        # scene's frames change, or after MISSING_RETRY_S for a missing
+        # file, as a scene deleted and restored at once is back unchanged.
+        self._failed: dict[_Key, float] = {}
         self._frame_counts: dict[str, int] = {}
         self._scene: str | None = None
         self._backward = False
@@ -219,7 +225,9 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
                 return
             if self._frame_counts.get(scene_id) != frame_count:
                 self._frame_counts[scene_id] = frame_count
-                self._failed = {k for k in self._failed if k[0] != scene_id}
+                self._failed = {
+                    k: t for k, t in self._failed.items() if k[0] != scene_id
+                }
             self._scene = scene_id
             self._backward = backward
             self._per_refresh = max(1.0, abs(speed) / self._display_hz)
@@ -245,16 +253,21 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
             for key in reversed(keys):
                 if key in self._cache:
                     self._cache.move_to_end(key)
-            wanted = [
-                key
-                for key in keys[late:]
-                if key not in self._cache
-                and key not in self._in_flight
-                and key not in self._failed
-            ]
+            wanted = self._to_load(keys[late:])
             self._counts["dropped"] += len(set(self._pending) - set(wanted))
             self._pending = deque(wanted)
             self._cond.notify(len(wanted))
+
+    def _to_load(self, keys: list[_Key]) -> list[_Key]:
+        """Of keys, those neither cached, in flight nor failed for now."""
+        now = _monotonic()
+        return [
+            key
+            for key in keys
+            if key not in self._cache
+            and key not in self._in_flight
+            and self._failed.get(key, -math.inf) <= now
+        ]
 
     def get(self, scene_id: str, index: int) -> Frame | None:
         """The wanted frame, else the nearest earlier one in travel order.
@@ -301,7 +314,9 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
             self._counts["dropped"] += len(self._pending) - len(pending)
             self._pending = pending
             self._forgotten |= {k for k in self._in_flight if k[0] == scene_id}
-            self._failed = {key for key in self._failed if key[0] != scene_id}
+            self._failed = {
+                k: t for k, t in self._failed.items() if k[0] != scene_id
+            }
             if self._last is not None and self._last.scene_id == scene_id:
                 self._last = None
 
@@ -315,7 +330,7 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
             self._counts["dropped"] += len(self._pending)
             self._pending = deque()
             self._forgotten |= self._in_flight
-            self._failed = set()
+            self._failed = {}
 
     def stats(self) -> LoaderStats:
         """A snapshot of the counters and the cache."""
@@ -456,7 +471,11 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
                 if problem is not None and not forgotten:
                     # Not tried again until the scene's frames change.
                     self._counts["errors"] += 1
-                    self._failed.add(key)
+                    self._failed[key] = (
+                        _monotonic() + MISSING_RETRY_S
+                        if isinstance(problem, FileNotFoundError)
+                        else math.inf
+                    )
             if problem is not None:
                 logger.warning(
                     "frame %d of %s not loaded: %s", key[1], key[0], problem

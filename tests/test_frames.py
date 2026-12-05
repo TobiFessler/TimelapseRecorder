@@ -529,6 +529,27 @@ def test_failed_frame_is_tried_again_when_the_scene_length_changes(
     assert loader.get("a", 5).index == 5
 
 
+def test_a_missing_frame_is_tried_again_after_a_while(
+    new_loader, frames_dir, monkeypatch
+):
+    """A scene deleted and restored at once is back unchanged: its frame
+    list never changed, so only the wait brings the frames back."""
+    monkeypatch.setattr(frames, "MISSING_RETRY_S", 0.0)
+    path = frames_dir / "a" / "5.jpg"
+    data = path.read_bytes()
+    path.unlink()
+    (frames_dir / "a" / "6.jpg").write_bytes(CORRUPT)
+    loader = new_loader(FakeDecoder())
+    loader.want("a", 5, FWD, 1, FRAMES)
+    wait_until(lambda: loader.stats().errors == 2)
+    path.write_bytes(data)
+    loader.want("a", 5, FWD, 1, FRAMES)
+    wait_until(lambda: loader.get("a", 5) is not None)
+    assert loader.get("a", 5).index == 5
+    loader.close()
+    assert loader.stats().errors == 2  # the corrupt one is not retried
+
+
 def test_no_decode_starts_after_close(new_loader):
     decoder = FakeDecoder(block=lambda key: key == ("a", 0))
     loader = new_loader(decoder)
