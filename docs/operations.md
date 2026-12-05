@@ -279,7 +279,9 @@ The four pages (bar at the bottom):
   recording. If no recording is running, the form „Neue Aufnahme“ with
   title, description and interval is shown there.
 - **System:** version, host name and addresses of the Pi, „Neu starten“
-  and „Herunterfahren“ (both ask first). A Pi that was shut down starts
+  and „Herunterfahren“ (both ask first). Under-voltage now or since boot
+  shows a warning at the top of the card, see „Under-voltage“ under
+  Troubleshooting. A Pi that was shut down starts
   again only after it was briefly cut from power. At the very top is the
   **Anleitung** (guide): board, pin assignment of the buttons (as this Pi
   has them in `config.txt`), what the buttons do and how the service mode
@@ -494,6 +496,19 @@ the old stamp reads the days wrong.
 - **`./zm install` stops with „zm needs a fresh Raspberry Pi OS 64-bit
   Trixie“:** wrong system (Bookworm, 32-bit). Flash a new card, see
   [README](../README.md). Nothing was changed.
+- **Under-voltage** („Strom: Unterspannung jetzt!“ or „… seit dem
+  Start“ at the top of the service mode, in amber; a warning on the web
+  interface's System page; `power: …` in `./zm logs`): the Pi's firmware
+  saw its supply drop below about 4.6 V, now or at some point since boot.
+  „gedrosselt“ means it also slowed the CPU down. A weak supply makes
+  installs and updates crash and leaves empty or broken files. Use the
+  official Raspberry Pi power supply (Pi 3: 5.1 V 2.5 A, Pi 4: 5.1 V 3 A)
+  and a short, thick cable, no USB hub or phone charger, then reboot: the
+  „seit dem Start“ flag clears only with a reboot. `vcgencmd
+  get_throttled` shows the raw bits (`0x0` is good; `0x50005` is
+  under-voltage and throttling now and since boot). „Gedrosselt jetzt“
+  without under-voltage is most likely heat: give the Pi air or a heat
+  sink.
 - **Black screen, player keeps restarting:** `./zm logs -f`. An error in
   `config.toml` is shown there with section and key.
 - **Buttons do not respond:** rebooted after `./zm install`? After every
