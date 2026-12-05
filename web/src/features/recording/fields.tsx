@@ -125,7 +125,7 @@ export function FormSheet({
 }
 
 /** The server's text under a field; the field names it by `id`. */
-function FieldError({ id, text }: { id: string; text?: string }) {
+export function FieldError({ id, text }: { id: string; text?: string }) {
   if (text === undefined) return null;
   return (
     <p id={id} className="text-sm text-destructive">
