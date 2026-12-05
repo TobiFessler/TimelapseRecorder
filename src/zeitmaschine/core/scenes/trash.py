@@ -1,0 +1,382 @@
+"""The trash: deleted scenes kept under scenes/.papierkorb/ until purged.
+
+A scene is moved there with one rename on the same file system, so it is
+either a scene or in the trash, never half of each. The trash folder's
+dot keeps the catalog, the recorder and every other reader of scenes/
+from seeing it: none of them needs to know about deleted scenes.
+
+Moves in and out run under the meta lock, as does the live check before
+a move, so the recorder's scene never goes into the trash (L1): only
+new_scene() makes a scene live, and it takes the same lock.
+"""
+
+import json
+import logging
+import os
+import shutil
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from zeitmaschine.core.scenes.catalog import Scene
+from zeitmaschine.core.scenes.edit import catalog_order, number_scenes
+from zeitmaschine.core.scenes.format import (
+    META_LOCK,
+    SCENE_FILE,
+    SCENES_DIR,
+    TRASH_DIR,
+    FrameEntry,
+    SceneError,
+    fsync_dir,
+    lock_file,
+    read_scene_meta,
+    write_atomic,
+    write_scene_meta,
+)
+
+logger = logging.getLogger(__name__)
+
+# A purged scene is renamed to this first and then removed, so one cut
+# short is out of the list at once and finished by the next purge.
+_PURGING = ".weg-"
+# In a trashed scene's folder: the id of the scene before it in the list
+# when it was deleted, as JSON {"after": id or null}.
+PLACE_FILE = ".papierkorb.json"
+
+
+class LiveScene(Exception):
+    """The scene is live: the recorder writes into it."""
+
+
+class NotFound(Exception):
+    """No scene, or no trashed scene, of this id."""
+
+
+@dataclass(frozen=True)
+class TrashedScene:  # pylint: disable=too-many-instance-attributes
+    """A scene in the trash, as the trash list shows it.
+
+    id: its folder name in the trash, usually the id it had as a scene.
+    readable: scene.toml loads; else title is the id and frames are 0.
+    size_bytes: what purging it frees, as allocated on disk.
+    deleted_at: when it was moved to the trash, in seconds since the epoch.
+    """
+
+    id: str
+    title: str
+    readable: bool
+    hidden: bool
+    order: int | None
+    frame_count: int
+    first: FrameEntry | None
+    last: FrameEntry | None
+    size_bytes: int
+    deleted_at: float
+
+
+def trash_scene(data_dir: Path, scene_id: str) -> str:
+    """Move a scene into the trash; returns its id there.
+
+    Raises LiveScene for a scene flagged live, NotFound without the
+    folder, SceneError if its scene.toml is unusable (the catalog lists no
+    such scene). The id stays unless the trash already holds one by that
+    name. Order and hidden stay in scene.toml; PLACE_FILE notes the scene
+    before it in the list, for a restore. The list is read before the
+    lock is taken, so the recorder never waits on it.
+    """
+    scenes_dir = data_dir / SCENES_DIR
+    trash_dir = scenes_dir / TRASH_DIR
+    listed = catalog_order(data_dir)
+    with lock_file(data_dir / META_LOCK):
+        scene_dir = _child(scenes_dir, scene_id)
+        if scene_dir is None:
+            raise NotFound(scene_id)
+        if read_scene_meta(scene_dir / SCENE_FILE).live:
+            raise LiveScene(scene_id)
+        if scene_id in listed:
+            index = listed.index(scene_id)
+            _write_place(scene_dir, listed[index - 1] if index else None)
+        name = _free_name(trash_dir, scene_id)
+        try:
+            trash_dir.mkdir(exist_ok=True)
+            os.rename(scene_dir, trash_dir / name)
+        except OSError:
+            # Still a scene: it needs no place.
+            (scene_dir / PLACE_FILE).unlink(missing_ok=True)
+            raise
+        # The folder's mtime says when it was deleted; no reader of
+        # scenes looks at a scene folder's own mtime.
+        os.utime(trash_dir / name)
+        fsync_dir(trash_dir)
+        fsync_dir(scenes_dir)
+    logger.info("scene %s moved to the trash as %s", scene_id, name)
+    return name
+
+
+def restore_scene(data_dir: Path, trash_id: str) -> str:
+    """Move a scene out of the trash; returns its id as a scene.
+
+    Its old id if no scene took it meanwhile, else the next free one with
+    -2, -3, … Back at its old place where it can be: right after the scene
+    it followed when it was deleted, the scenes numbered anew as a
+    reorder numbers them. If that one is gone, at its old order, and a
+    scene holding that number now moves down with every later one. Hidden
+    stays as it was. A scene flagged live by hand in the trash comes back
+    not live, so restoring never adds a second live one (L1). Raises
+    NotFound without such a scene in the trash.
+    """
+    scenes_dir = data_dir / SCENES_DIR
+    trash_dir = scenes_dir / TRASH_DIR
+    listed = catalog_order(data_dir)
+    with lock_file(data_dir / META_LOCK):
+        source = _child(trash_dir, trash_id)
+        if source is None:
+            raise NotFound(trash_id)
+        try:
+            meta = read_scene_meta(source / SCENE_FILE)
+        except SceneError:
+            meta = None  # back as it is; the catalog skips it (S10)
+        if meta is not None and meta.live:
+            meta = replace(meta, live=False, paused=False)
+            write_scene_meta(source, meta)
+        place = _take_place(source)
+        name = _free_name(scenes_dir, trash_id)
+        os.rename(source, scenes_dir / name)
+        fsync_dir(scenes_dir)
+        fsync_dir(trash_dir)
+        if meta is not None:
+            _place(data_dir, name, meta.order, place, listed)
+    logger.info("scene %s restored from the trash as %s", trash_id, name)
+    return name
+
+
+def purge_scene(data_dir: Path, trash_id: str) -> None:
+    """Remove a scene from the trash for good; raises NotFound without it.
+
+    Blocks until its files are gone, which takes a while for a big scene
+    on an SD card. Leftovers of a purge cut short go too.
+    """
+    trash_dir = data_dir / SCENES_DIR / TRASH_DIR
+    with lock_file(data_dir / META_LOCK):
+        source = _child(trash_dir, trash_id)
+        if source is None:
+            raise NotFound(trash_id)
+        _set_aside(trash_dir, source)
+    logger.info("scene %s purged from the trash", trash_id)
+    _remove_set_aside(trash_dir)
+
+
+def empty_trash(data_dir: Path) -> list[str]:
+    """Remove every scene in the trash for good; returns their ids."""
+    trash_dir = data_dir / SCENES_DIR / TRASH_DIR
+    with lock_file(data_dir / META_LOCK):
+        folders = list(trashed(data_dir))
+        for folder in folders:
+            _set_aside(trash_dir, folder)
+    names = [folder.name for folder in folders]
+    if names:
+        logger.info("trash emptied: %s", ", ".join(names))
+    _remove_set_aside(trash_dir)
+    return names
+
+
+def trashed(data_dir: Path) -> Iterator[Path]:
+    """The folders in the trash, none without one."""
+    trash_dir = data_dir / SCENES_DIR / TRASH_DIR
+    try:
+        entries = list(os.scandir(trash_dir))
+    except FileNotFoundError:
+        return
+    for entry in sorted(entries, key=lambda e: e.name):
+        if entry.is_dir(follow_symlinks=False) and not entry.name.startswith(
+            "."
+        ):
+            yield Path(entry.path)
+
+
+def describe(folder: Path) -> TrashedScene:
+    """A trashed scene folder for the list; reads all of it, so it is slow
+    for a big scene. Raises OSError if the folder cannot be read."""
+    deleted_at = folder.stat().st_mtime
+    try:
+        scene = Scene(folder)
+    except SceneError:
+        scene = None
+    frames = scene.frames if scene is not None else []
+    meta = scene.meta if scene is not None else None
+    return TrashedScene(
+        id=folder.name,
+        title=meta.title if meta is not None else folder.name,
+        readable=meta is not None,
+        hidden=meta.hidden if meta is not None else False,
+        order=meta.order if meta is not None else None,
+        frame_count=len(frames),
+        first=frames[0] if frames else None,
+        last=frames[-1] if frames else None,
+        size_bytes=disk_bytes(folder),
+        deleted_at=deleted_at,
+    )
+
+
+def disk_bytes(folder: Path) -> int:
+    """Bytes allocated on disk to the folder and all it holds."""
+    total = 0
+    stack = [folder]
+    while stack:
+        path = stack.pop()
+        try:
+            entries = list(os.scandir(path))
+        except FileNotFoundError:
+            continue
+        for entry in entries:
+            try:
+                stat = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            total += _allocated(stat)
+            if entry.is_dir(follow_symlinks=False):
+                stack.append(Path(entry.path))
+    return total
+
+
+def _allocated(stat: os.stat_result) -> int:
+    blocks = getattr(stat, "st_blocks", None)
+    return stat.st_size if blocks is None else blocks * 512
+
+
+def _child(parent: Path, name: str) -> Path | None:
+    """The folder parent/name if name is a plain folder name in it.
+
+    Ids come from requests: no path is built from one that is not.
+    """
+    if not name or name.startswith(".") or "/" in name or "\0" in name:
+        return None
+    path = parent / name
+    return path if path.is_dir() and not path.is_symlink() else None
+
+
+def _free_name(parent: Path, name: str) -> str:
+    """name, or name-2, name-3, … whichever parent has no entry for."""
+    candidate, number = name, 1
+    while os.path.lexists(parent / candidate):
+        number += 1
+        candidate = f"{name}-{number}"
+    return candidate
+
+
+def _write_place(scene_dir: Path, after: str | None) -> None:
+    """Note in PLACE_FILE which scene the one going to the trash follows.
+
+    Best effort: without it a restore goes by the order alone.
+    """
+    try:
+        write_atomic(scene_dir / PLACE_FILE, json.dumps({"after": after}))
+    except OSError as error:
+        logger.warning("%s: place not noted: %s", scene_dir.name, error)
+
+
+def _take_place(scene_dir: Path) -> tuple[bool, str | None]:
+    """Whether PLACE_FILE names a place, and the scene it names; removes
+    the file, so the restored scene holds no trace of the trash."""
+    path = scene_dir / PLACE_FILE
+    try:
+        place = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        place = None
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as error:
+        logger.warning("%s not removed: %s", path, error)
+    if isinstance(place, dict) and "after" in place:
+        after = place["after"]
+        if after is None or isinstance(after, str):
+            return True, after
+    return False, None
+
+
+def _place(
+    data_dir: Path,
+    name: str,
+    order: int | None,
+    place: tuple[bool, str | None],
+    listed: list[str],
+) -> None:
+    """Put a restored scene back in the order; hold the meta lock.
+
+    Best effort, as _place_others() in edit.py is: a scene that cannot
+    be read or written keeps its order, with a warning.
+    """
+    known, after = place
+    others = [slug for slug in listed if slug != name]
+    if known and (after is None or after in others):
+        others.insert(0 if after is None else others.index(after) + 1, name)
+        try:
+            number_scenes(data_dir, others)
+        except (SceneError, OSError) as error:
+            logger.warning("scenes not numbered after a restore: %s", error)
+    elif order is not None:
+        _make_room(data_dir / SCENES_DIR, order, name)
+
+
+def _make_room(scenes_dir: Path, order: int, restored: str) -> None:
+    """If a scene other than restored holds order, move it and every
+    later one down by one.
+
+    Hold the meta lock. The last first, so a crash midway leaves two
+    scenes on one number at most, which the start time then sorts (L1).
+    A scene that cannot be read or written keeps its order, with a
+    warning: the restore goes on.
+    """
+    metas = {}
+    for folder in scenes_dir.iterdir():
+        if folder.name.startswith(".") or folder.name == restored:
+            continue
+        try:
+            meta = read_scene_meta(folder / SCENE_FILE)
+        except (SceneError, OSError):
+            continue
+        if meta.order is not None and meta.order >= order:
+            metas[folder] = meta
+    if all(meta.order != order for meta in metas.values()):
+        return
+    for folder, meta in sorted(
+        metas.items(), key=lambda item: -(item[1].order or 0)
+    ):
+        try:
+            write_scene_meta(folder, replace(meta, order=(meta.order or 0) + 1))
+        except OSError as error:
+            logger.warning("scene %s not moved down: %s", folder.name, error)
+
+
+def _set_aside(trash_dir: Path, folder: Path) -> None:
+    """Rename a trashed folder out of the list before it is removed."""
+    os.rename(folder, trash_dir / f"{_PURGING}{uuid.uuid4().hex}")
+    fsync_dir(trash_dir)
+
+
+def _remove_set_aside(trash_dir: Path) -> None:
+    """Remove every folder set aside for purging; raises the first error.
+
+    Without the lock: removing a big scene takes long, and nothing else
+    touches these folders.
+    """
+    try:
+        entries = [
+            Path(e.path)
+            for e in os.scandir(trash_dir)
+            if e.name.startswith(_PURGING)
+        ]
+    except FileNotFoundError:
+        return
+    failed: OSError | None = None
+    for path in entries:
+        try:
+            shutil.rmtree(path)
+        except FileNotFoundError:
+            continue  # another purge removed it meanwhile
+        except OSError as error:
+            logger.warning("%s not removed: %s", path, error)
+            failed = failed or error
+    if failed is not None:
+        raise failed

@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 FORMAT_VERSION = 1
 VERSION_FILE = "VERSION"
 SCENES_DIR = "scenes"
+# Inside SCENES_DIR; its dot keeps every reader of scenes from seeing it.
+TRASH_DIR = ".papierkorb"
 SCENE_FILE = "scene.toml"
 FRAMES_FILE = "frames.csv"
 FRAME_COLUMNS = (
