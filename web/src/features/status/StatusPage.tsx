@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { ChevronRight } from "lucide-react";
+import { BookOpen, ChevronRight } from "lucide-react";
 import { Link } from "react-router";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -8,6 +8,7 @@ import {
   useGetStatusQuery,
 } from "@/shared/api/generated";
 import { Appear } from "@/shared/motion/Appear";
+import { PageRow } from "@/shared/PageRow";
 import { RollingText } from "@/shared/motion/RollingText";
 import {
   PAUSED,
@@ -94,6 +95,10 @@ export function StatusView({ status }: { status: Status }) {
             </dl>
           </CardContent>
         </Card>
+      </Appear>
+
+      <Appear index={3}>
+        <PageRow to="/anleitung" icon={BookOpen} title="Anleitung" />
       </Appear>
     </div>
   );

@@ -45,6 +45,14 @@ describe("status page", () => {
     ).not.toBeNull();
   });
 
+  it("leads to the guide from a row at the end", () => {
+    renderView(makeStatus());
+
+    const row = screen.getByRole("link", { name: "Anleitung" });
+    expect(row.getAttribute("href")).toBe("/anleitung");
+    expect(screen.getAllByRole("link").at(-1)).toBe(row);
+  });
+
   it("sums the recorder up in one row that leads to the Recorder tab", () => {
     renderView(makeStatus());
 

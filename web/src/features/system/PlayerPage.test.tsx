@@ -5,7 +5,7 @@ import { Toaster } from "sonner";
 import { describe, expect, it } from "vitest";
 import { makeStore } from "@/app/store";
 import { fakeServer, json } from "@/test/server";
-import { PlayerCard } from "./PlayerCard";
+import { PlayerPage } from "./PlayerPage";
 
 const OVERLAY = {
   title: "never",
@@ -32,7 +32,7 @@ function renderCard(save: (body: unknown) => Response = (body) => json(body)) {
   });
   render(
     <Provider store={makeStore()}>
-      <PlayerCard />
+      <PlayerPage />
       <Toaster />
     </Provider>,
   );
@@ -41,8 +41,10 @@ function renderCard(save: (body: unknown) => Response = (body) => json(body)) {
       requests.filter((r) => r.method === "PUT").map((r) => r.clone().json()),
     );
   const user = userEvent.setup();
-  const open = async () =>
-    user.click(await screen.findByRole("button", { name: /^Player/ }));
+  // Once the settings are in.
+  const open = async () => {
+    await screen.findByRole("group", { name: "Szenentitel" });
+  };
   return { user, requests, sent, open };
 }
 
@@ -50,21 +52,7 @@ function group(name: string) {
   return screen.getByRole("group", { name });
 }
 
-describe("player card", () => {
-  it("starts shut and opens on its header", async () => {
-    const { open } = renderCard();
-    const header = await screen.findByRole("button", { name: /^Player/ });
-    expect(header.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("group", { name: "Szenentitel" })).toBeNull();
-
-    await open();
-
-    expect(header.getAttribute("aria-expanded")).toBe("true");
-    expect(
-      await screen.findByRole("group", { name: "Szenentitel" }),
-    ).not.toBeNull();
-  });
-
+describe("player page", () => {
   it("shows the stored choice of every element", async () => {
     const { open } = renderCard();
     await open();

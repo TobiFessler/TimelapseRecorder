@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { makeStore } from "@/app/store";
 import type { SystemInfo, WlanJoin } from "@/shared/api/generated";
 import { fakeServer, json } from "@/test/server";
-import { WlanCard } from "./WlanCard";
+import { WlanCard } from "./WlanPage";
 
 const INFO: SystemInfo = {
   version: "0.1.0 (abc1234)",
@@ -18,8 +18,7 @@ const INFO: SystemInfo = {
   throttled: null,
 };
 
-/** join: the last join; answer: how the server takes a join. The card is
- * opened, as the tests are about its content. */
+/** join: the last join; answer: how the server takes a join. */
 async function renderCard({
   join = null,
   networks = [],
@@ -43,28 +42,10 @@ async function renderCard({
         .filter((r) => r.method === "POST")
         .map(async (r) => [new URL(r.url).pathname, await r.clone().json()]),
     );
-  const user = userEvent.setup();
-  if (!screen.queryByRole("button", { name: "Verbinden" })) {
-    await user.click(screen.getByRole("button", { name: /^WLAN wechseln/ }));
-  }
-  return { user, joins };
+  return { user: userEvent.setup(), joins };
 }
 
 describe("WLAN card", () => {
-  it("stays shut until opened", async () => {
-    fakeServer(() => json({ networks: [] }));
-    render(
-      <Provider store={makeStore()}>
-        <WlanCard info={INFO} />
-      </Provider>,
-    );
-    const user = userEvent.setup();
-
-    expect(screen.queryByRole("button", { name: "Verbinden" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: /^WLAN wechseln/ }));
-    expect(screen.getByRole("button", { name: "Verbinden" })).toBeTruthy();
-  });
-
   it("says what happens next before it switches, then sends name and password", async () => {
     const { user, joins } = await renderCard();
 

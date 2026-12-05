@@ -1,19 +1,8 @@
-import { ChevronDown, Minus, Play, Plus } from "lucide-react";
+import { Minus, Play, Plus } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { failureText } from "@/features/recording/errors";
@@ -57,10 +46,10 @@ const SAMPLE_TITLE = "Kirschblüte im Hof";
  * What the player shows: how long the title card before a scene (S6),
  * each overlay element always, after a press or never (O10), with both
  * states drawn above the choices, and whether the hold that opens the
- * service mode shows its ring (E6). Shut at first, so the power actions
- * below stay close.
+ * service mode shows its ring (E6). A page below System, reached from its
+ * row there.
  */
-export function PlayerCard() {
+export function PlayerPage() {
   const { data, isError } = useGetPlayerQuery();
   const [setPlayer] = useSetPlayerMutation();
   const [resetPlayer] = useResetPlayerMutation();
@@ -86,95 +75,79 @@ export function PlayerCard() {
   }
 
   return (
-    <Collapsible asChild>
-      <Card className="gap-0">
-        <CardHeader>
-          <CollapsibleTrigger className="group -m-2 flex items-center justify-between gap-3 rounded-lg p-2 text-left">
-            <span className="grid gap-1">
-              <CardTitle>Player</CardTitle>
-              <CardDescription>
-                Wie das Bild steht, was der Player zeigt und wie er Szenen
-                startet.
-              </CardDescription>
-            </span>
-            <ChevronDown
-              aria-hidden
-              className="size-5 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180 motion-reduce:transition-none"
-            />
-          </CollapsibleTrigger>
-        </CardHeader>
-        <CollapsibleContent>
-          <CardContent className="space-y-4 pt-4">
-            {data ? (
-              <>
-                <div className="space-y-1.5">
-                  <RotationChoice
-                    legend="Bild auf dem Bildschirm drehen"
-                    value={data.rotation}
-                    onChoose={(rotation) => store({ ...data, rotation })}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Für einen hochkant oder kopfüber eingebauten Bildschirm. Der
-                    Player dreht das Bild nach wenigen Sekunden; wähle, bis es
-                    aufrecht steht. Zurücksetzen lässt die Drehung, wie sie ist.
-                  </p>
-                </div>
-                <div className="border-t border-foreground/10 pt-4">
-                  <TitleCard
-                    seconds={data.preview_s}
-                    onChange={(preview_s) => store({ ...data, preview_s })}
-                  />
-                </div>
-                <h3 className="border-t border-foreground/10 pt-4 text-sm font-medium">
-                  Über dem Bild
-                </h3>
-                <div className="grid grid-cols-2 gap-3">
-                  <Preview overlay={data.overlay} pressed={false} />
-                  <Preview overlay={data.overlay} pressed />
-                </div>
-                <div className="space-y-3">
-                  {ELEMENTS.map(([element, label]) => (
-                    <Choice
-                      key={element}
-                      element={element}
-                      label={label}
-                      value={data.overlay[element]}
-                      onChoose={(value) => choose(element, value)}
-                    />
-                  ))}
-                </div>
-                <p
-                  aria-live="polite"
-                  className="min-h-5 text-xs text-muted-foreground"
-                >
-                  {hint}
-                </p>
-                <ServiceRing
-                  shown={data.service_ring}
-                  onChange={(service_ring) => store({ ...data, service_ring })}
+    <section className="space-y-4">
+      <h2 className="font-heading text-lg">Player</h2>
+      <Card>
+        <CardContent className="space-y-4">
+          {data ? (
+            <>
+              <div className="space-y-1.5">
+                <RotationChoice
+                  legend="Bild auf dem Bildschirm drehen"
+                  value={data.rotation}
+                  onChoose={(rotation) => store({ ...data, rotation })}
                 />
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  onClick={() => {
-                    setHint("");
-                    void save(() => resetPlayer());
-                  }}
-                >
-                  Auf Standard zurücksetzen
-                </Button>
-              </>
-            ) : (
-              <p className="py-4 text-muted-foreground">
-                {isError
-                  ? "Player-Einstellungen nicht erreichbar."
-                  : "Lade Player-Einstellungen …"}
+                <p className="text-xs text-muted-foreground">
+                  Für einen hochkant oder kopfüber eingebauten Bildschirm. Der
+                  Player dreht das Bild nach wenigen Sekunden; wähle, bis es
+                  aufrecht steht. Zurücksetzen lässt die Drehung, wie sie ist.
+                </p>
+              </div>
+              <div className="border-t border-foreground/10 pt-4">
+                <TitleCard
+                  seconds={data.preview_s}
+                  onChange={(preview_s) => store({ ...data, preview_s })}
+                />
+              </div>
+              <h3 className="border-t border-foreground/10 pt-4 text-sm font-medium">
+                Über dem Bild
+              </h3>
+              <div className="grid grid-cols-2 gap-3">
+                <Preview overlay={data.overlay} pressed={false} />
+                <Preview overlay={data.overlay} pressed />
+              </div>
+              <div className="space-y-3">
+                {ELEMENTS.map(([element, label]) => (
+                  <Choice
+                    key={element}
+                    element={element}
+                    label={label}
+                    value={data.overlay[element]}
+                    onChoose={(value) => choose(element, value)}
+                  />
+                ))}
+              </div>
+              <p
+                aria-live="polite"
+                className="min-h-5 text-xs text-muted-foreground"
+              >
+                {hint}
               </p>
-            )}
-          </CardContent>
-        </CollapsibleContent>
+              <ServiceRing
+                shown={data.service_ring}
+                onChange={(service_ring) => store({ ...data, service_ring })}
+              />
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() => {
+                  setHint("");
+                  void save(() => resetPlayer());
+                }}
+              >
+                Auf Standard zurücksetzen
+              </Button>
+            </>
+          ) : (
+            <p className="py-4 text-muted-foreground">
+              {isError
+                ? "Player-Einstellungen nicht erreichbar."
+                : "Lade Player-Einstellungen …"}
+            </p>
+          )}
+        </CardContent>
       </Card>
-    </Collapsible>
+    </section>
   );
 }
 

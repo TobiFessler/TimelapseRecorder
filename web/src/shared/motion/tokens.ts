@@ -1,5 +1,6 @@
 import type { Transition } from "motion/react";
 import { createContext } from "react";
+import { BELOW_STATUS } from "@/shared/paths";
 
 // One motion language for the whole interface: calm, quick, no bounce
 // except where a tap moves something.
@@ -29,10 +30,21 @@ export type PageEnter = "first" | "fade" | "push" | "pop";
 
 export const PageEnterContext = createContext<PageEnter>("first");
 
+/**
+ * The parts of a path in the tree of pages. Status is the root "/" and
+ * every tab lies below it, so it counts as a part of its own only for
+ * the pages below Status: they are pushed from it, the tabs are not.
+ */
+function treePath(path: string): string[] {
+  if (path === "/") return [""];
+  const parts = path.split("/").filter(Boolean);
+  return BELOW_STATUS.includes(path) ? ["", ...parts] : parts;
+}
+
 /** How `to` relates to `from` in the tree of paths. */
 export function pageEnter(from: string, to: string): PageEnter {
-  const a = from.split("/").filter(Boolean);
-  const b = to.split("/").filter(Boolean);
+  const a = treePath(from);
+  const b = treePath(to);
   const within = (outer: string[], inner: string[]) =>
     outer.length > 0 &&
     inner.length > outer.length &&

@@ -1,7 +1,6 @@
 import { cn } from "cn";
-import { BookOpen, ChevronRight, Zap } from "lucide-react";
+import { Monitor, Wifi, Zap } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -20,19 +19,20 @@ import { failureText } from "@/features/recording/errors";
 import { TONES } from "@/features/status/tones";
 import {
   type SystemInfo,
+  useGetPlayerQuery,
   useGetSystemQuery,
   useRebootMutation,
   useShutdownMutation,
 } from "@/shared/api/generated";
 import { Appear } from "@/shared/motion/Appear";
+import { PageRow, RowNotice } from "@/shared/PageRow";
 import { addressUrl } from "./address";
-import { PlayerCard } from "./PlayerCard";
+import { joinNotice } from "./join";
 import { powerWarning } from "./power";
 import { wlanMode } from "./wlan";
-import { WlanCard } from "./WlanCard";
 
 // So „jetzt“ in the power warning follows the Pi.
-const SYSTEM_POLL_MS = 10_000;
+export const SYSTEM_POLL_MS = 10_000;
 
 export function SystemPage() {
   const { data, isError } = useGetSystemQuery(undefined, {
@@ -41,9 +41,6 @@ export function SystemPage() {
   return (
     <div className="space-y-4">
       <Appear index={0}>
-        <GuideRow />
-      </Appear>
-      <Appear index={1}>
         {data ? (
           <SystemCard info={data} />
         ) : (
@@ -52,35 +49,55 @@ export function SystemPage() {
           </p>
         )}
       </Appear>
-      {data && (
-        <Appear index={2}>
-          <WlanCard info={data} />
-        </Appear>
-      )}
-      <Appear index={3}>
-        <PlayerCard />
+      <Appear index={1}>
+        <WlanRow info={data} />
       </Appear>
-      <Appear index={4}>
+      <Appear index={2}>
+        <PlayerRow />
+      </Appear>
+      <Appear index={3}>
         <PowerCard />
       </Appear>
     </div>
   );
 }
 
-/** The way to the guide: pins, wiring and how the buttons work. */
-function GuideRow() {
+/** Joining another WLAN; the news of the last switch, as its page has it. */
+function WlanRow({ info }: { info: SystemInfo | undefined }) {
+  const notice = info?.wlan.join ? joinNotice(info.wlan.join) : null;
   return (
-    <Link
-      to="/system/anleitung"
-      className="flex min-h-11 items-center gap-3 rounded-xl bg-card p-4 text-sm ring-1 ring-foreground/10 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-    >
-      <BookOpen className="size-5 shrink-0 text-primary" aria-hidden />
-      <span className="flex-1 font-heading text-base">Anleitung</span>
-      <ChevronRight
-        className="size-5 shrink-0 text-muted-foreground"
-        aria-hidden
-      />
-    </Link>
+    <PageRow
+      to="/system/wlan"
+      icon={Wifi}
+      title="WLAN wechseln"
+      description="Die Zeitmaschine mit einem anderen WLAN verbinden."
+      notice={notice && <RowNotice tone={notice.tone} text={notice.text} />}
+    />
+  );
+}
+
+/**
+ * What the player shows. While the ring of the service mode is on, the
+ * row says so in amber: at a festival it goes off, and should not be
+ * forgotten (E6).
+ */
+function PlayerRow() {
+  const { data } = useGetPlayerQuery();
+  return (
+    <PageRow
+      to="/system/player"
+      icon={Monitor}
+      title="Player"
+      description="Wie das Bild steht, was der Player zeigt und wie er Szenen startet."
+      notice={
+        data?.service_ring && (
+          <RowNotice
+            tone="warn"
+            text="Servicemodus-Ring an: für den Festivalbetrieb ausschalten."
+          />
+        )
+      }
+    />
   );
 }
 

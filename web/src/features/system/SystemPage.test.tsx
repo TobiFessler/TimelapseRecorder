@@ -4,6 +4,7 @@ import { Provider } from "react-redux";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeStore } from "@/app/store";
+import { api } from "@/shared/api/generated";
 import { fakeServer, json } from "@/test/server";
 import { SystemPage } from "./SystemPage";
 
@@ -177,12 +178,66 @@ describe("system page", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("leads to the guide from a row at the top", () => {
+  it("leads to WLAN wechseln and Player from rows, the guide is on Status", async () => {
     renderPage();
 
-    const row = screen.getByRole("link", { name: "Anleitung" });
-    expect(row.getAttribute("href")).toBe("/system/anleitung");
-    expect(screen.getAllByRole("link")[0]).toBe(row);
+    const wlan = await screen.findByRole("link", { name: /^WLAN wechseln/ });
+    const player = screen.getByRole("link", { name: /^Player/ });
+    expect(wlan.getAttribute("href")).toBe("/system/wlan");
+    expect(player.getAttribute("href")).toBe("/system/player");
+    expect(screen.queryByRole("link", { name: "Anleitung" })).toBeNull();
+  });
+
+  it("E6: says on the Player row while the service ring is on", async () => {
+    renderPage();
+
+    const player = await screen.findByRole("link", { name: /^Player/ });
+    await waitFor(() =>
+      expect(player.textContent).toContain("Servicemodus-Ring an"),
+    );
+  });
+
+  it("says nothing of the ring once it is off", async () => {
+    fakeServer((request) =>
+      new URL(request.url).pathname === "/api/player"
+        ? json({ ...PLAYER, service_ring: false })
+        : json(INFO),
+    );
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <MemoryRouter>
+          <SystemPage />
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    // The row has had the settings to go by.
+    await waitFor(() =>
+      expect(
+        api.endpoints.getPlayer.select()(store.getState()).data,
+      ).toBeDefined(),
+    );
+    expect(
+      screen.getByRole("link", { name: /^Player/ }).textContent,
+    ).not.toContain("Ring");
+  });
+
+  it("brings the news of the last WLAN switch onto its row", async () => {
+    renderPage(undefined, {
+      ...INFO,
+      wlan: {
+        ...INFO.wlan,
+        join: { ssid: "Atelier", state: "failed", reason: "not_found" },
+      },
+    });
+
+    const wlan = await screen.findByRole("link", { name: /^WLAN wechseln/ });
+    await waitFor(() =>
+      expect(wlan.textContent).toContain(
+        "Der Wechsel ins WLAN „Atelier“ hat nicht geklappt.",
+      ),
+    );
   });
 
   it.each(ACTIONS)(

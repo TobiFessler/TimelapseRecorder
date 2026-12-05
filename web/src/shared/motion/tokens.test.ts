@@ -4,9 +4,14 @@ import { pageEnter } from "./tokens";
 describe("pageEnter", () => {
   it.each([
     ["/szenen", "/szenen/garten", "push"],
-    ["/system", "/system/anleitung", "push"],
+    ["/system", "/system/player", "push"],
     ["/szenen/garten", "/szenen", "pop"],
-    ["/system/anleitung", "/system", "pop"],
+    ["/system/player", "/system", "pop"],
+    // The guide is below Status, though its path has no Status part.
+    ["/", "/anleitung", "push"],
+    ["/anleitung", "/", "pop"],
+    ["/anleitung", "/szenen", "fade"],
+    ["/szenen", "/anleitung", "fade"],
     // Status is the root: every tab is "below" it, yet a tab, not deeper.
     ["/", "/szenen", "fade"],
     ["/szenen", "/", "fade"],

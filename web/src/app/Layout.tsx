@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router";
 import { PageOutlet } from "@/app/PageOutlet";
 import { TABS, backOf } from "@/app/tabs";
+import { BELOW_STATUS } from "@/shared/paths";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { useConnection } from "@/shared/api/events";
@@ -85,7 +86,7 @@ export function Layout() {
 /** Whether `pathname` belongs to the tab at `to`; Szenen owns its scenes. */
 function isTabOf(to: string, pathname: string) {
   return to === "/"
-    ? pathname === "/"
+    ? pathname === "/" || BELOW_STATUS.includes(pathname)
     : pathname === to || pathname.startsWith(`${to}/`);
 }
 
