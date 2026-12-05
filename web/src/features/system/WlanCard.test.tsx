@@ -18,8 +18,9 @@ const INFO: SystemInfo = {
   throttled: null,
 };
 
-/** join: the last join; answer: how the server takes a join. */
-function renderCard({
+/** join: the last join; answer: how the server takes a join. The card is
+ * opened, as the tests are about its content. */
+async function renderCard({
   join = null,
   networks = [],
   answer = () => json(null, 202),
@@ -42,12 +43,30 @@ function renderCard({
         .filter((r) => r.method === "POST")
         .map(async (r) => [new URL(r.url).pathname, await r.clone().json()]),
     );
-  return { user: userEvent.setup(), joins };
+  const user = userEvent.setup();
+  if (!screen.queryByRole("button", { name: "Verbinden" })) {
+    await user.click(screen.getByRole("button", { name: /^WLAN wechseln/ }));
+  }
+  return { user, joins };
 }
 
 describe("WLAN card", () => {
+  it("stays shut until opened", async () => {
+    fakeServer(() => json({ networks: [] }));
+    render(
+      <Provider store={makeStore()}>
+        <WlanCard info={INFO} />
+      </Provider>,
+    );
+    const user = userEvent.setup();
+
+    expect(screen.queryByRole("button", { name: "Verbinden" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^WLAN wechseln/ }));
+    expect(screen.getByRole("button", { name: "Verbinden" })).toBeTruthy();
+  });
+
   it("says what happens next before it switches, then sends name and password", async () => {
-    const { user, joins } = renderCard();
+    const { user, joins } = await renderCard();
 
     await user.type(screen.getByLabelText("Name (SSID)"), "Atelier");
     await user.type(screen.getByLabelText("Passwort"), "geheim 42");
@@ -74,7 +93,7 @@ describe("WLAN card", () => {
   });
 
   it("refuses a short password at its field and sends nothing", async () => {
-    const { user, joins } = renderCard();
+    const { user, joins } = await renderCard();
 
     await user.type(screen.getByLabelText("Name (SSID)"), "Atelier");
     await user.type(screen.getByLabelText("Passwort"), "kurz");
@@ -88,7 +107,7 @@ describe("WLAN card", () => {
   });
 
   it("takes an empty password for an open network", async () => {
-    const { user } = renderCard();
+    const { user } = await renderCard();
 
     await user.type(screen.getByLabelText("Name (SSID)"), "Bahnhof");
     await user.click(screen.getByRole("button", { name: "Verbinden" }));
@@ -97,7 +116,7 @@ describe("WLAN card", () => {
   });
 
   it("offers the networks of the last scan as a pick", async () => {
-    const { user } = renderCard({
+    const { user } = await renderCard({
       networks: [{ ssid: "Atelier", signal: 70, secure: true }],
     });
 
@@ -109,7 +128,7 @@ describe("WLAN card", () => {
   });
 
   it("shows the password on request", async () => {
-    const { user } = renderCard();
+    const { user } = await renderCard();
     const field = screen.getByLabelText("Passwort") as HTMLInputElement;
     expect(field.type).toBe("password");
 
@@ -119,7 +138,7 @@ describe("WLAN card", () => {
   });
 
   it("says why the last join failed", async () => {
-    renderCard({
+    await renderCard({
       join: { ssid: "Atelier", state: "failed", reason: "not_found" },
     });
 
@@ -129,7 +148,7 @@ describe("WLAN card", () => {
   });
 
   it("lets the form be sent again when the server refuses", async () => {
-    const { user } = renderCard({
+    const { user } = await renderCard({
       answer: () =>
         json({ detail: "Der Wechsel in ein WLAN läuft schon." }, 409),
     });

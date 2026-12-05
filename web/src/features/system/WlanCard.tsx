@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { Eye, EyeOff, Wifi } from "lucide-react";
+import { ChevronDown, Eye, EyeOff, Wifi } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import {
   AlertDialog,
@@ -12,7 +12,18 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FieldError } from "@/features/recording/fields";
@@ -30,7 +41,9 @@ import { HOTSPOT_SSID, joinNotice, passwordProblem, ssidProblem } from "./join";
  * Joins the Zeitmaschine to another WLAN (E8). The phone types the
  * password; the hotspot goes down for the switch, and comes back if the
  * network is not joined. What happens next is said before the switch,
- * since the page loses its connection with it.
+ * since the page loses its connection with it. Shut until opened, like the
+ * player card, but open while there is news of the last switch: the page
+ * promises to say why it failed.
  */
 export function WlanCard({ info }: { info: SystemInfo }) {
   const [join] = useJoinWlanMutation();
@@ -79,122 +92,150 @@ export function WlanCard({ info }: { info: SystemInfo }) {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>WLAN wechseln</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {notice && sent === null && (
-          <p role="status" className={cn("rounded-md p-2", TONES[notice.tone])}>
-            {notice.text}
-          </p>
-        )}
-        {sent !== null ? (
-          <div role="status" className="space-y-2 rounded-md bg-primary/15 p-3">
-            <p className="font-medium text-primary">
-              Wechsel ins WLAN „{sent}“ gestartet.
-            </p>
-            <Next ssid={sent} url={url} />
-          </div>
-        ) : (
-          <form className="space-y-3" onSubmit={check} noValidate>
-            {networks.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {networks.map((network) => (
-                  <Button
-                    key={network.ssid}
-                    type="button"
-                    variant={network.ssid === ssid ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => setSsid(network.ssid)}
-                  >
-                    <Wifi aria-hidden />
-                    {network.ssid}
-                  </Button>
-                ))}
-              </div>
+    <Collapsible asChild defaultOpen={notice !== null}>
+      <Card className="gap-0">
+        <CardHeader>
+          <CollapsibleTrigger className="group -m-2 flex items-center justify-between gap-3 rounded-lg p-2 text-left">
+            <span className="grid gap-1">
+              <CardTitle>WLAN wechseln</CardTitle>
+              <CardDescription>
+                Die Zeitmaschine mit einem anderen WLAN verbinden.
+              </CardDescription>
+            </span>
+            <ChevronDown
+              aria-hidden
+              className="size-5 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+            />
+          </CollapsibleTrigger>
+        </CardHeader>
+        <CollapsibleContent>
+          <CardContent className="space-y-3 pt-4">
+            {notice && sent === null && (
+              <p
+                role="status"
+                className={cn("rounded-md p-2", TONES[notice.tone])}
+              >
+                {notice.text}
+              </p>
             )}
-            <div className="space-y-2">
-              <Label htmlFor={ssidId}>Name (SSID)</Label>
-              <Input
-                id={ssidId}
-                value={ssid}
-                onChange={(event) => setSsid(event.target.value)}
-                name="wlan-ssid"
-                autoComplete="off"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                aria-invalid={errors.ssid !== undefined}
-                aria-describedby={
-                  errors.ssid === undefined ? undefined : `${ssidId}-error`
-                }
-              />
-              <FieldError id={`${ssidId}-error`} text={errors.ssid} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor={passwordId}>Passwort</Label>
-              <div className="flex gap-2">
-                <Input
-                  id={passwordId}
-                  type={shown ? "text" : "password"}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  name="wlan-password"
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  placeholder="leer für ein offenes WLAN"
-                  aria-invalid={errors.password !== undefined}
-                  aria-describedby={
-                    errors.password === undefined
-                      ? undefined
-                      : `${passwordId}-error`
-                  }
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  className="size-11 shrink-0"
-                  aria-label={shown ? "Passwort verbergen" : "Passwort zeigen"}
-                  onClick={() => setShown(!shown)}
-                >
-                  {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
-                </Button>
+            {sent !== null ? (
+              <div
+                role="status"
+                className="space-y-2 rounded-md bg-primary/15 p-3"
+              >
+                <p className="font-medium text-primary">
+                  Wechsel ins WLAN „{sent}“ gestartet.
+                </p>
+                <Next ssid={sent} url={url} />
               </div>
-              <FieldError id={`${passwordId}-error`} text={errors.password} />
-            </div>
-            <Button type="submit" className="w-full" disabled={pending}>
-              Verbinden
-            </Button>
-          </form>
-        )}
-        <AlertDialog open={asking} onOpenChange={setAsking}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Ins WLAN „{ssid}“ wechseln?</AlertDialogTitle>
-              <AlertDialogDescription asChild>
+            ) : (
+              <form className="space-y-3" onSubmit={check} noValidate>
+                {networks.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {networks.map((network) => (
+                      <Button
+                        key={network.ssid}
+                        type="button"
+                        variant={network.ssid === ssid ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => setSsid(network.ssid)}
+                      >
+                        <Wifi aria-hidden />
+                        {network.ssid}
+                      </Button>
+                    ))}
+                  </div>
+                )}
                 <div className="space-y-2">
-                  <p>
-                    In wenigen Sekunden trennt sich die Zeitmaschine vom
-                    jetzigen WLAN, diese Seite verliert die Verbindung.
-                  </p>
-                  <Next ssid={ssid} url={url} />
+                  <Label htmlFor={ssidId}>Name (SSID)</Label>
+                  <Input
+                    id={ssidId}
+                    value={ssid}
+                    onChange={(event) => setSsid(event.target.value)}
+                    name="wlan-ssid"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    aria-invalid={errors.ssid !== undefined}
+                    aria-describedby={
+                      errors.ssid === undefined ? undefined : `${ssidId}-error`
+                    }
+                  />
+                  <FieldError id={`${ssidId}-error`} text={errors.ssid} />
                 </div>
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Abbrechen</AlertDialogCancel>
-              <AlertDialogAction disabled={pending} onClick={send}>
-                Jetzt wechseln
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </CardContent>
-    </Card>
+                <div className="space-y-2">
+                  <Label htmlFor={passwordId}>Passwort</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id={passwordId}
+                      type={shown ? "text" : "password"}
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      name="wlan-password"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder="leer für ein offenes WLAN"
+                      aria-invalid={errors.password !== undefined}
+                      aria-describedby={
+                        errors.password === undefined
+                          ? undefined
+                          : `${passwordId}-error`
+                      }
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="size-11 shrink-0"
+                      aria-label={
+                        shown ? "Passwort verbergen" : "Passwort zeigen"
+                      }
+                      onClick={() => setShown(!shown)}
+                    >
+                      {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+                    </Button>
+                  </div>
+                  <FieldError
+                    id={`${passwordId}-error`}
+                    text={errors.password}
+                  />
+                </div>
+                <Button type="submit" className="w-full" disabled={pending}>
+                  Verbinden
+                </Button>
+              </form>
+            )}
+            <AlertDialog open={asking} onOpenChange={setAsking}>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    Ins WLAN „{ssid}“ wechseln?
+                  </AlertDialogTitle>
+                  <AlertDialogDescription asChild>
+                    <div className="space-y-2">
+                      <p>
+                        In wenigen Sekunden trennt sich die Zeitmaschine vom
+                        jetzigen WLAN, diese Seite verliert die Verbindung.
+                      </p>
+                      <Next ssid={ssid} url={url} />
+                    </div>
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Abbrechen</AlertDialogCancel>
+                  <AlertDialogAction disabled={pending} onClick={send}>
+                    Jetzt wechseln
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </CardContent>
+        </CollapsibleContent>
+      </Card>
+    </Collapsible>
   );
 }
 

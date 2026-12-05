@@ -299,8 +299,8 @@ kennt, z. B. der persönliche Hotspot eines zweiten Handys.
       `nmcli -t -f SIGNAL,SECURITY,SSID device wifi list --rescan no` als
       `xstage`. Leer, alt oder aktuell? Ergebnis: _offen_. Die Liste auf
       der System-Seite zeigt dasselbe; der Name lässt sich immer tippen.
-- [ ] Falsches Passwort: Handy im Hotspot, System-Seite „WLAN wechseln“,
-      Test-WLAN mit falschem Passwort → Dialog → „Jetzt wechseln“. Die
+- [ ] Falsches Passwort: Handy im Hotspot, System-Seite „WLAN wechseln“
+      aufklappen, Test-WLAN mit falschem Passwort → Dialog → „Jetzt wechseln“. Die
       Seite zeigt „Wechsel … gestartet“, dann ist der Hotspot weg und nach
       etwa einer Minute wieder da (Dauer: _offen_). Handy wieder in den
       Hotspot: Die Seite sagt „… hat nicht geklappt. Das Passwort stimmt
