@@ -136,6 +136,16 @@ def test_a_reset_keeps_how_screen_and_camera_are_turned(tmp_path):
     )
 
 
+def test_a_reset_drops_a_bad_rotation(tmp_path):
+    (tmp_path / PLAYER_FILE).write_text(
+        '{"rotation": 45, "frame_rotation": 90}', encoding="utf-8"
+    )
+    reset_settings(tmp_path)
+
+    table = json.loads((tmp_path / PLAYER_FILE).read_text(encoding="utf-8"))
+    assert table == {"frame_rotation": 90}
+
+
 def test_a_reset_removes_an_unreadable_file(tmp_path):
     (tmp_path / PLAYER_FILE).write_text("{", encoding="utf-8")
     reset_settings(tmp_path)

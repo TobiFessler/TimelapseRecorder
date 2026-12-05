@@ -670,10 +670,10 @@ class Player:  # pylint: disable=too-many-instance-attributes
         size = frame_oriented_size(display)
         self._renderer.turn(display.rotation, display.frame_rotation)
         if size != frame_oriented_size(self._display):
-            # Frames decoded for the other orientation may be too small.
+            # Frames decoded for the other orientation may be too small;
+            # the one on screen stays until its successor is decoded.
             self._decode.size = size
-            for info in self._catalog.scenes():
-                self._loader.forget(info.id)
+            self._loader.redecode()
         self._display = display
 
     def _read_settings(self) -> PlayerSettings:

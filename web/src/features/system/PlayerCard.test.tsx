@@ -248,7 +248,7 @@ describe("player card", () => {
       name: "Bild auf dem Bildschirm drehen",
     });
     expect(
-      within(turn).getByRole("radio", { name: "Nicht gedreht" }),
+      within(turn).getByRole("radio", { name: "0°, nicht gedreht" }),
     ).toHaveProperty("checked", true);
 
     await user.click(

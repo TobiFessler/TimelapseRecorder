@@ -297,6 +297,18 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
             if self._last is not None and self._last.scene_id == scene_id:
                 self._last = None
 
+    def redecode(self) -> None:
+        """Drop every frame and request, for frames decoded anew at
+        another size; the frame shown last stays until a new one
+        replaces it, so turning the screen shows no black picture."""
+        with self._cond:
+            self._cache.clear()
+            self._cache_bytes = 0
+            self._counts["dropped"] += len(self._pending)
+            self._pending = deque()
+            self._forgotten |= self._in_flight
+            self._failed = set()
+
     def stats(self) -> LoaderStats:
         """A snapshot of the counters and the cache."""
         with self._cond:

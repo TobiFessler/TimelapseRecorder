@@ -419,6 +419,12 @@ again. Plain text, one line; deleted or missing does no harm.
   add columns to `frames.csv` (readers find columns by header name and
   ignore unknown keys and columns), but must not rename, remove or change
   the meaning of existing ones.
+- `player.json` breaks that rule: its readers refuse unknown keys. A
+  version that knows `rotation` and `frame_rotation` writes them with
+  every change from the phone, and a player rolled back to before them
+  counts the whole file as missing (logged): title card, overlay and
+  service ring are at their defaults, the screen at `config.toml`'s
+  rotation, until the phone saves them again.
 
 ## Legacy import (`import-legacy`)
 

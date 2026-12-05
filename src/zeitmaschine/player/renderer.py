@@ -686,8 +686,8 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self._draw_legend(service.legend)
 
     def _status_parts(self, lines: tuple[str, ...]) -> list[list[str]]:
-        """Each status line wrapped; the width never changes, so the
-        lines alone decide."""
+        """Each status line wrapped; turn() forgets them when the width
+        changes, so otherwise the lines alone decide."""
         if self._wrapped[0] != lines:
             self._wrapped = (
                 lines,

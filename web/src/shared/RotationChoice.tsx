@@ -3,16 +3,15 @@ import { useId } from "react";
 import { ROTATIONS, type Rotation } from "./rotation";
 
 const NAMES: Record<Rotation, string> = {
-  0: "Nicht gedreht",
+  0: "0°, nicht gedreht",
   90: "90° im Uhrzeigersinn",
   180: "180°, kopfüber",
-  270: "90° gegen den Uhrzeigersinn",
+  270: "270°, also 90° gegen den Uhrzeigersinn",
 };
 
 /**
- * Four choices, each showing its result: `picture` (already turned by
- * `value`) turned on by the difference, or without one a picture symbol
- * turned by the choice.
+ * Four choices, each showing its result: `picture`, as recorded, turned
+ * by the choice, or without one a picture symbol turned so.
  */
 export function RotationChoice({
   legend,
@@ -52,7 +51,7 @@ export function RotationChoice({
                     alt=""
                     className="size-full object-cover"
                     style={{
-                      transform: `rotate(${(rotation - value + 360) % 360}deg)`,
+                      transform: `rotate(${rotation}deg)`,
                     }}
                   />
                 ) : (

@@ -231,20 +231,21 @@ describe("live picture", () => {
     expect(
       within(choices).getByRole("radio", { name: "90° im Uhrzeigersinn" }),
     ).toHaveProperty("checked", true);
-    // Each choice shows the picture as turned already, turned on.
-    const turns = [...choices.querySelectorAll("img")].map(
-      (image) => image.style.transform,
+    // Each choice shows the picture as recorded, turned by the choice.
+    const images = [...choices.querySelectorAll("img")];
+    expect(images.map((image) => image.getAttribute("src"))).toEqual(
+      Array(4).fill("/api/camera/preview.jpg?i=7"),
     );
-    expect(turns).toEqual([
-      "rotate(270deg)",
+    expect(images.map((image) => image.style.transform)).toEqual([
       "rotate(0deg)",
       "rotate(90deg)",
       "rotate(180deg)",
+      "rotate(270deg)",
     ]);
 
     await userEvent.click(
       within(choices).getByRole("radio", {
-        name: "90° gegen den Uhrzeigersinn",
+        name: "270°, also 90° gegen den Uhrzeigersinn",
       }),
     );
     expect(chosen).toEqual([270]);

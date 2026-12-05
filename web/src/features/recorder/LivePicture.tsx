@@ -137,8 +137,10 @@ export function LivePicture({
   const note = previewNote(preview, failure);
   const shown = preview?.available && ageS !== null;
   // A new index names a new picture, a new turn turns it; neither loads
-  // a picture already loaded again.
-  const src = `/api/camera/preview.jpg?i=${preview?.preview_index ?? 0}${turn ? `&turn=${turn}` : ""}`;
+  // a picture already loaded again. The choices turn the picture as
+  // recorded themselves, so none shows the old turn while the new loads.
+  const recorded = `/api/camera/preview.jpg?i=${preview?.preview_index ?? 0}`;
+  const src = turn ? `${recorded}&turn=${turn}` : recorded;
   return (
     <section aria-label="Kamerabild" className="space-y-2">
       {note !== null && (
@@ -161,7 +163,7 @@ export function LivePicture({
             legend="Kamerabild drehen"
             value={turn}
             onChoose={onTurn}
-            picture={shown ? src : undefined}
+            picture={shown ? recorded : undefined}
           />
           <p className="text-xs text-muted-foreground">
             Wähle das Bild, das aufrecht steht. Player, Kamerabild und

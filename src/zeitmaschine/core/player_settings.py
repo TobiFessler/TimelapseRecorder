@@ -227,8 +227,8 @@ def write_settings(data_dir: Path, settings: PlayerSettings) -> None:
 def reset_settings(data_dir: Path) -> None:
     """Back to the defaults, but for how screen and camera are turned.
 
-    player.json keeps only the ORIENTATION_KEYS it holds, or goes if it
-    holds none or cannot be read.
+    player.json keeps only the good ORIENTATION_KEYS it holds, or goes if
+    it holds none or cannot be read.
     """
     path = data_dir / PLAYER_FILE
     try:
@@ -237,7 +237,12 @@ def reset_settings(data_dir: Path) -> None:
         table = None
     kept = {}
     if isinstance(table, dict):
-        kept = {key: table[key] for key in ORIENTATION_KEYS if key in table}
+        kept = {
+            key: table[key]
+            for key in ORIENTATION_KEYS
+            if not isinstance(table.get(key), bool)
+            and table.get(key) in ROTATIONS
+        }
     if kept:
         write_atomic(path, json.dumps(kept, indent=2) + "\n")
         return
