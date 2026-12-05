@@ -256,7 +256,10 @@ only code that moves folders in and out.
   shows the scene deleted last first. `scene.toml` stays as it is, `order`
   and `hidden` included.
 - `.papierkorb.json` in the trashed folder: `{"id": "<slug>", "after":
-  [...]}`. `id` is the slug the scene had. `after` lists the scenes above
+  [...], "seq": n}`. `id` is the slug the scene had. `seq` is one more
+  than the highest in the trash at the delete: it tells which scene was
+  deleted after which, as the mtime cannot on a Pi whose clock went back
+  after a power cut. `after` lists the scenes above
   it, nearest first, then `null` for the top: above it in the list as it
   would be with every trashed scene back in its place (L1). While the
   trash holds a scene of some slug, that slug in `after` names the
@@ -271,9 +274,12 @@ only code that moves folders in and out.
   to the top, right below the recording scene, which stays first. So
   scenes deleted in any order come back in their old one, whichever is
   restored first, and around scenes new meanwhile. The scenes are then
-  numbered 1, 2, … as a reorder numbers them. A scene recorded under the
-  slug of one still in the trash can put that one's neighbours out of
-  their old order; nothing is lost. Without a usable `.papierkorb.json`
+  numbered 1, 2, … as a reorder numbers them. Two cases are left open,
+  where nothing is lost but the order may differ: a scene recorded under
+  the slug of one still in the trash can put that one's neighbours out
+  of their old order, and a recording that ran between two deletes may
+  end up on either side of scenes restored later, depending on which is
+  restored first. Without a usable `.papierkorb.json`
   it keeps its old `order`, and a scene holding that number moves down
   with every later one. A trashed scene flagged live by hand comes back
   with `live = false`. One whose `scene.toml` is unusable stays in the trash: the

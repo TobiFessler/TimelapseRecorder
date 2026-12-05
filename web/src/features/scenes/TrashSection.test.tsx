@@ -43,14 +43,18 @@ const TRASH: Trash = {
  * OK and then lists `after`, as it does after `changeOnServer()`, a
  * change made elsewhere. Returns what it sends besides reading.
  */
-function renderTrash(trash: Trash = TRASH, after: Trash = trash) {
+function renderTrash(
+  trash: Trash = TRASH,
+  after: Trash = trash,
+  emptied: string[] = ["garten", "test"],
+) {
   let changed = false;
   const requests = fakeServer((request) => {
     if (request.method === "GET") return json(changed ? after : trash);
     changed = true;
     if (request.url.endsWith("/restore")) return json({ id: "garten" });
     if (new URL(request.url).pathname === "/api/trash")
-      return json({ ids: ["garten", "test"] });
+      return json({ ids: emptied });
     return new Response(null, { status: 204 });
   });
   const store = makeStore();
@@ -242,6 +246,24 @@ describe("trash", () => {
 
     await waitFor(() => expect(sent()).toContain("DELETE /api/trash"));
     expect(await bodies().at(-1)).toEqual({ ids: ["garten", "test"] });
+  });
+
+  it("says so when another phone emptied the trash first", async () => {
+    const { user } = renderTrash(TRASH, TRASH, []);
+    await open(user);
+    await user.click(screen.getByRole("button", { name: "Papierkorb leeren" }));
+
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Endgültig löschen",
+      }),
+    );
+
+    expect(
+      await screen.findByText(
+        "Die Szenen waren schon nicht mehr im Papierkorb.",
+      ),
+    ).not.toBeNull();
   });
 
   it("offers emptying only for more than one scene", async () => {

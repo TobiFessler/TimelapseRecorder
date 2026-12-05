@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 _PURGING = ".weg-"
 # In a trashed scene's folder, as JSON: "id", the scene's id; "after",
 # the scenes above it when it was deleted, trashed ones included, nearest
-# first, and null for the top.
+# first, and null for the top; "seq", 1 + the highest in the trash then.
 PLACE_FILE = ".papierkorb.json"
 # _spot() without a place.
 _NOWHERE = object()
@@ -69,6 +69,9 @@ class _Place:
 
     id: str | None
     after: list[str | None]
+    # Which was deleted after which: a Pi without a clock may set its
+    # time back after a power cut, so the folder's mtime cannot tell.
+    seq: int = 0
 
 
 @dataclass(frozen=True)
@@ -137,14 +140,13 @@ def restore_scene(data_dir: Path, trash_id: str) -> str:
     """Move a scene out of the trash; returns its id as a scene.
 
     Its old id if no scene took it meanwhile, else the next free one with
-    -2, -3, … Back at its old place where it can be: right after the
-    nearest scene listed of those PLACE_FILE names, the scenes numbered
-    anew as a reorder numbers them. Without a PLACE_FILE at its old
-    order, and a scene holding that number now moves down with every
-    later one. Hidden stays as it was. A scene flagged live by hand in
-    the trash comes back not live, so restoring never adds a second live
-    one (L1). Raises
-    NotFound without such a scene in the trash, SceneError if its
+    -2, -3, … Back at its old place where it can be (see _place()), the
+    scenes numbered anew as a reorder numbers them. Without a PLACE_FILE
+    at its old order, and a scene holding that number now moves down
+    with every later one. Hidden stays as it was. A scene flagged live by
+    hand in the trash comes back not live, so restoring never adds a
+    second live one (L1). Raises NotFound without such a scene in the
+    trash, SceneError if its
     scene.toml is unusable: the catalog would skip it (S10), so it would
     be in no list at all. The list is read under the lock, as in
     trash_scene(): two restores in a row each number the scenes they see.
@@ -155,11 +157,14 @@ def restore_scene(data_dir: Path, trash_id: str) -> str:
         source = _child(trash_dir, trash_id)
         if source is None:
             raise NotFound(trash_id)
-        deleted_at = source.stat().st_mtime
+        times = source.stat()
+        deleted_at = times.st_mtime
         meta = read_scene_meta(source / SCENE_FILE)
         if meta.live:
             meta = replace(meta, live=False, paused=False)
             write_scene_meta(source, meta)
+            # Still the time of the delete, should the rename fail.
+            os.utime(source, ns=(times.st_atime_ns, times.st_mtime_ns))
         listed = catalog_order(data_dir)
         place = _read_place(source)
         old_id = place.id if place is not None and place.id else trash_id
@@ -307,12 +312,14 @@ def _place_of(data_dir: Path, scene_id: str, listed: list[str]) -> _Place:
     above it in the list as it would be with all trashed ones back, so
     scenes deleted in any order come back in their old one, whichever is
     restored first."""
+    places = _trashed_places(data_dir)
+    seq = max((place.seq for _, place in places), default=0) + 1
     if scene_id not in listed:
-        return _Place(id=scene_id, after=[])
-    whole, _ = _whole(data_dir, listed, _trashed_places(data_dir))
+        return _Place(id=scene_id, after=[], seq=seq)
+    whole, _ = _whole(data_dir, listed, places)
     index = whole.index(scene_id)
     above = [key.removeprefix(_TAKEN) for key in reversed(whole[:index])]
-    return _Place(id=scene_id, after=[*above, None])
+    return _Place(id=scene_id, after=[*above, None], seq=seq)
 
 
 def _whole(
@@ -364,8 +371,7 @@ def _insert(
 
 def _trashed_places(data_dir: Path) -> list[tuple[float, _Place]]:
     """The place of each trashed scene that has one, with the time it was
-    deleted, the one deleted last first: it stood where it stood after
-    all deleted before it."""
+    deleted, the one deleted last first (see _newest_first())."""
     places = []
     for folder in trashed(data_dir):
         place = _read_place(folder)
@@ -375,8 +381,16 @@ def _trashed_places(data_dir: Path) -> list[tuple[float, _Place]]:
             continue
         if place is not None and place.id:
             places.append((deleted_at, place))
-    places.sort(key=lambda item: item[0], reverse=True)
-    return places
+    return _newest_first(places)
+
+
+def _newest_first(
+    places: list[tuple[float, _Place]],
+) -> list[tuple[float, _Place]]:
+    """The one deleted last first: it stood where it stood with all
+    deleted before it there. By seq, and by the time of the delete for
+    place files without one."""
+    return sorted(places, key=lambda item: (item[1].seq, item[0]), reverse=True)
 
 
 def _spot(place: _Place, whole: list[str], keys: dict[str, str]):
@@ -412,6 +426,7 @@ def _read_place(scene_dir: Path) -> _Place | None:
         return None
     old_id = data.get("id")
     after = data.get("after")
+    seq = data.get("seq")
     return _Place(
         id=old_id if isinstance(old_id, str) and _plain(old_id) else None,
         after=[
@@ -419,6 +434,7 @@ def _read_place(scene_dir: Path) -> _Place | None:
             for slug in (after if isinstance(after, list) else [])
             if slug is None or isinstance(slug, str)
         ],
+        seq=seq if isinstance(seq, int) and not isinstance(seq, bool) else 0,
     )
 
 
@@ -475,11 +491,7 @@ def _place(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         return
     place = replace(place, id=name)
     others = [slug for slug in listed if slug != name]
-    places = sorted(
-        [*_trashed_places(data_dir), (deleted_at, place)],
-        key=lambda item: item[0],
-        reverse=True,
-    )
+    places = _newest_first([*_trashed_places(data_dir), (deleted_at, place)])
     whole, ghosts = _whole(data_dir, others, places)
     if name not in ghosts:
         if order is not None:

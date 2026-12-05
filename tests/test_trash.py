@@ -613,3 +613,32 @@ def test_without_reorders_scenes_keep_their_order_whatever_happens(
     for path in list(trashed(data_dir)):
         restore_scene(data_dir, path.name)
         assert in_order()
+
+
+def test_a_clock_set_back_does_not_change_which_was_deleted_last(tmp_path):
+    data_dir = scenes_named(tmp_path, "ab")
+    trash_scene(data_dir, "b")
+    add_frame(data_dir / SCENES_DIR / new_scene(data_dir, "N"), timed(0))
+    stop_live(data_dir)
+    trash_scene(data_dir, "a")
+    # After a power cut the Pi's clock was behind: a seems deleted first.
+    os.utime(trash_dir(data_dir) / "a", (1_000_000, 1_000_000))
+    restore_scene(data_dir, "b")
+    restore_scene(data_dir, "a")
+    assert ids(data_dir) == ["n", "a", "b"]
+
+
+def test_a_failed_restore_keeps_the_time_of_the_delete(data_dir, monkeypatch):
+    trash_scene(data_dir, "a")
+    folder = trash_dir(data_dir) / "a"
+    meta = read_scene_meta(folder / SCENE_FILE)
+    write_scene_meta(folder, replace(meta, live=True))
+    os.utime(folder, (1_000_000, 1_000_000))
+
+    def refuse(source, target):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(trash.os, "rename", refuse)
+    with pytest.raises(OSError):
+        restore_scene(data_dir, "a")
+    assert describe(folder).deleted_at == 1_000_000

@@ -204,11 +204,14 @@ function EmptyTrash({ ids, sizeBytes }: { ids: string[]; sizeBytes: number }) {
       }).unwrap();
       // Those still there: another phone may have restored one meanwhile.
       // Not "leer": it may also have added one.
-      toast.success(
-        removed.length === 1
-          ? "1 Szene endgültig gelöscht."
-          : `${removed.length} Szenen endgültig gelöscht.`,
-      );
+      if (removed.length === 0)
+        toast.info("Die Szenen waren schon nicht mehr im Papierkorb.");
+      else
+        toast.success(
+          removed.length === 1
+            ? "1 Szene endgültig gelöscht."
+            : `${removed.length} Szenen endgültig gelöscht.`,
+        );
     } catch (error) {
       toast.error(failureText(error));
     }
