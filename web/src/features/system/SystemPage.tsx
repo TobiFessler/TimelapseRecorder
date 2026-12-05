@@ -1,4 +1,5 @@
-import { BookOpen, ChevronRight } from "lucide-react";
+import { cn } from "cn";
+import { BookOpen, ChevronRight, Zap } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -16,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { failureText } from "@/features/recording/errors";
+import { TONES } from "@/features/status/tones";
 import {
   type SystemInfo,
   useGetSystemQuery,
@@ -25,10 +27,16 @@ import {
 import { Appear } from "@/shared/motion/Appear";
 import { addressUrl } from "./address";
 import { PlayerCard } from "./PlayerCard";
+import { powerWarning } from "./power";
 import { wlanMode } from "./wlan";
 
+// So „jetzt“ in the power warning follows the Pi.
+const SYSTEM_POLL_MS = 10_000;
+
 export function SystemPage() {
-  const { data, isError } = useGetSystemQuery();
+  const { data, isError } = useGetSystemQuery(undefined, {
+    pollingInterval: SYSTEM_POLL_MS,
+  });
   return (
     <div className="space-y-4">
       <Appear index={0}>
@@ -76,7 +84,8 @@ function SystemCard({ info }: { info: SystemInfo }) {
       <CardHeader>
         <CardTitle>Zeitmaschine</CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-3">
+        <PowerAlert info={info} />
         <dl className="space-y-2">
           <div className="grid grid-cols-[8rem_1fr] gap-2">
             <dt className="text-muted-foreground">Version</dt>
@@ -103,6 +112,24 @@ function SystemCard({ info }: { info: SystemInfo }) {
         </dl>
       </CardContent>
     </Card>
+  );
+}
+
+/** Under-voltage now or since boot, and what to do about it. */
+function PowerAlert({ info }: { info: SystemInfo }) {
+  const warning = powerWarning(info.throttled);
+  if (warning === null) return null;
+  return (
+    <div
+      role={warning.role}
+      className={cn("flex gap-2 rounded-md p-3", TONES[warning.tone])}
+    >
+      <Zap className="mt-0.5 size-5 shrink-0" aria-hidden />
+      <div className="space-y-1">
+        <p className="font-medium">{warning.title}</p>
+        <p className="text-foreground">{warning.advice}</p>
+      </div>
+    </div>
   );
 }
 

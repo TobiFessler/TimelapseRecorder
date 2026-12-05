@@ -16,14 +16,19 @@ from zeitmaschine.core.scenes.format import (
     write_scene_meta,
 )
 from zeitmaschine.pi.network import Fallback, NetworkMode, NetworkState
+from zeitmaschine.pi.power import Throttled
 from zeitmaschine.player.service import (
+    POWER_STATUS,
     QR_QUIET_ZONE,
+    STATUS_DROPS,
+    THROTTLED_STATUS,
     Aim,
     UpdateStatus,
     aim_text,
     clock_line,
     live_title,
     network_line,
+    power_line,
     qr_code,
     read_update_status,
     scene_titles,
@@ -722,3 +727,44 @@ def test_e6_aim_logs_an_unreadable_preview_once_and_goes_on(
 
     assert [p.frame for p in pictures] == [None] * 3
     assert caplog.text.count("not a JPEG") == 1
+
+
+@pytest.mark.parametrize(
+    "bits, line",
+    [
+        (0x50005, "Strom: Unterspannung jetzt, gedrosselt!"),
+        (0x10001, "Strom: Unterspannung jetzt!"),
+        (0x50000, "Strom: Unterspannung seit dem Start"),
+        (0x50004, "Strom: Unterspannung seit dem Start, jetzt gedrosselt"),
+    ],
+)
+def test_e6_power_line_says_under_voltage_and_throttling_short(bits, line):
+    assert power_line(Throttled.of(bits)) == line
+    assert line.startswith(POWER_STATUS)
+
+
+@pytest.mark.parametrize(
+    "bits",
+    # Throttled, capped, soft temperature limit now; each as heat alone.
+    [0x40004, 0x20002, 0x80008, 0xA000A, 0x4],
+)
+def test_e6_throttling_now_without_under_voltage_is_a_plain_line(bits):
+    line = power_line(Throttled.of(bits))
+
+    assert line == THROTTLED_STATUS == "Jetzt gedrosselt"
+    assert not line.startswith(POWER_STATUS)
+    assert THROTTLED_STATUS in STATUS_DROPS
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        None,
+        Throttled.of(0),
+        # An enclosed Pi 3B+ past 60 °C at some point; heat since boot.
+        Throttled.of(0x80000),
+        Throttled.of(0xE0000),
+    ],
+)
+def test_e6_no_power_line_when_nothing_is_set_or_known(flags):
+    assert power_line(flags) is None

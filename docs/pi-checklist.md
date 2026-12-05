@@ -114,6 +114,15 @@ allem: [README](../README.md) und [operations.md](operations.md).
       Recorder und Kamera; alle Zeilen passen auf den Bildschirm.
 - [ ] Menü: ◀◀/▶▶ wählen, ▶/❚❚ öffnet, |◀ oder ▶| schließt; 30 s ohne
       Eingabe schließt.
+- [ ] Stromzeile: `vcgencmd get_throttled` am Pi ablesen. Bei `0x0`
+      (offizielles Netzteil) zeigt der Servicemodus keine Zeile „Strom:“;
+      am schwachen Netzteil (`0x50005` oder `0x50000`) steht sie ganz oben
+      in Bernstein, auch in der WLAN-Ansicht, und die Systemseite im
+      Webinterface warnt rot mit „Strom: Unterspannung jetzt!“ (bei
+      `0x50000` leiser: „Die Stromversorgung war seit dem Start zeitweise
+      zu schwach“) und dem Rat zum Netzteil; die Seite folgt binnen 10 s.
+      `./zm logs` zeigt einmal `power: …`, nicht bei jedem Lesen. Nur
+      Hitze seit dem Start (`0x80000`): keine Zeile, keine Warnung.
 - [ ] Kamera ausrichten: Bild etwa einmal pro Sekunde neu, die Aufnahme
       läuft weiter (`frames.csv` wächst im Takt); nach dem Schließen
       endet die Vorschau binnen 10 s (`preview_active` in

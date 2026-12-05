@@ -106,6 +106,26 @@ service screen names the recorder state `paused` (L10, allowed by the
 zm/5-service lead). Merge order: zm/5-service first, zm/5-web rebases onto
 it.
 
+## Under-voltage and throttling
+
+Both sides read the firmware's flags with `vcgencmd get_throttled`
+(`pi.power`; answer e.g. `throttled=0x50005`). Bits 0–3: under-voltage,
+ARM frequency capped, throttled, soft temperature limit, now; bits 16–19:
+the same since boot. The sysfs file `soc:firmware/get_throttled` is no
+source: kernel 6.6 logs a deprecation warning when it is read, 6.12 has
+it no longer. Not a Pi or no answer: no flags, never an error.
+
+`GET /api/system` and `GET /api/status` (`system.throttled`) carry them
+as `throttled`: an object of eight booleans (`under_voltage`,
+`freq_capped`, `throttled`, `soft_temp_limit` and each with
+`_occurred` for since boot), or `null`. Only under-voltage is a power
+problem: the System page alerts to one now and notes one since boot,
+with advice on the power supply, and asks again every 10 s; the service
+mode shows it as its first status line, in amber, never dropped (E6).
+Throttling now without it is a plain service line „Jetzt gedrosselt“;
+throttling or heat only since boot shows in neither (the status page's
+note has it).
+
 ## Network mode
 
 Hotspot/client switching, the hotspot password and the DNS wildcard belong

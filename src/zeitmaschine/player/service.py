@@ -30,6 +30,7 @@ from zeitmaschine.core.scenes.format import (
     read_scene_meta,
 )
 from zeitmaschine.pi.network import NetworkMode, NetworkState
+from zeitmaschine.pi.power import Throttled
 from zeitmaschine.player.frames import Decoder, Frame
 from zeitmaschine.player.service_menu import KEY_TEST_IDLE
 from zeitmaschine.player.view import ago_text
@@ -48,6 +49,14 @@ KEY_TEST_EMPTY = "Eine Taste drücken"
 PREVIEW_STALE_S = 5.0
 # Scanners want four light modules around a QR code.
 QR_QUIET_ZONE = 4
+
+# How the power line starts when it tells of under-voltage (power_line):
+# then it is the status's first line, drawn in amber, and never dropped
+# for room (E6).
+POWER_STATUS = "Strom:"
+# The power line without under-voltage: throttled now, most likely from
+# heat. A plain status line, dropped for room like the others.
+THROTTLED_STATUS = "Jetzt gedrosselt"
 
 # The status lines the screen keeps longest, by how they start: the camera
 # lines (E6 always shows them) and the last action, often the hotspot just
@@ -70,6 +79,7 @@ STATUS_DROPS = (
     "Version",
     "Verlorene Frames:",
     "Szenen:",
+    THROTTLED_STATUS,
     "Frei:",
     "Uhrzeit:",
     *CAMERA_STATUS,
@@ -116,6 +126,29 @@ def network_line(state: NetworkState) -> str:
     name = f" „{state.ssid}“" if state.ssid else ""
     address = state.address or UNKNOWN
     return f"WLAN: {state.mode.value}{automatic}{name}, {address}"
+
+
+def power_line(flags: Throttled | None) -> str | None:
+    """The firmware's under-voltage and throttling, short (E6); None
+    when neither is set now and there was no under-voltage since boot,
+    or the flags are unknown.
+
+    Under-voltage now or since boot leads (POWER_STATUS), with
+    "gedrosselt" where the Pi is throttled now. Throttling now without
+    under-voltage, most likely from heat, is a plain line; throttling or
+    heat that only happened since boot is left out: an enclosed Pi 3B+
+    reaches the soft temperature limit of 60 °C easily.
+    """
+    if flags is None:
+        return None
+    now = flags.throttled or flags.freq_capped or flags.soft_temp_limit
+    if flags.under_voltage:
+        throttled = ", gedrosselt" if now else ""
+        return f"{POWER_STATUS} Unterspannung jetzt{throttled}!"
+    if flags.under_voltage_occurred:
+        throttled = ", jetzt gedrosselt" if now else ""
+        return f"{POWER_STATUS} Unterspannung seit dem Start{throttled}"
+    return THROTTLED_STATUS if now else None
 
 
 def wifi_payload(ssid: str, password: str) -> str:

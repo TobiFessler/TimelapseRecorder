@@ -36,8 +36,47 @@ def test_system_names_version_host_and_addresses(tmp_path):
         "addresses": ["192.168.1.20", "fd00::20"],
         "config_txt": "missing",
         "wlan": {"mode": "unknown", "ssid": None, "automatic": None},
+        "throttled": {
+            "under_voltage": False,
+            "freq_capped": False,
+            "throttled": False,
+            "soft_temp_limit": False,
+            "under_voltage_occurred": False,
+            "freq_capped_occurred": False,
+            "throttled_occurred": False,
+            "soft_temp_limit_occurred": False,
+        },
     }
     assert len(buttons) == 5
+
+
+def test_system_names_under_voltage_and_throttling(tmp_path):
+    # The test Pi on its weak supply.
+    system = FakeSystem(throttled_bits=0x50005)
+
+    with web(tmp_path, system=system) as client:
+        flags = client.get("/api/system").json()["throttled"]
+
+    assert {name for name, on in flags.items() if on} == {
+        "under_voltage",
+        "throttled",
+        "under_voltage_occurred",
+        "throttled_occurred",
+    }
+
+
+def test_system_off_a_pi_has_no_throttled_flags(tmp_path):
+    with web(tmp_path, system=FakeSystem(throttled_bits=None)) as client:
+        response = client.get("/api/system")
+
+    assert response.status_code == 200
+    assert response.json()["throttled"] is None
+
+
+def test_the_web_service_reads_the_flags_as_the_player_does(monkeypatch):
+    monkeypatch.setattr(system_module, "read_throttled", lambda: 0x50000)
+
+    assert LinuxSystem().throttled() == 0x50000
 
 
 @pytest.mark.parametrize(
