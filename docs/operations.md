@@ -335,11 +335,21 @@ The four pages (bar at the bottom):
   „Recorder“. If no recording is running, „Neue Aufnahme“ leads there.
   Below are the other scenes in the order of the display. Drag them by the
   handle on the right; the live scene always stays first and cannot be
-  moved. Hidden scenes are marked „ausgeblendet“.
+  moved. Hidden scenes are marked „ausgeblendet“. At the very end, shut
+  until tapped and only while it holds scenes, the **Papierkorb** (trash)
+  with how many scenes and how much space they take: each with
+  „Wiederherstellen“ (restore) and „Endgültig löschen“ (delete for good),
+  for more than one also „Papierkorb leeren“ (empty). Deleting for good
+  asks first and cannot be undone; only then is the space on the SD card
+  free again.
 - **Edit scene** (tap a scene): title, description and „In der Wiedergabe
   zeigen“ (show in playback). The display skips a hidden scene when
-  paging and in the automatic run; its pictures are kept. The live scene
-  is edited under „Recorder“.
+  paging and in the automatic run; its pictures are kept. „Löschen“
+  (delete) moves the scene into the trash at once and back to the list;
+  „Rückgängig“ in the message below undoes it. A deleted scene is gone
+  from the display; restored, it is back at its old place and hidden if
+  it was. The live scene is edited under „Recorder“; there „Löschen“ is
+  greyed out and says why: end the recording first.
 - **Recorder:** at the top, large, the camera image, refreshed about once
   a second, for aiming; like „Kamera ausrichten“ in the service mode. It
   also comes without a live scene and during a pause; none of it is saved.

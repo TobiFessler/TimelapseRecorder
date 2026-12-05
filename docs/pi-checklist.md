@@ -466,6 +466,24 @@ nichts auf; was Bilder braucht, steht in Teil B.
       Titel, Beschreibung, „In der Wiedergabe zeigen“ ändern und speichern; das
       Display übernimmt es nach ein paar Sekunden, eine ausgeblendete Szene
       kommt beim Blättern nicht mehr vor.
+- [ ] Papierkorb: eine Szene mit Bildern öffnen, „Löschen“. Die Liste
+      ohne sie, unten „Papierkorb · 1 Szene · … MB“; „Rückgängig“ in der
+      Meldung holt sie an ihren alten Platz zurück. Noch einmal löschen,
+      während das Display genau diese Szene spielt: Es wechselt binnen
+      ein paar Sekunden zur Vorschau der nächsten Szene, ohne Absturz
+      (`journalctl -u zeitmaschine-player` ohne Traceback). Im Papierkorb
+      „Wiederherstellen“: wieder in der Liste und auf dem Display, eine
+      ausgeblendete bleibt ausgeblendet. Ergebnis: _offen_
+- [ ] Endgültig löschen: Der Dialog nennt Bilder und Größe und sagt, dass
+      es sich nicht rückgängig machen lässt; „Abbrechen“ ändert nichts.
+      Nach „Endgültig löschen“ ist `~/zeitmaschine-data/scenes/.papierkorb/`
+      ohne den Ordner, und „Frei“ auf der Statusseite steigt um etwa die
+      genannte Größe. Bei einer großen Szene (einige Tausend Bilder): Dauer
+      bis zur Meldung: _offen_
+- [ ] Live-Szene: unter „Recorder“ ist „Löschen“ ausgegraut, der Text
+      darunter sagt, warum. Nach „Beenden“ lässt sie sich unter „Szenen“
+      löschen; die nächste Aufnahme läuft ungestört weiter, `./zm status`
+      ohne Schreibfehler.
 - [ ] Formulare mit der Bildschirmtastatur am iPhone („Neue Aufnahme“ und
       die Live-Szene unter „Recorder“, „Aufnahme beenden“, „Szene
       bearbeiten“): Beim Tippen in ein Feld

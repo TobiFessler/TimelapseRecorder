@@ -25,6 +25,9 @@ text, append-only where it grows, and tolerant of a half-written last line.
       000000.jpg            frames as recorded (<index:06d>.jpg)
       000001.jpg
       ...
+    .papierkorb/            the trash: deleted scenes, kept until purged
+      <slug>/               a scene folder as above, moved here whole
+        .papierkorb.json    where it stood in the list, for a restore
 ```
 
 ## `VERSION`
@@ -229,6 +232,44 @@ oldest); of equal times, the slug first in order. Recorder and player choose
 alike. The others are treated as not live, and a warning is logged. A live
 scene without `frames.csv` gets one from the recorder.
 
+## Trash (`scenes/.papierkorb/`)
+
+Deleting a scene in the web interface moves its folder into
+`scenes/.papierkorb/` with one `rename()` on the same file system, under
+`.meta.lock`: it is a scene or in the trash, never half of each. The dot
+keeps every reader of `scenes/` from seeing it (catalog, recorder, player,
+`catalog_order`, the service mode's titles), so a trashed scene is out of
+the list and the show and needs no flag. `core/scenes/trash.py` is the
+only code that moves folders in and out.
+
+- A scene flagged `live = true` is never moved there (L1): the check and
+  the rename run under the meta lock, and only `new_scene()`, under the
+  same lock, makes a scene live. The recorder picks its scene from the
+  flags each tick without the lock; a scene ended and trashed between that
+  pick and the write loses that one frame (the write fails, the next tick
+  goes on), and its folder is never created again.
+- The folder keeps its name, or gets `-2`, `-3`, … if the trash holds one
+  by that name. Its mtime is set to the time of the delete; the trash list
+  shows the scene deleted last first. `scene.toml` stays as it is, `order`
+  and `hidden` included.
+- `.papierkorb.json` in the trashed folder: `{"after": "<slug>"}`, the
+  scene that stood before it in the list (L1), or `null` if it was first.
+  Written before the move, best effort; removed by the restore.
+- Restore moves the folder back under its old name, or the next free one
+  with `-2`, `-3`, … if a scene took it meanwhile. It goes right after the
+  scene named in `after` if that one is still listed, and the scenes are
+  numbered 1, 2, … as a reorder numbers them; otherwise it keeps its old
+  `order`, and a scene holding that number moves down with every later
+  one. A trashed scene flagged live by hand comes back with `live =
+  false`.
+- Purge renames the folder to `.weg-<random>` in the trash, under the
+  lock, and then removes it without the lock. A purge cut short (power
+  cut) leaves a `.weg-*` folder that no list shows and the next purge or
+  emptying removes.
+- A trashed scene still takes its space on the SD card. Free space and the
+  forecast on the status page count it as used until it is purged; the
+  trash list shows each scene's size and the total.
+
 ## `recorder-status.json`
 
 The recorder (step 3.2) keeps `<data_dir>/recorder-status.json` up to date
@@ -419,6 +460,11 @@ again. Plain text, one line; deleted or missing does no harm.
   add columns to `frames.csv` (readers find columns by header name and
   ignore unknown keys and columns), but must not rename, remove or change
   the meaning of existing ones.
+- `scenes/.papierkorb/` and `.papierkorb.json` are additions in that
+  sense: a version without the trash skips them like any dot folder or
+  dot file, so a rollback shows no trashed scene. They keep their space
+  until a version with the trash purges them, or they are moved back to
+  `scenes/` by hand (`.papierkorb.json` may stay; nothing reads it there).
 - `player.json` breaks that rule: its readers refuse unknown keys. A
   version that knows `rotation` and `frame_rotation` writes them with
   every change from the phone, and a player rolled back to before them

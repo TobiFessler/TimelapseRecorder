@@ -92,6 +92,29 @@ process. Through the safe scene-meta writers in `core/scenes/edit.py` (each unde
 
 The player picks the changes up on its catalog refresh.
 
+Deleting goes through `core/scenes/trash.py`, also under `.meta.lock`: it
+moves a scene's folder into `scenes/.papierkorb/` and back, which no
+reader of `scenes/` sees (docs/data-format.md, „Trash“). For the player a
+deleted scene is one that vanished, a restored one is new.
+
+- `DELETE /api/scenes/{id}`: into the trash; answers `{"id": …}`, its id
+  there, for „Rückgängig“. 404 for an id the scene list lacks, 409 for a
+  scene flagged live.
+- `GET /api/trash`: `{"scenes": […], "size_bytes": …}`, the scene deleted
+  last first, each with title, frame count, size on disk, `hidden`,
+  `deleted_at` and `thumb_index`; a trashed scene is read in full once,
+  then only when its folder changes.
+- `POST /api/trash/{id}/restore`: back among the scenes; answers its id
+  there, which is new if a scene took the old one meanwhile.
+- `DELETE /api/trash/{id}`: purge, answered once the files are gone;
+  `DELETE /api/trash`: purge them all.
+- `GET /api/trash/{id}/frames/{index}/thumb`: as for a scene, for the
+  newest frame only, with `Cache-Control: no-cache`, as a purged id may
+  come back with other pictures.
+
+The trash is in no event; the phone reads it again after its own changes
+and when the scene list changes.
+
 Its settings, `PUT`/`DELETE /api/player`, go to `player.json`, which the
 player rereads every 2 s (docs/data-format.md): title card, overlay,
 service ring, and `rotation` (screen) and `frame_rotation` (camera
