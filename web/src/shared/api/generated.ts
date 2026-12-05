@@ -314,6 +314,8 @@ export type SystemInfo = {
   /** Whether /boot/firmware/config.txt was read, is missing, or exists but could not be read */
   config_txt: "read" | "missing" | "unreadable";
   wlan: WlanInfo;
+  /** The Pi firmware's under-voltage and throttling flags, now and since boot; null where vcgencmd is missing or unreadable (not a Pi) */
+  throttled: Throttled | null;
 };
 export type Visibility = "always" | "on_press" | "never";
 export type Overlay = {

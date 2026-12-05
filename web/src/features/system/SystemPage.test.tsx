@@ -15,6 +15,18 @@ const INFO = {
   buttons: [],
   config_txt: "read",
   wlan: { mode: "client", ssid: "Atelier", automatic: null },
+  throttled: null,
+};
+
+const NO_THROTTLE = {
+  under_voltage: false,
+  freq_capped: false,
+  throttled: false,
+  soft_temp_limit: false,
+  under_voltage_occurred: false,
+  freq_capped_occurred: false,
+  throttled_occurred: false,
+  soft_temp_limit_occurred: false,
 };
 
 const PLAYER = {
@@ -98,6 +110,38 @@ describe("system page", () => {
     expect(
       screen.getByText("Nur bis zum nächsten Neustart, danach wieder Client."),
     ).not.toBeNull();
+  });
+
+  it.each([
+    [
+      "now",
+      { ...NO_THROTTLE, under_voltage: true, under_voltage_occurred: true },
+      "Strom: Unterspannung jetzt!",
+    ],
+    [
+      "since boot",
+      { ...NO_THROTTLE, under_voltage_occurred: true },
+      "Strom: Unterspannung seit dem Start",
+    ],
+  ])("warns of under-voltage %s, with advice", async (_, throttled, title) => {
+    renderPage(undefined, { ...INFO, throttled });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(title);
+    expect(alert.textContent).toContain(
+      "das offizielle Netzteil und ein kurzes, dickes Kabel",
+    );
+  });
+
+  it.each([
+    ["off a Pi", null],
+    ["with a good supply", NO_THROTTLE],
+    ["when only throttled by heat", { ...NO_THROTTLE, throttled: true }],
+  ])("shows no power warning %s", async (_, throttled) => {
+    renderPage(undefined, { ...INFO, throttled });
+
+    await screen.findByText("0.1.0 (abc1234)");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("leads to the guide from a row at the top", () => {

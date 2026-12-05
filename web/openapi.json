@@ -406,7 +406,7 @@
     "/api/system": {
       "get": {
         "summary": "Get System",
-        "description": "Version, host name, .local name, addresses, the WLAN mode and the\nbuttons' pins.",
+        "description": "Version, host name, .local name, addresses, the WLAN mode, the\nbuttons' pins and the firmware's under-voltage and throttling flags.",
         "operationId": "get_system",
         "responses": {
           "200": {
@@ -1322,6 +1322,17 @@
           },
           "wlan": {
             "$ref": "#/components/schemas/WlanInfo"
+          },
+          "throttled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Throttled"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Pi firmware's under-voltage and throttling flags, now and since boot; null where vcgencmd is missing or unreadable (not a Pi)"
           }
         },
         "type": "object",
@@ -1332,7 +1343,8 @@
           "addresses",
           "buttons",
           "config_txt",
-          "wlan"
+          "wlan",
+          "throttled"
         ],
         "title": "SystemInfo",
         "description": "How to find the machine on the network, what runs on it, and how\nits buttons are wired."

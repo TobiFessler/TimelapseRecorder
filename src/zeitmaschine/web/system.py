@@ -6,6 +6,7 @@ systemctl.
 """
 
 import asyncio
+import dataclasses
 import ipaddress
 import logging
 import socket
@@ -27,6 +28,8 @@ from zeitmaschine.pi.network import (
     local_name,
     read_state,
 )
+from zeitmaschine.pi.power import Throttled as ThrottledBits
+from zeitmaschine.pi.power import read_throttled
 from zeitmaschine.web.buttons import ButtonPin, ConfigTxtState, read_buttons
 
 logger = logging.getLogger(__name__)
@@ -80,12 +83,9 @@ class LinuxSystem:
             return None
 
     def throttled(self) -> int | None:
-        """From the Pi firmware; None where vcgencmd is missing."""
-        output = _run(["vcgencmd", "get_throttled"])  # "throttled=0x50000"
-        try:
-            return int(output.split("=", 1)[1], 16) if output else None
-        except (IndexError, ValueError):
-            return None
+        """From the Pi firmware, as the player reads it; None where
+        vcgencmd is missing or its answer unreadable."""
+        return read_throttled()
 
     def uptime_s(self) -> float | None:
         """The first number in /proc/uptime."""
@@ -275,6 +275,26 @@ class WlanInfo(BaseModel):
         )
 
 
+class Throttled(BaseModel):
+    """The Pi's `vcgencmd get_throttled` flags: now, and since boot."""
+
+    under_voltage: bool
+    freq_capped: bool
+    throttled: bool
+    soft_temp_limit: bool
+    under_voltage_occurred: bool
+    freq_capped_occurred: bool
+    throttled_occurred: bool
+    soft_temp_limit_occurred: bool
+
+    @classmethod
+    def of(cls, bits: int | None) -> "Throttled | None":
+        """The API's view of the bit field; None for None."""
+        if bits is None:
+            return None
+        return cls(**dataclasses.asdict(ThrottledBits.of(bits)))
+
+
 class SystemInfo(BaseModel):
     """How to find the machine on the network, what runs on it, and how
     its buttons are wired."""
@@ -300,6 +320,11 @@ class SystemInfo(BaseModel):
         " missing, or exists but could not be read"
     )
     wlan: WlanInfo
+    throttled: Throttled | None = Field(
+        description="The Pi firmware's under-voltage and throttling flags,"
+        " now and since boot; null where vcgencmd is missing or unreadable"
+        " (not a Pi)"
+    )
 
 
 router = APIRouter(prefix="/api/system")
@@ -307,8 +332,8 @@ router = APIRouter(prefix="/api/system")
 
 @router.get("")
 async def get_system(request: Request) -> SystemInfo:
-    """Version, host name, .local name, addresses, the WLAN mode and the
-    buttons' pins."""
+    """Version, host name, .local name, addresses, the WLAN mode, the
+    buttons' pins and the firmware's under-voltage and throttling flags."""
     system: System = request.app.state.system
     boot_config: Path = request.app.state.boot_config
 
@@ -323,6 +348,7 @@ async def get_system(request: Request) -> SystemInfo:
             buttons=buttons,
             config_txt=config_txt,
             wlan=WlanInfo.of(system.wlan()),
+            throttled=Throttled.of(system.throttled()),
         )
 
     return await asyncio.to_thread(info)

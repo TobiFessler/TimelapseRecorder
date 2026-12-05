@@ -23,7 +23,7 @@ from zeitmaschine.core.scenes.format import (
     STATUS_REWRITE_S,
     capture_interval,
 )
-from zeitmaschine.web.system import System
+from zeitmaschine.web.system import System, Throttled
 
 logger = logging.getLogger(__name__)
 
@@ -78,19 +78,6 @@ class DiskStatus(BaseModel):
         description="Days of recording left at the live scene's rate; null"
         " without a live scene, with fewer than 2 frames or with empty frames"
     )
-
-
-class Throttled(BaseModel):
-    """The Pi's `vcgencmd get_throttled` flags: now, and since boot."""
-
-    under_voltage: bool
-    freq_capped: bool
-    throttled: bool
-    soft_temp_limit: bool
-    under_voltage_occurred: bool
-    freq_capped_occurred: bool
-    throttled_occurred: bool
-    soft_temp_limit_occurred: bool
 
 
 class SystemStatus(BaseModel):
@@ -155,7 +142,7 @@ def read_system(system: System) -> SystemStatus:
     bits = system.throttled()
     return SystemStatus(
         cpu_temperature_c=system.cpu_temperature_c(),
-        throttled=None if bits is None else _throttled(bits),
+        throttled=Throttled.of(bits),
         uptime_s=system.uptime_s(),
         version=system.version(),
     )
@@ -268,22 +255,6 @@ def _frame_sizes(scene: Scene) -> list[int]:
         except OSError:
             continue
     return sizes
-
-
-def _throttled(bits: int) -> Throttled:
-    def bit(n: int) -> bool:
-        return bool(bits >> n & 1)
-
-    return Throttled(
-        under_voltage=bit(0),
-        freq_capped=bit(1),
-        throttled=bit(2),
-        soft_temp_limit=bit(3),
-        under_voltage_occurred=bit(16),
-        freq_capped_occurred=bit(17),
-        throttled_occurred=bit(18),
-        soft_temp_limit_occurred=bit(19),
-    )
 
 
 def _typed(value: Any, kind: type) -> Any:
