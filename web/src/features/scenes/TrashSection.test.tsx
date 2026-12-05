@@ -40,7 +40,8 @@ const TRASH: Trash = {
 
 /**
  * The trash section over `trash`; the server answers every change with
- * OK and then lists `after`. Returns what it sends besides reading.
+ * OK and then lists `after`, as it does after `changeOnServer()`, a
+ * change made elsewhere. Returns what it sends besides reading.
  */
 function renderTrash(trash: Trash = TRASH, after: Trash = trash) {
   let changed = false;
@@ -72,7 +73,17 @@ function renderTrash(trash: Trash = TRASH, after: Trash = trash) {
     requests
       .filter(({ method }) => method !== "GET")
       .map((request) => request.clone().json());
-  return { user: userEvent.setup(), sent, reads, bodies, listChanged };
+  const changeOnServer = () => {
+    changed = true;
+  };
+  return {
+    user: userEvent.setup(),
+    sent,
+    reads,
+    bodies,
+    listChanged,
+    changeOnServer,
+  };
 }
 
 /** Opens the section; returns it. */
@@ -202,6 +213,32 @@ describe("trash", () => {
     expect(sent()).toEqual(["DELETE /api/trash"]);
     expect(await bodies()[0]).toEqual({ ids: ["garten", "test"] });
     await waitFor(() => expect(screen.queryByText("Papierkorb")).toBeNull());
+  });
+
+  it("empties only the scenes the dialog named, though the list grows", async () => {
+    const third = trashed({ id: "neu", title: "Neu", size_bytes: 1_000 });
+    const { user, sent, bodies, listChanged, changeOnServer } = renderTrash(
+      TRASH,
+      {
+        scenes: [...TRASH.scenes, third],
+        size_bytes: TRASH.size_bytes + 1_000,
+      },
+    );
+    await open(user);
+    await user.click(screen.getByRole("button", { name: "Papierkorb leeren" }));
+    // Meanwhile another phone deletes a scene.
+    changeOnServer();
+    listChanged("a/b");
+    await waitFor(() => expect(screen.getByText("Neu")).not.toBeNull());
+
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("Alle 2 Szenen");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Endgültig löschen" }),
+    );
+
+    await waitFor(() => expect(sent()).toContain("DELETE /api/trash"));
+    expect(await bodies().at(-1)).toEqual({ ids: ["garten", "test"] });
   });
 
   it("offers emptying only for more than one scene", async () => {

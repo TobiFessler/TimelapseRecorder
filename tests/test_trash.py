@@ -148,14 +148,51 @@ def test_the_first_scene_comes_back_right_after_the_live_one(data_dir):
     assert ids(data_dir) == ["live", "a", "c", "b"]
 
 
-def test_without_its_neighbour_a_scene_comes_back_at_its_old_order(data_dir):
-    trash_scene(data_dir, "b")  # after a
+def test_without_its_neighbour_a_scene_follows_the_next_one_above(data_dir):
+    trash_scene(data_dir, "b")  # after a, then the live scene
     trash_scene(data_dir, "a")
     purge_scene(data_dir, "a")
-    set_scene_order(data_dir, ["c", "live"])  # c 1, live 2
-    restore_scene(data_dir, "b")  # order 2: c stays, the live scene moves
-    assert ids(data_dir) == ["live", "c", "b"]
-    assert read_scene_meta(data_dir / SCENES_DIR / "b" / SCENE_FILE).order == 2
+    set_scene_order(data_dir, ["live", "c"])
+    restore_scene(data_dir, "b")
+    assert ids(data_dir) == ["live", "b", "c"]
+
+
+def test_with_none_above_it_listed_a_scene_comes_back_first(data_dir):
+    trash_scene(data_dir, "a")  # after the live scene
+    stop_live(data_dir)
+    trash_scene(data_dir, "live")
+    purge_scene(data_dir, "live")
+    restore_scene(data_dir, "a")
+    assert ids(data_dir) == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize("first", ["older", "newer"])
+def test_neighbours_deleted_in_a_row_come_back_in_order(data_dir, first):
+    trash_scene(data_dir, "a")
+    trash_scene(data_dir, "b")
+    for slug in ("a", "b") if first == "older" else ("b", "a"):
+        restore_scene(data_dir, slug)
+    assert ids(data_dir) == ["live", "a", "b", "c"]
+
+
+@pytest.mark.parametrize("first", ["older", "newer"])
+def test_neighbours_deleted_upwards_come_back_in_order(data_dir, first):
+    trash_scene(data_dir, "b")
+    trash_scene(data_dir, "a")
+    for slug in ("b", "a") if first == "older" else ("a", "b"):
+        restore_scene(data_dir, slug)
+    assert ids(data_dir) == ["live", "a", "b", "c"]
+
+
+@pytest.mark.parametrize("order", ["abc", "cba", "bac", "acb"])
+def test_all_deleted_come_back_in_order_however_restored(data_dir, order):
+    stop_live(data_dir)
+    trash_scene(data_dir, "live")
+    for slug in "abc":
+        trash_scene(data_dir, slug)
+    for slug in order:
+        restore_scene(data_dir, slug)
+    assert ids(data_dir) == ["a", "b", "c"]
 
 
 def test_without_a_place_file_a_scene_comes_back_at_its_old_order(data_dir):
@@ -180,6 +217,29 @@ def test_restore_under_a_taken_id_picks_the_next_free_one(data_dir):
     assert (
         read_scene_meta(data_dir / SCENES_DIR / "a-2" / SCENE_FILE).title == "A"
     )
+
+
+def test_restore_brings_back_the_old_id_when_it_is_free(data_dir):
+    trash_scene(data_dir, "a")
+    make_scene(data_dir, "a", replace(META, title="Neues A"), [timed(0)])
+    assert trash_scene(data_dir, "a") == "a-2"
+    assert restore_scene(data_dir, "a-2") == "a"
+    assert (
+        read_scene_meta(data_dir / SCENES_DIR / "a" / SCENE_FILE).title
+        == "Neues A"
+    )
+
+
+def test_a_restore_that_fails_keeps_the_place(data_dir, monkeypatch):
+    trash_scene(data_dir, "b")
+
+    def refuse(source, target):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(trash.os, "rename", refuse)
+    with pytest.raises(OSError):
+        restore_scene(data_dir, "b")
+    assert (trash_dir(data_dir) / "b" / trash.PLACE_FILE).is_file()
 
 
 def test_trashing_an_id_the_trash_holds_keeps_both(data_dir):
@@ -262,6 +322,17 @@ def test_sweep_finishes_a_purge_cut_short(data_dir):
     trash.sweep(data_dir)
     assert os.listdir(trash_dir(data_dir)) == []
     trash.sweep(data_dir / "nowhere")  # no trash: nothing to do
+
+
+def test_sweep_logs_a_trash_it_cannot_read(data_dir, monkeypatch, caplog):
+    trash_scene(data_dir, "a")
+
+    def refuse(path):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(trash.os, "scandir", refuse)
+    trash.sweep(data_dir)
+    assert "trash not swept" in caplog.text
 
 
 def test_describe_counts_frames_and_bytes(data_dir):
@@ -389,5 +460,23 @@ def test_a_live_folder_unreadable_for_one_tick_is_not_taken_up_again(
     monkeypatch.setattr(recorder, "_inode", lambda folder: None)
     rec.tick()
     monkeypatch.undo()
+    rec.tick()
+    assert not taken
+
+
+def test_a_live_folder_unreadable_at_its_take_up_is_not_taken_up_again(
+    data_dir, monkeypatch
+):
+    rec = Recorder(data_dir, FakeCamera())
+    monkeypatch.setattr(recorder, "_inode", lambda folder: None)
+    rec.tick()
+    monkeypatch.undo()
+    taken = []
+    real_take_up = rec._take_up  # pylint: disable=protected-access
+    monkeypatch.setattr(
+        rec,
+        "_take_up",
+        lambda scene: taken.append(scene) or real_take_up(scene),
+    )
     rec.tick()
     assert not taken

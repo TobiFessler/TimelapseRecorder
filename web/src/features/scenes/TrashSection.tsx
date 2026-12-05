@@ -187,17 +187,19 @@ function TrashedScene({ scene }: { scene: TrashedSceneSummary }) {
 }
 
 /**
- * Removes the scenes listed, and only those: one deleted meanwhile on
- * another phone was not in the confirmation.
+ * Removes the scenes listed when the dialog opened, and only those: one
+ * deleted meanwhile on another phone was not in the confirmation, though
+ * the list behind the dialog shows it.
  */
 function EmptyTrash({ ids, sizeBytes }: { ids: string[]; sizeBytes: number }) {
   const [empty, emptying] = useEmptyTrashMutation();
-  const count = ids.length;
+  const [asked, setAsked] = useState({ ids, sizeBytes });
+  const count = asked.ids.length;
 
   async function confirm() {
     if (emptying.isLoading) return;
     try {
-      await empty({ trashIds: { ids } }).unwrap();
+      await empty({ trashIds: { ids: asked.ids } }).unwrap();
       toast.success("Der Papierkorb ist leer.");
     } catch (error) {
       toast.error(failureText(error));
@@ -210,7 +212,8 @@ function EmptyTrash({ ids, sizeBytes }: { ids: string[]; sizeBytes: number }) {
       disabled={emptying.isLoading}
       wide
       title="Papierkorb leeren?"
-      text={`Alle ${count} Szenen im Papierkorb werden endgültig von der SD-Karte gelöscht. Das gibt ${formatBytes(sizeBytes)} frei und lässt sich nicht rückgängig machen.`}
+      text={`Alle ${count} Szenen im Papierkorb werden endgültig von der SD-Karte gelöscht. Das gibt ${formatBytes(asked.sizeBytes)} frei und lässt sich nicht rückgängig machen.`}
+      onOpen={() => setAsked({ ids, sizeBytes })}
       onConfirm={confirm}
     />
   );
@@ -224,6 +227,7 @@ function Confirm({
   wide = false,
   title,
   text,
+  onOpen,
   onConfirm,
 }: {
   trigger: string;
@@ -233,11 +237,19 @@ function Confirm({
   wide?: boolean;
   title: string;
   text: ReactNode;
+  /** Called as the dialog opens, before it shows. */
+  onOpen?: () => void;
   onConfirm: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next) onOpen?.();
+        setOpen(next);
+      }}
+    >
       <AlertDialogTrigger asChild>
         <Button
           type="button"

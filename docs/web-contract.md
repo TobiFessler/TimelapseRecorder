@@ -105,7 +105,8 @@ deleted scene is one that vanished, a restored one is new.
   `deleted_at` and `thumb_index`; a trashed scene is read in full once,
   then only when its folder changes.
 - `POST /api/trash/{id}/restore`: back among the scenes; answers its id
-  there, which is new if a scene took the old one meanwhile.
+  there: the one it had before the delete, or a new one if a scene took
+  that meanwhile.
 - `DELETE /api/trash/{id}`: purge, answered once the files are gone;
   `DELETE /api/trash` with `{"ids": […]}`: purge those, the ones the
   phone showed when it asked; others stay.
