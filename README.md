@@ -82,7 +82,7 @@ address, recorder and camera. Below is the menu:
 | Entry | What it does |
 | --- | --- |
 | Kamera ausrichten | camera image full screen, refreshed about once a second |
-| WLAN | network name, address, QR code to the web interface; on the hotspot also password and a QR code to join, and whether it came on by itself at boot |
+| WLAN & Weboberfläche | network name, address, QR code to the web interface; on the hotspot also password and a QR code to join, and whether it came on by itself at boot |
 | Hotspot einschalten / ausschalten | turns the Pi's own Wi-Fi „Zeitmaschine“ on or off; the entry says which |
 | Hotspot-WLAN-Passwort neu | new hotspot password |
 | Tastentest | shows every button pressed |
@@ -97,7 +97,7 @@ Actions ask first; „Abbrechen“ (cancel) is preselected.
 
 Open `http://<host name>.local/` in the phone's browser, e.g.
 `http://zeitmaschine.local/`: the same link on the hotspot and on any
-other Wi-Fi. The service mode shows it under „WLAN“, as text and as the
+other Wi-Fi. The service mode shows it under „WLAN & Weboberfläche“, as text and as the
 QR code „Webinterface öffnen“, with the IP address below for a phone that
 cannot resolve the name.
 
