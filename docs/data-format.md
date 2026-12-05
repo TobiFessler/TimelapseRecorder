@@ -15,7 +15,7 @@ text, append-only where it grows, and tolerant of a half-written last line.
   recorder-status.json      what the recorder does now
   preview-request           touched to ask the recorder for a preview
   preview.jpg               the latest preview frame
-  player.json               title card, overlay and service ring of the player
+  player.json               the player's settings from the phone
   update-status.json        zm update's state, for the service screen
   update-shown              which update outcome the service mode opened for
   scenes/
@@ -337,7 +337,14 @@ seconds the title card shows before a scene plays (S6), 0 to 10, 0 for no
 card, `null` to hold it until a time button is pressed (in attract mode
 it then shows for `[params] vorschau_dauer`); `overlay`, one key per overlay element (O10), each `"always"`,
 `"on_press"` or `"never"`; `service_ring`, `true` or `false`, whether
-holding |◀ and ▶| shows the ring until the service mode opens (E6):
+holding |◀ and ▶| shows the ring until the service mode opens (E6);
+`rotation`, the clockwise degrees (0, 90, 180 or 270) the picture is
+turned onto the screen, for a screen mounted turned; `frame_rotation`,
+the clockwise degrees the camera's frames are turned upright, for a
+camera mounted turned. The frames stay as recorded: the player turns
+them when it shows them, the web service turns the camera preview and
+the scene thumbnails alike (`turn=` on both URLs), so all three agree.
+The player takes up both within about 2 s, without a restart:
 
 ```json
 {
@@ -350,17 +357,24 @@ holding |◀ and ▶| shows the ring until the service mode opens (E6):
     "hours": "on_press",
     "minutes": "on_press"
   },
-  "service_ring": true
+  "service_ring": true,
+  "rotation": 0,
+  "frame_rotation": 0
 }
 ```
 
 A missing key takes its default, as does the whole file when it is
-missing: `preview_s` then follows `[params] vorschau_dauer` and
-`progress_bar` follows `[display] progress_bar` of `config.toml`.
-Minutes never show more than hours: a higher `minutes` counts as `hours`.
-A file that is no JSON object, or holds an unknown key or a bad value,
-counts as missing; the player logs it once. Replaced atomically (temp
-file, fsync, rename); deleted to go back to the defaults.
+missing: `preview_s` then follows `[params] vorschau_dauer`,
+`progress_bar` follows `[display] progress_bar`, and `rotation` and
+`frame_rotation` follow `[display] rotation` and `frame_rotation` of
+`config.toml`. Once the phone saved them, the file's values count, not
+`config.toml`'s. Minutes never show more than hours: a higher `minutes`
+counts as `hours`. A file that is no JSON object, or holds an unknown key
+or a bad value, counts as missing; the player logs it once. Replaced
+atomically (temp file, fsync, rename). „Auf Standard zurücksetzen“ goes
+back to the defaults but keeps `rotation` and `frame_rotation`, which
+describe how the device is built: the file then holds only those two, or
+is deleted if it held neither.
 
 ## `update-status.json`
 

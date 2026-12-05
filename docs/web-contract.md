@@ -90,7 +90,16 @@ process. Through the safe scene-meta writers in `core/scenes/edit.py` (each unde
 - `new_scene()`: a new live scene (L1), ending the recording as
   `stop_live` does.
 
-The player picks the changes up on its catalog refresh. `hidden` and the
+The player picks the changes up on its catalog refresh.
+
+Its settings, `PUT`/`DELETE /api/player`, go to `player.json`, which the
+player rereads every 2 s (docs/data-format.md): title card, overlay,
+service ring, and `rotation` (screen) and `frame_rotation` (camera
+picture), which it applies live, without a restart. The web side shows
+frames as the player does: the phone passes `frame_rotation` as `turn=`
+to `GET /api/scenes/{id}/frames/{index}/thumb` and
+`GET /api/camera/preview.jpg`, which turn the picture clockwise; the
+frames on disk stay as recorded. `DELETE` keeps both rotations. `hidden` and the
 writers come from zm/5-web step 5.1 (666769e); zm/5-service carries them by
 cherry-pick, then a776b41, in that order.
 

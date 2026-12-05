@@ -109,7 +109,9 @@ after 18–60 s, for that boot only
 ([operations.md](docs/operations.md#wi-fi-and-hotspot)).
 
 There you can start, pause and stop the recording, sort and name scenes,
-aim the camera, set the overlay, and reboot or shut down the Pi.
+aim the camera and turn its picture upright, turn the picture on a screen
+mounted upright or upside down, set the overlay, and reboot or shut down
+the Pi.
 
 **No login:** anyone on the same Wi-Fi can control everything. On the
 hotspot, only the Wi-Fi password protects it.
