@@ -165,6 +165,35 @@ switching. An SSH connection over Wi-Fi drops when switching, but the
 switch still finishes. On the hotspot, continue with
 `ssh xstage@10.42.0.1`, with the laptop on the Wi-Fi „Zeitmaschine“.
 
+**A new Wi-Fi from the phone:** on the web interface's System page,
+„WLAN wechseln“ joins the Zeitmaschine to a Wi-Fi it does not know yet,
+without keyboard or SSH. The usual way: join the hotspot by the QR code,
+open the web interface, type the Wi-Fi's name (or tap it, if it is
+listed) and password, „Verbinden“. A dialog says what comes next, since
+the page loses its connection with the switch:
+
+1. A few seconds later the hotspot goes down, and the Pi tries the new
+   Wi-Fi for up to 45 s.
+2. Joined: the Pi stays in it, also after a reboot (client mode). Put the
+   phone into the same Wi-Fi and open `http://<host name>.local/`.
+3. Not joined (wrong password, the Wi-Fi not in range, no answer): the
+   new profile is deleted and the hotspot is back after about a minute.
+   The mode at boot stays as it was before: a hotspot that came up by
+   itself at boot stays one for this boot only. Join it again; the System
+   page says why it failed, and so does the service mode as „Letzte
+   Aktion“. Should the hotspot not come up after three tries, it becomes
+   the mode at boot, so NetworkManager keeps trying and a reboot brings
+   it.
+
+The list of networks is only NetworkManager's last scan: while the
+hotspot runs the Pi hardly scans, so it is often empty or old. Typing the
+name always works. A password has 8 to 63 characters without umlauts;
+empty means an open Wi-Fi. Wi-Fis that need more than a password (a
+sign-in page, WPA3 only, enterprise logins) and hidden Wi-Fis are not
+supported. Joining the
+same Wi-Fi again, e.g. with a new password, replaces the profile of the
+earlier join.
+
 **Hotspot by itself at boot:** a Pi that boots in client mode where it
 cannot join a known Wi-Fi opens the hotspot by itself, so nobody arrives
 at a festival with a Zeitmaschine they cannot reach. Times count from
@@ -254,8 +283,19 @@ the player may start exactly these three (polkit rule). The profile's
 `zeitmaschine-wlan boot` once per boot without holding up the player,
 starts the hotspot without touching `autoconnect`, and writes the reason
 to `/run/zeitmaschine/wlan-auto` (`no-network` or `not-connected`;
-`/run` is empty after every reboot). If a switch fails, the reason is in
-`./zm logs -n 30`, the boot fallback's included.
+`/run` is empty after every reboot). „WLAN wechseln“ is the service
+`zeitmaschine-wlan-join`, which the web interface may start (polkit
+rule): the web service writes name and password into
+`/run/zeitmaschine-web/wlan-join`, a file only its user may read in its
+own folder; `zeitmaschine-wlan join` takes it, deletes it and writes the
+profile `zeitmaschine-join-<name in hex>-<uuid>.nmconnection`. Name and
+password are never on a command line or in a log. The outcome is in
+`/run/zeitmaschine/wlan-join` (`joining`, `connected` or `failed`, the
+reason, the name). Hotspot and Wi-Fi run one after the other, not at the
+same time: the Pi's Wi-Fi chip (brcmfmac) can be an access point and a
+client at once only on one channel, and that is known to be fragile with
+NetworkManager. If a switch fails, the reason is in `./zm logs -n 30`,
+the boot fallback's and the join's included.
 
 ## Web interface
 

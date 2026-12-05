@@ -51,9 +51,14 @@ warns, unless LC_ALL=C. The verb in state["nm_timeout"] switches but tells
 of a timeout, as nmcli --wait does when NetworkManager is slow; with
 state["up_kills_caller"] an up kills its caller, as a power cut would. A
 load fails with "nmcli load" in state["broken"], or when the next of
-state["load_refusals"] is true. A started zeitmaschine-wlan@ unit runs its
-ExecStart under the fake root, its output going to journal.log next to
-$ZM_FAKE_LOG.
+state["load_refusals"] is true. A loaded zeitmaschine-join-* profile goes
+to state["join_profiles"], its UUID to its file; up joins it ("joined") as
+state["join_outcome"] says: "joins", or fails with "wrong-password",
+"not-found" or "timeout" as nmcli says these, leaving wlan0 disconnected.
+delete forgets the profile and its file; modify turns its autoconnect
+on, as NetworkManager rewrites the file. A started zeitmaschine-wlan@
+unit, or zeitmaschine-wlan-join, runs its ExecStart under the fake root,
+its output going to journal.log next to $ZM_FAKE_LOG.
 """
 
 import hashlib
@@ -71,6 +76,21 @@ _PLAYER = "zeitmaschine-player.service"
 _WEB = "zeitmaschine-web.service"
 _WEB_ANSWERS = {"answers": {"ok": True}, "not-ok": {"ok": False}}
 _FAKES = Path(__file__)
+_JOIN_UNIT = "zeitmaschine-wlan-join.service"
+# What nmcli connection up says when the join fails, and its exit code.
+_JOIN_FAILURES = {
+    "wrong-password": (
+        "Error: Connection activation failed: Secrets were required, but"
+        " not provided.",
+        4,
+    ),
+    "not-found": (
+        "Error: Connection activation failed: The Wi-Fi network could not"
+        " be found.",
+        4,
+    ),
+    "timeout": ("Error: Timeout expired (45 seconds)", 3),
+}
 CLIENT_UUID = "0b3e5d1c-1111-4222-8333-944455556666"
 CLIENT_SSID = "Atelier"
 
@@ -270,7 +290,7 @@ def _systemctl(state, args):
 
 
 def _start(state, unit):
-    if unit.startswith("zeitmaschine-wlan@"):
+    if unit.startswith("zeitmaschine-wlan@") or unit == _JOIN_UNIT:
         return _run_oneshot(state, unit)
     if unit in state["start_fails"]:
         print(f"Job for {unit} failed.", file=sys.stderr)
@@ -287,8 +307,9 @@ def _run_oneshot(state, unit):
     """The installed template unit's ExecStart for this instance; the
     state goes to the file and back, as the command changes it too."""
     root = os.environ["ZM_ROOT"]
-    name, instance = unit.removesuffix(".service").split("@")
-    text = Path(root, f"etc/systemd/system/{name}@.service").read_text(
+    name, _, instance = unit.removesuffix(".service").partition("@")
+    template = f"{name}@.service" if instance else unit
+    text = Path(root, "etc/systemd/system", template).read_text(
         encoding="utf-8"
     )
     line = next(
@@ -324,7 +345,11 @@ def _nmcli(state, args):
         return 8
     profile = _profile(state)
     wlan = state["wlan"]
-    active = {"hotspot": profile.get("uuid"), "none": ""}.get(wlan, CLIENT_UUID)
+    active = {
+        "hotspot": profile.get("uuid"),
+        "none": "",
+        "joined": state["joined"],
+    }.get(wlan, CLIENT_UUID)
     if args[0] == "--wait":
         args = args[2:]
     listing = _listing(state, args, profile)
@@ -333,13 +358,13 @@ def _nmcli(state, args):
     elif args[-2:] == ["radio", "wifi"]:  # [-t] radio wifi
         return _radio(state)
     elif args[:2] == ["connection", "load"]:
-        refusals = state["load_refusals"]
-        refused = refusals.pop(0) if refusals else False
-        if refused or "nmcli load" in state["broken"]:
-            print(f"Error: failed to load {args[2]}.", file=sys.stderr)
-            return 1
-        state["nm_profile"] = Path(args[2]).read_text(encoding="utf-8")
-    elif args[:2] in (["connection", "up"], ["connection", "down"]):
+        return _load(state, Path(args[2]))
+    elif args[0] == "connection" and args[1] in (
+        "up",
+        "down",
+        "delete",
+        "modify",
+    ):
         return _switch(state, args[1], args[3], profile)
     elif args[-1] == "--active":  # -t -f UUID connection show --active
         print(active)
@@ -357,6 +382,52 @@ def _nmcli(state, args):
             ("ja" if yes else "nein") if _german() else ("yes" if yes else "no")
         )
     return 0
+
+
+def _load(state, path):
+    """nmcli connection load PATH: the hotspot's or one of join's."""
+    refusals = state["load_refusals"]
+    refused = refusals.pop(0) if refusals else False
+    if refused or "nmcli load" in state["broken"]:
+        print(f"Error: failed to load {path}.", file=sys.stderr)
+        return 1
+    text = path.read_text(encoding="utf-8")
+    if path.name.startswith("zeitmaschine-join-"):
+        uuid = next(
+            line.removeprefix("uuid=")
+            for line in text.splitlines()
+            if line.startswith("uuid=")
+        )
+        state["join_profiles"][uuid] = str(path)
+    else:
+        state["nm_profile"] = text
+    return 0
+
+
+def _join_verb(state, verb, uuid):
+    """nmcli connection up|delete|modify uuid UUID of one of join's
+    profiles."""
+    if verb == "modify":  # modify uuid UUID connection.autoconnect yes
+        path = Path(state["join_profiles"][uuid])
+        text = path.read_text(encoding="utf-8")
+        path.write_text(
+            text.replace("autoconnect=false", "autoconnect=true"),
+            encoding="utf-8",
+        )
+        return 0
+    if verb == "delete":
+        Path(state["join_profiles"].pop(uuid)).unlink(missing_ok=True)
+        if state["joined"] == uuid:
+            state["wlan"], state["joined"] = "none", ""
+        return 0
+    outcome = state["join_outcome"]
+    if outcome == "joins":
+        state["wlan"], state["joined"] = "joined", uuid
+        return 0
+    state["wlan"] = "none"
+    message, code = _JOIN_FAILURES[outcome]
+    print(message, file=sys.stderr)
+    return code
 
 
 def _listing(state, args, profile):
@@ -383,12 +454,17 @@ def _device(wlan, active):
         + {
             "hotspot": "100 (connected)",
             "client": "100 (connected)",
+            "joined": "100 (connected)",
             "joining": "60 (connecting (need authentication))",
             "none": "30 (disconnected)",
         }[wlan]
     )
     print(f"GENERAL.CON-UUID:{active}")
-    address = {"hotspot": "10.42.0.1/24", "client": "192.168.1.20/24"}
+    address = {
+        "hotspot": "10.42.0.1/24",
+        "client": "192.168.1.20/24",
+        "joined": "192.168.7.30/24",
+    }
     if wlan in address:
         print(f"IP4.ADDRESS[1]:{address[wlan]}")
 
@@ -418,8 +494,12 @@ def _german():
     return locale.startswith("de")
 
 
+# pylint: disable-next=too-many-return-statements
 def _switch(state, verb, uuid, profile):
-    """nmcli connection up|down uuid UUID, as nmcli(1) and its errors."""
+    """nmcli connection up|down|delete|modify uuid UUID, as nmcli(1) and
+    its errors."""
+    if uuid in state["join_profiles"]:
+        return _join_verb(state, verb, uuid)
     if uuid != profile.get("uuid"):
         print(f"Error: unknown connection '{uuid}'.", file=sys.stderr)
         return 10

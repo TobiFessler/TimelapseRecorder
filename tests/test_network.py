@@ -1,7 +1,9 @@
 """The player's side of the WLAN (step 5.4): E8 through nmcli and units."""
 
 import logging
+import os
 import subprocess
+import time
 
 import pytest
 
@@ -9,8 +11,12 @@ from zeitmaschine.pi import network, system
 from zeitmaschine.pi.network import (
     HOTSPOT_UUID,
     Fallback,
+    JoinOutcome,
+    JoinReason,
+    JoinState,
     NetworkMode,
     NetworkState,
+    VisibleNetwork,
 )
 
 CLIENT_UUID = "0b3e5d1c-1111-4222-8333-944455556666"
@@ -433,3 +439,211 @@ def test_e8_the_local_name_reads_the_host_name(monkeypatch):
     monkeypatch.setattr(network.socket, "gethostname", lambda: "zm-pi4")
 
     assert network.local_name() == "zm-pi4.local"
+
+
+# --- E8: joining a new WLAN from the web interface ----------------------
+
+
+@pytest.mark.parametrize(
+    "ssid, problem",
+    [
+        ("Atelier", False),
+        ("x" * 32, False),
+        # 16 umlauts are 32 bytes in UTF-8, 17 are 34.
+        ("Ä" * 16, False),
+        ("Ä" * 17, True),
+        ("x" * 33, True),
+        ("", True),
+        ("Atel\nier", True),
+        ("Atel\x7fier", True),
+    ],
+)
+def test_e8_a_wlan_name_is_1_to_32_bytes_without_control_characters(
+    ssid, problem
+):
+    assert (network.ssid_problem(ssid) is not None) == problem
+
+
+@pytest.mark.parametrize(
+    "password, problem",
+    [
+        ("", False),  # an open network
+        ("12345678", False),
+        (r" ~!\;#=x ", False),
+        ("p" * 63, False),
+        ("1234567", True),
+        ("p" * 64, True),
+        ("geheimär", True),
+        ("geheim\t42", True),
+    ],
+)
+def test_e8_a_wlan_password_is_none_or_8_to_63_printable_ascii(
+    password, problem
+):
+    assert (network.password_problem(password) is not None) == problem
+
+
+def write_result(path, text, age_s=0.0):
+    """join's outcome file, written age_s ago."""
+    path.write_text(text, encoding="utf-8")
+    at = time.time() - age_s
+    os.utime(path, (at, at))
+    return at
+
+
+@pytest.mark.parametrize(
+    "text, state, reason",
+    [
+        ("joining\n\nAtelier\n", JoinState.JOINING, None),
+        ("connected\n\nAtelier\n", JoinState.CONNECTED, None),
+        (
+            "failed\nwrong-password\nAtelier\n",
+            JoinState.FAILED,
+            JoinReason.WRONG_PASSWORD,
+        ),
+        (
+            "failed\nnot-found\nAtelier\n",
+            JoinState.FAILED,
+            JoinReason.NOT_FOUND,
+        ),
+        ("failed\ntimeout\nAtelier\n", JoinState.FAILED, JoinReason.TIMEOUT),
+        ("failed\ninvalid\nAtelier\n", JoinState.FAILED, JoinReason.INVALID),
+        ("failed\nbogus\nAtelier\n", JoinState.FAILED, JoinReason.FAILED),
+    ],
+)
+def test_e8_the_join_outcome_from_the_helpers_file(
+    tmp_path, text, state, reason
+):
+    path = tmp_path / "wlan-join"
+    at = write_result(path, text)
+
+    assert network.read_join(path) == JoinOutcome("Atelier", state, reason, at)
+
+
+def test_e8_a_join_joining_for_too_long_was_cut_off(tmp_path):
+    path = tmp_path / "wlan-join"
+    write_result(path, "joining\n\nAtelier\n", network.JOIN_STALE_S + 1)
+
+    outcome = network.read_join(path)
+
+    assert outcome.state is JoinState.FAILED
+    assert outcome.reason is JoinReason.FAILED
+
+
+@pytest.mark.parametrize("text", ["", "joining\n", "bogus\n\nAtelier\n"])
+def test_e8_no_or_a_broken_outcome_file_is_no_join(tmp_path, text):
+    path = tmp_path / "wlan-join"
+    if text:
+        path.write_text(text)
+
+    assert network.read_join(path) is None
+
+
+def claimed_by_the_unit(request, taken):
+    """A start_unit that takes the request as the helper does."""
+
+    def start(unit):
+        taken.append(
+            (unit, request.read_text(), request.stat().st_mode & 0o777)
+        )
+        request.unlink()
+        return True
+
+    return start
+
+
+def test_e8_the_request_reaches_the_unit_only_for_this_user(tmp_path):
+    request = tmp_path / "wlan-join"
+    taken = []
+
+    assert network.request_join(
+        "Café",
+        "geheim 42",
+        claimed_by_the_unit(request, taken),
+        request=request,
+    )
+
+    assert taken == [
+        ("zeitmaschine-wlan-join.service", "Café\ngeheim 42\n", 0o600)
+    ]
+
+
+def test_e8_a_request_never_writes_through_a_link(tmp_path):
+    request = tmp_path / "wlan-join"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.write_text("keep\n")
+    request.symlink_to(elsewhere)
+    taken = []
+
+    assert network.request_join(
+        "Atelier", "", claimed_by_the_unit(request, taken), request=request
+    )
+
+    assert elsewhere.read_text() == "keep\n"
+    assert taken[0][1] == "Atelier\n\n"
+
+
+def test_e8_a_request_the_unit_does_not_start_for_is_deleted(tmp_path):
+    request = tmp_path / "wlan-join"
+
+    assert not network.request_join(
+        "Atelier", "geheim 42", lambda unit: False, request=request
+    )
+
+    assert not request.exists()
+
+
+def test_e8_a_request_the_unit_does_not_take_is_deleted(tmp_path, caplog):
+    request = tmp_path / "wlan-join"
+
+    started = network.request_join(
+        "Atelier",
+        "geheim 42",
+        lambda unit: True,
+        request=request,
+        claim_s=0.05,
+        poll_s=0.01,
+    )
+
+    assert not started
+    assert not request.exists()
+    assert "did not take the request" in caplog.text
+    assert "geheim" not in caplog.text
+
+
+def test_e8_a_request_in_a_missing_folder_fails_without_raising(tmp_path):
+    request = tmp_path / "gone" / "wlan-join"
+
+    assert not network.request_join(
+        "Atelier", "geheim 42", lambda unit: True, request=request
+    )
+
+
+def test_e8_the_networks_in_range_strongest_first_each_once(monkeypatch):
+    asked = []
+    listing = (
+        "54:WPA2:Atelier\n"
+        "81:WPA1 WPA2:Nachbarn: 2. OG\n"
+        "70:WPA2:Atelier\n"
+        "40::Bahnhof\n"
+        "30:WPA2:\n"  # a hidden network
+        "--:--:Fern\n"
+    )
+    monkeypatch.setattr(
+        network, "_nmcli", lambda *args: asked.append(args) or listing
+    )
+
+    assert network.visible_networks() == [
+        VisibleNetwork("Nachbarn: 2. OG", 81, True),
+        VisibleNetwork("Atelier", 70, True),
+        VisibleNetwork("Bahnhof", 40, False),
+        VisibleNetwork("Fern", None, False),
+    ]
+    # Never a new scan: the user may not, and it would take seconds.
+    assert asked[0][-2:] == ("--rescan", "no")
+
+
+def test_e8_no_networks_where_nmcli_fails(monkeypatch):
+    monkeypatch.setattr(network, "_nmcli", lambda *args: None)
+
+    assert network.visible_networks() == []

@@ -47,7 +47,13 @@ from zeitmaschine.core.scenes.format import (
     write_scene_meta,
 )
 from zeitmaschine.pi import system
-from zeitmaschine.pi.network import NetworkMode, NetworkState
+from zeitmaschine.pi.network import (
+    JoinOutcome,
+    JoinReason,
+    JoinState,
+    NetworkMode,
+    NetworkState,
+)
 from zeitmaschine.pi.system import Actions
 from zeitmaschine.player import app
 from zeitmaschine.player.app import Player
@@ -872,6 +878,40 @@ def test_an_update_an_hour_ago_is_no_longer_shown(
     player = make_player(ScriptedSource(open_service_script()))
 
     assert last_action(service_lines(player)) is None
+
+
+def test_e8_the_web_joins_outcome_shows_in_a_session_without_an_action(
+    make_player, fast_upkeep
+):  # pylint: disable=unused-argument
+    failed = JoinOutcome(
+        "Atelier", JoinState.FAILED, JoinReason.WRONG_PASSWORD, time.time()
+    )
+    player = make_player(
+        ScriptedSource(open_service_script()), join_outcome=lambda: failed
+    )
+
+    lines = service_lines(player, last_action)
+
+    assert last_action(lines) == (
+        "Letzte Aktion: WLAN „Atelier“: Passwort falsch, Hotspot wieder an"
+    )
+
+
+def test_e8_an_older_web_join_gives_way_to_a_newer_update(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument
+    done = {"state": "done", "commit": "bbbbbbb", "install": "no"}
+    write_update_status(data_dir, done, age_s=20.0)
+    joined = JoinOutcome(
+        "Atelier", JoinState.CONNECTED, None, time.time() - 60.0
+    )
+    player = make_player(
+        ScriptedSource(open_service_script()), join_outcome=lambda: joined
+    )
+
+    lines = service_lines(player, last_action)
+
+    assert last_action(lines) == "Letzte Aktion: Update: jetzt auf bbbbbbb"
 
 
 def test_another_action_of_this_session_comes_before_the_update(

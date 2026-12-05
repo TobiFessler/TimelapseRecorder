@@ -29,6 +29,7 @@ import { addressUrl } from "./address";
 import { PlayerCard } from "./PlayerCard";
 import { powerWarning } from "./power";
 import { wlanMode } from "./wlan";
+import { WlanCard } from "./WlanCard";
 
 // So „jetzt“ in the power warning follows the Pi.
 const SYSTEM_POLL_MS = 10_000;
@@ -51,10 +52,15 @@ export function SystemPage() {
           </p>
         )}
       </Appear>
-      <Appear index={2}>
+      {data && (
+        <Appear index={2}>
+          <WlanCard info={data} />
+        </Appear>
+      )}
+      <Appear index={3}>
         <PlayerCard />
       </Appear>
-      <Appear index={3}>
+      <Appear index={4}>
         <PowerCard />
       </Appear>
     </div>

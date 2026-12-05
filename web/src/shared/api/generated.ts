@@ -78,6 +78,19 @@ const injectedRtkApi = api.injectEndpoints({
     reboot: build.mutation<RebootApiResponse, RebootApiArg>({
       query: () => ({ url: `/api/system/reboot`, method: "POST" }),
     }),
+    listWlanNetworks: build.query<
+      ListWlanNetworksApiResponse,
+      ListWlanNetworksApiArg
+    >({
+      query: () => ({ url: `/api/system/wlan/networks` }),
+    }),
+    joinWlan: build.mutation<JoinWlanApiResponse, JoinWlanApiArg>({
+      query: (queryArg) => ({
+        url: `/api/system/wlan/join`,
+        method: "POST",
+        body: queryArg.wlanJoinRequest,
+      }),
+    }),
     getPlayer: build.query<GetPlayerApiResponse, GetPlayerApiArg>({
       query: () => ({ url: `/api/player` }),
     }),
@@ -143,6 +156,13 @@ export type ShutdownApiResponse = /** status 202 Successful Response */ any;
 export type ShutdownApiArg = void;
 export type RebootApiResponse = /** status 202 Successful Response */ any;
 export type RebootApiArg = void;
+export type ListWlanNetworksApiResponse =
+  /** status 200 Successful Response */ WlanNetworks;
+export type ListWlanNetworksApiArg = void;
+export type JoinWlanApiResponse = /** status 202 Successful Response */ any;
+export type JoinWlanApiArg = {
+  wlanJoinRequest: WlanJoinRequest;
+};
 export type GetPlayerApiResponse = /** status 200 Successful Response */ Player;
 export type GetPlayerApiArg = void;
 export type SetPlayerApiResponse = /** status 200 Successful Response */ Player;
@@ -293,6 +313,15 @@ export type ButtonPin = {
   /** True: read from config.txt on this machine; false: no line found there, gpio is the default */
   in_config: boolean;
 };
+export type WlanJoin = {
+  /** The network asked for */
+  ssid: string;
+  /** joining while the Pi tries it, the hotspot down; failed: not joined, the hotspot is back */
+  state: "joining" | "connected" | "failed";
+  /** Why it failed; null unless it did */
+  reason:
+    ("wrong_password" | "not_found" | "timeout" | "invalid" | "failed") | null;
+};
 export type WlanInfo = {
   /** unknown when NetworkManager cannot be asked */
   mode: "hotspot" | "client" | "unknown";
@@ -300,6 +329,8 @@ export type WlanInfo = {
   ssid: string | null;
   /** Set while a hotspot runs that came up by itself at boot, the stored mode being client: no known network in range (no_network), or one in range but not joined within 60 s (not_connected). For this boot only; null otherwise */
   automatic: ("no_network" | "not_connected") | null;
+  /** The last join of a new WLAN this boot; null for none */
+  join: WlanJoin | null;
 };
 export type SystemInfo = {
   /** Package version and git commit */
@@ -316,6 +347,20 @@ export type SystemInfo = {
   wlan: WlanInfo;
   /** The Pi firmware's under-voltage and throttling flags, now and since boot; null where vcgencmd is missing or unreadable (not a Pi) */
   throttled: Throttled | null;
+};
+export type WlanNetwork = {
+  ssid: string;
+  /** In percent; null if unknown */
+  signal: number | null;
+  /** Whether it asks for a password */
+  secure: boolean;
+};
+export type WlanNetworks = {
+  networks: WlanNetwork[];
+};
+export type WlanJoinRequest = {
+  ssid: string;
+  password: string;
 };
 export type Visibility = "always" | "on_press" | "never";
 export type Overlay = {
@@ -360,6 +405,8 @@ export const {
   useGetSystemQuery,
   useShutdownMutation,
   useRebootMutation,
+  useListWlanNetworksQuery,
+  useJoinWlanMutation,
   useGetPlayerQuery,
   useSetPlayerMutation,
   useResetPlayerMutation,

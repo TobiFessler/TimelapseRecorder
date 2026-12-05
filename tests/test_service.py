@@ -15,7 +15,14 @@ from zeitmaschine.core.scenes.format import (
     SceneMeta,
     write_scene_meta,
 )
-from zeitmaschine.pi.network import Fallback, NetworkMode, NetworkState
+from zeitmaschine.pi.network import (
+    Fallback,
+    JoinOutcome,
+    JoinReason,
+    JoinState,
+    NetworkMode,
+    NetworkState,
+)
 from zeitmaschine.pi.power import Throttled
 from zeitmaschine.player.service import (
     POWER_STATUS,
@@ -26,6 +33,7 @@ from zeitmaschine.player.service import (
     UpdateStatus,
     aim_text,
     clock_line,
+    join_line,
     live_title,
     network_line,
     page_status,
@@ -817,3 +825,31 @@ def test_e6_throttling_now_without_under_voltage_is_a_plain_line(bits):
 )
 def test_e6_no_power_line_when_nothing_is_set_or_known(flags):
     assert power_line(flags) is None
+
+
+@pytest.mark.parametrize(
+    "join, line",
+    [
+        (None, ""),
+        (
+            JoinOutcome("Atelier", JoinState.JOINING, None, 0.0),
+            "Wechsel ins WLAN „Atelier“ läuft …",
+        ),
+        (
+            JoinOutcome("Atelier", JoinState.CONNECTED, None, 0.0),
+            "WLAN „Atelier“ verbunden",
+        ),
+        (
+            JoinOutcome(
+                "Atelier", JoinState.FAILED, JoinReason.WRONG_PASSWORD, 0.0
+            ),
+            "WLAN „Atelier“: Passwort falsch, Hotspot wieder an",
+        ),
+        (
+            JoinOutcome("", JoinState.FAILED, JoinReason.INVALID, 0.0),
+            "WLAN: ungültiger Name oder ungültiges Passwort, Hotspot wieder an",
+        ),
+    ],
+)
+def test_e8_the_last_action_line_tells_how_the_web_join_went(join, line):
+    assert join_line(join) == line

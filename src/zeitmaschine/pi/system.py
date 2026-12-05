@@ -13,7 +13,13 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from zeitmaschine.pi.network import NetworkState, Wlan, network_address
+from zeitmaschine.pi.network import (
+    JoinOutcome,
+    NetworkState,
+    Wlan,
+    network_address,
+    read_join,
+)
 from zeitmaschine.pi.power import read_throttled
 
 logger = logging.getLogger(__name__)
@@ -40,8 +46,10 @@ class Actions:  # pylint: disable=too-many-instance-attributes
     while the service mode is open or opening, and never raises: what it
     cannot read is None or NetworkMode.UNKNOWN. throttled, the firmware's
     under-voltage and throttling bits (power.py), is read there every
-    POWER_READ_S; None where it cannot be read. linux_actions() are the
-    Pi's; log_only_actions(), for the Mac and tests, only log.
+    POWER_READ_S; None where it cannot be read. join_outcome, read with
+    network_state, is the last join of a new WLAN from the web interface
+    this boot (zeitmaschine-wlan join), None without one. linux_actions()
+    are the Pi's; log_only_actions(), for the Mac and tests, only log.
     """
 
     switch_to_desktop: Callable[[], None]
@@ -53,6 +61,7 @@ class Actions:  # pylint: disable=too-many-instance-attributes
     update_running: Callable[[], bool]
     network_state: Callable[[], NetworkState]
     throttled: Callable[[], int | None] = lambda: None
+    join_outcome: Callable[[], JoinOutcome | None] = lambda: None
 
 
 def log_only_actions() -> Actions:
@@ -135,6 +144,7 @@ def linux_actions() -> Actions:
         update_running=update_running,
         network_state=wlan.state,
         throttled=read_throttled,
+        join_outcome=read_join,
     )
 
 

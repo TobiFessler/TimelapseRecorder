@@ -10,6 +10,7 @@ zm runs as it is, in bash, with fake system commands first on PATH
 
 import copy
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -84,6 +85,8 @@ SERVICES = ["zeitmaschine-player.service", "zeitmaschine-recorder.service", WEB]
 HEALTH_URL = "http://127.0.0.1/api/health"
 UPDATE_STATUS = "update-status.json"
 BOOT_ID = "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
+# What the fake kernel hands out as a new UUID.
+JOIN_UUID = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f"
 UUID = network.HOTSPOT_UUID
 # Twelve of 32 characters, no l, o, 0 or 1, in groups of four.
 PASSWORD = re.compile("[a-km-np-z2-9]{4}-[a-km-np-z2-9]{4}-[a-km-np-z2-9]{4}")
@@ -181,6 +184,9 @@ class Pi:  # pylint: disable=too-many-instance-attributes
             "nm_timeout": None,
             "up_kills_caller": False,
             "load_refusals": [],
+            "join_profiles": {},
+            "join_outcome": "joins",
+            "joined": "",
             "start_fails": [],
             "without_web": [],
         }
@@ -202,6 +208,7 @@ class Pi:  # pylint: disable=too-many-instance-attributes
             (self.root / "proc/meminfo", "MemTotal: 3884136 kB\n"),
             (self.root / "proc/uptime", "100.00 350.00\n"),
             (self.root / "proc/sys/kernel/random/boot_id", BOOT_ID + "\n"),
+            (self.root / "proc/sys/kernel/random/uuid", JOIN_UUID + "\n"),
             (self.autostart, OLD_AUTOSTART),
         ]:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -568,6 +575,9 @@ def test_web_unit_runs_as_the_user_on_port_80_with_low_priority(pi):
         "AmbientCapabilities=CAP_NET_BIND_SERVICE",
         f"ExecStart={venv}/bin/python -m zeitmaschine web"
         f" --data-dir {pi.data_dir}",
+        # Only the user's: the request to join a WLAN (E8).
+        "RuntimeDirectory=zeitmaschine-web",
+        "RuntimeDirectoryMode=0700",
         "Restart=always",
         "RestartSec=2",
         "RestartSteps=5",
@@ -2074,6 +2084,309 @@ def test_e8_zm_wlan_without_network_manager_fails_and_says_why(pi):
     )
 
 
+# --- E8: join a new WLAN from the web interface --------------------------
+
+JOIN = "zeitmaschine-wlan-join.service"
+# A name and a password with what a keyfile must escape: spaces at the
+# ends, a backslash, semicolons and an umlaut (two bytes in UTF-8).
+JOIN_SSID = "Café; 12"
+JOIN_PSK = " geheim\\ 42 "
+
+
+def join_request(pi, request):
+    """The web service's request file, mode 600, as bytes or text."""
+    path = pi.root / "run/zeitmaschine-web/wlan-join"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = request.encode() if isinstance(request, str) else request
+    path.write_bytes(data)
+    path.chmod(0o600)
+    return path
+
+
+def join_result(pi):
+    """The outcome's lines: state, reason, network name."""
+    path = pi.root / "run/zeitmaschine/wlan-join"
+    return path.read_text().splitlines() if path.exists() else None
+
+
+def join_files(pi):
+    """The profiles join wrote."""
+    folder = pi.root / "etc/NetworkManager/system-connections"
+    return sorted(folder.glob("zeitmaschine-join-*"))
+
+
+def join_in_hotspot_mode(pi, ssid=JOIN_SSID, psk=JOIN_PSK):
+    """The hotspot on, then the helper's join of ssid with psk."""
+    assert pi.zm("wlan", "hotspot").code == 0
+    join_request(pi, f"{ssid}\n{psk}\n")
+    return pi.run(pi.helper, "join")
+
+
+def test_e8_join_hands_the_network_to_network_manager_client_at_boot(pi):
+    run = join_in_hotspot_mode(pi)
+
+    assert run.code == 0, run.err
+    [path] = join_files(pi)
+    hex_ssid = JOIN_SSID.encode().hex()
+    assert path.name == f"zeitmaschine-join-{hex_ssid}-{JOIN_UUID}.nmconnection"
+    assert mode_of(path) == 0o600
+    ssid_bytes = "".join(f"{byte};" for byte in JOIN_SSID.encode())
+    assert keyfile(path) == {
+        "connection.id": "Café;\\s12",
+        "connection.uuid": JOIN_UUID,
+        "connection.type": "wifi",
+        "connection.interface-name": "wlan0",
+        "connection.autoconnect": "true",
+        "wifi.mode": "infrastructure",
+        "wifi.ssid": ssid_bytes,
+        "wifi-security.key-mgmt": "wpa-psk",
+        "wifi-security.psk": "\\sgeheim\\\\\\s42\\s",
+        "ipv4.method": "auto",
+        "ipv6.method": "auto",
+    }
+    assert nm_changes(run) == [
+        ["nmcli", "connection", "load", str(path)],
+        load(pi),
+        ["nmcli", "--wait", "3", "connection", "down", "uuid", UUID],
+        ["nmcli", "--wait", "45", "connection", "up", "uuid", JOIN_UUID],
+    ]
+    assert pi.state["wlan"] == "joined"
+    # Autoconnect only once joined.
+    modify = ["connection", "modify", "uuid", JOIN_UUID]
+    assert ["nmcli", *modify, "connection.autoconnect", "yes"] in run.calls
+    assert keyfile(pi.profile)["connection.autoconnect"] == "false"
+    assert join_result(pi) == ["connected", "", JOIN_SSID]
+    assert (pi.root / "run/zeitmaschine/wlan-manual").exists()
+    assert not (pi.root / "run/zeitmaschine-web/wlan-join").exists()
+    assert not list((pi.root / "run/zeitmaschine").glob(".wlan-join*"))
+    assert pi.zm("wlan", "status").out.endswith(", client at boot\n")
+
+
+def test_e8_join_waits_for_the_web_answer_before_the_hotspot_goes(pi):
+    run = join_in_hotspot_mode(pi)
+
+    sleep = first(run.calls, "sleep", "3")
+    assert sleep < first(run.calls, "nmcli", "--wait", "3", "connection")
+
+
+def test_e8_join_of_an_open_network_writes_no_security(pi):
+    run = join_in_hotspot_mode(pi, "Bahnhof", "")
+
+    assert run.code == 0, run.err
+    [path] = join_files(pi)
+    assert not [key for key in keyfile(path) if key.startswith("wifi-sec")]
+    assert keyfile(path)["wifi.ssid"] == "66;97;104;110;104;111;102;"
+
+
+@pytest.mark.parametrize("reason", ["wrong-password", "not-found", "timeout"])
+def test_e8_a_failed_join_brings_the_hotspot_back_and_says_why(pi, reason):
+    pi.state["join_outcome"] = reason
+
+    run = join_in_hotspot_mode(pi)
+
+    assert run.code != 0
+    assert pi.state["wlan"] == "hotspot"
+    assert pi.state["join_profiles"] == {}
+    assert join_files(pi) == []
+    # Back as by zm wlan hotspot: the hotspot also after a reboot.
+    assert keyfile(pi.profile)["connection.autoconnect"] == "true"
+    assert join_result(pi) == ["failed", reason, JOIN_SSID]
+    up = first(run.calls, "nmcli", "--wait", "45", "connection", "up")
+    assert first(run.calls, "nmcli", "connection", "delete") > up
+    assert pi.zm("wlan", "status").out.endswith(", hotspot at boot\n")
+
+
+def test_e8_a_failed_join_in_the_boot_fallback_keeps_it_for_this_boot(pi):
+    """Back home, a reboot still joins the home network."""
+    assert pi.run(pi.helper, "hotspot").code == 0
+    assert pi.zm("wlan", "client").code == 0
+    pi.state["wlan"] = "hotspot"  # as zeitmaschine-wlan boot leaves it
+    pi.fallback.write_text("no-network\n")
+    pi.state["join_outcome"] = "wrong-password"
+    join_request(pi, f"{JOIN_SSID}\n{JOIN_PSK}\n")
+
+    run = pi.run(pi.helper, "join")
+
+    assert run.code != 0
+    assert pi.state["wlan"] == "hotspot"
+    assert keyfile(pi.profile)["connection.autoconnect"] == "false"
+    assert pi.fallback.read_text() == "no-network\n"
+
+
+def test_e8_a_failed_join_from_client_mode_leaves_client_at_boot(pi):
+    pi.state["join_outcome"] = "not-found"
+    join_request(pi, f"{JOIN_SSID}\n{JOIN_PSK}\n")
+
+    run = pi.run(pi.helper, "join")
+
+    assert run.code != 0
+    assert pi.state["wlan"] == "hotspot"
+    assert pi.zm("wlan", "status").out.endswith(", client at boot\n")
+
+
+def test_e8_a_hotspot_that_will_not_come_back_is_left_to_network_manager(
+    pi,
+):
+    """Three tries, then autoconnect: NetworkManager keeps trying, and
+    the next boot is the hotspot too."""
+    pi.state |= {"join_outcome": "wrong-password", "radio": "disabled"}
+    join_request(pi, f"{JOIN_SSID}\n{JOIN_PSK}\n")
+
+    run = pi.run(pi.helper, "join")
+
+    assert run.code != 0
+    assert run.calls.count(nmcli_hotspot("up")) == 3
+    assert keyfile(pi.profile)["connection.autoconnect"] == "true"
+    assert "NetworkManager keeps trying" in run.err
+    assert join_files(pi) == []
+
+
+def test_e8_a_join_stopped_halfway_still_brings_the_hotspot_back(pi):
+    """systemd's stop or the unit's timeout: SIGTERM to the helper."""
+    pi.state |= {"kill_at": "nmcli --wait 3 connection down"}
+
+    run = join_in_hotspot_mode(pi)
+
+    assert run.code != 0
+    assert pi.state["wlan"] == "hotspot"
+    assert join_files(pi) == []
+    assert keyfile(pi.profile)["connection.autoconnect"] == "true"
+    assert join_result(pi) == ["failed", "failed", JOIN_SSID]
+
+
+def test_e8_a_profile_network_manager_refuses_leaves_the_hotspot_on(pi):
+    pi.state["load_refusals"] = [False, True]  # zm wlan hotspot's, join's
+
+    run = join_in_hotspot_mode(pi)
+
+    assert run.code != 0
+    assert pi.state["wlan"] == "hotspot"
+    assert join_files(pi) == []
+    assert keyfile(pi.profile)["connection.autoconnect"] == "true"
+    assert join_result(pi) == ["failed", "failed", JOIN_SSID]
+    assert not [
+        call for call in nm_changes(run) if "down" in call or "up" in call
+    ]
+
+
+def test_e8_a_new_join_of_the_same_network_replaces_the_older_profile(pi):
+    assert join_in_hotspot_mode(pi).code == 0
+    [older] = join_files(pi)
+    newer_uuid = "1d2e3f40-5a6b-4c7d-8e9f-a0b1c2d3e4f5"
+    (pi.root / "proc/sys/kernel/random/uuid").write_text(newer_uuid + "\n")
+
+    run = join_in_hotspot_mode(pi)
+
+    assert run.code == 0, run.err
+    [path] = join_files(pi)
+    assert newer_uuid in path.name
+    assert not older.exists()
+    assert ["nmcli", "connection", "delete", "uuid", JOIN_UUID] in run.calls
+
+
+@pytest.mark.parametrize(
+    "request_bytes",
+    [
+        pytest.param(b"", id="empty"),
+        pytest.param(b"Atelier", id="no-newline"),
+        pytest.param(b"\nlang genug\n", id="no-name"),
+        pytest.param(b"x" * 33 + b"\n\n", id="name-too-long"),
+        # 17 characters, 34 bytes in UTF-8.
+        pytest.param(("Ä" * 17 + "\n\n").encode(), id="name-too-many-bytes"),
+        pytest.param(b"Atel\tier\n\n", id="name-control"),
+        pytest.param(b"Atelier\nkurz\n", id="password-too-short"),
+        pytest.param(b"Atelier\n" + b"p" * 64 + b"\n", id="password-too-long"),
+        pytest.param("Atelier\ngeheim ä 42\n".encode(), id="password-umlaut"),
+        pytest.param(b"Atelier\ngeheim\x0742\n", id="password-control"),
+    ],
+)
+def test_e8_join_refuses_an_invalid_request_changing_no_wlan(pi, request_bytes):
+    request = join_request(pi, request_bytes)
+
+    run = pi.run(pi.helper, "join")
+
+    assert run.code != 0
+    assert "no valid network and password" in run.err
+    assert nm_changes(run) == []
+    assert join_files(pi) == []
+    assert join_result(pi) == ["failed", "invalid", ""]
+    assert not request.exists()
+
+
+@pytest.mark.parametrize("kind", ["folder", "hard-link"])
+def test_e8_join_reads_no_folder_nor_hard_link_as_request(pi, kind):
+    request = pi.root / "run/zeitmaschine-web/wlan-join"
+    request.parent.mkdir(parents=True)
+    if kind == "folder":
+        request.mkdir()
+        (request / "inside").write_text("Atelier\nlang genug\n")
+    else:
+        os.link(pi.password, request)
+
+    run = pi.run(pi.helper, "join")
+
+    assert run.code != 0
+    assert nm_changes(run) == []
+    assert join_result(pi) == ["failed", "invalid", ""]
+    assert pi.password.exists()
+
+
+def test_e8_join_reads_no_file_the_request_links_to(pi):
+    request = pi.root / "run/zeitmaschine-web/wlan-join"
+    request.parent.mkdir(parents=True)
+    request.symlink_to(pi.password)
+
+    run = pi.run(pi.helper, "join")
+
+    assert run.code != 0
+    assert nm_changes(run) == []
+    assert join_result(pi) == ["failed", "invalid", ""]
+    assert pi.password.exists()
+    assert pi.password.read_text().strip() not in pi.journal.read_text()
+
+
+def test_e8_join_without_a_request_changes_nothing(pi):
+    before = pi.files()
+
+    run = pi.run(pi.helper, "join")
+
+    assert run.code != 0
+    assert "no request from the web interface" in run.err
+    assert pi.files() == before
+
+
+def test_e8_the_join_password_is_never_in_output_logs_or_command_lines(pi):
+    runs = [join_in_hotspot_mode(pi)]
+    pi.state["join_outcome"] = "wrong-password"
+    runs.append(join_in_hotspot_mode(pi))
+
+    seen = [
+        pi.journal.read_text(),
+        *(" ".join(c) for r in runs for c in r.calls),
+    ]
+    seen += [text for run in runs for text in (run.out, run.err)]
+    seen.append((pi.root / "run/zeitmaschine/wlan-join").read_text())
+    for password in (JOIN_PSK, JOIN_PSK.strip(), "geheim"):
+        assert not [text for text in seen if password in text]
+
+
+def test_e8_the_web_starts_join_by_its_unit_which_runs_roots_helper(pi):
+    assert pi.zm("wlan", "hotspot").code == 0
+    join_request(pi, "Atelier\nlang genug\n")
+
+    run = pi.run(pi.root.parent / "bin/systemctl", "start", JOIN)
+
+    assert run.code == 0, run.err
+    assert pi.state["wlan"] == "joined"
+    lines = unit_lines(pi, JOIN)
+    assert "ExecStart=/usr/local/sbin/zeitmaschine-wlan join" in lines
+    assert "Type=oneshot" in lines
+    assert "TimeoutStartSec=150" in lines
+    assert "After=NetworkManager.service" in lines
+    assert "IgnoreOnIsolate=yes" in lines
+    assert "User=" not in " ".join(lines)
+
+
 BOOT = "zeitmaschine-wlan-boot.service"
 SCAN = ["nmcli", "-t", "-e", "no", "-f", "SSID", "device", "wifi", "list"]
 
@@ -2296,6 +2609,7 @@ def test_e6_e8_polkit_rule_allows_the_user_exactly_these_actions(pi):
         "zeitmaschine-wlan@hotspot.service",
         "zeitmaschine-wlan@client.service",
         "zeitmaschine-wlan@new-password.service",
+        "zeitmaschine-wlan-join.service",
         "zeitmaschine-update.service",
         "org.freedesktop.login1.power-off",
         "org.freedesktop.login1.power-off-multiple-sessions",

@@ -1,7 +1,7 @@
 // Rendered by zm install from deploy/zeitmaschine.rules.
 // The Zeitmaschine's user may switch between the player and the desktop
-// for this boot (spec E7), switch the WLAN mode and renew the hotspot
-// password (E8), update to origin's main (zeitmaschine-update.service),
+// for this boot (spec E7), switch the WLAN mode, renew the hotspot
+// password and join a new WLAN (E8), update to origin's main (zeitmaschine-update.service),
 // restart and power off (E6); nothing else. No sudoers
 // entry is needed. The web service asks for restart and power off too
 // (its System page runs systemctl reboot|poweroff, web/system.py); it
@@ -16,6 +16,7 @@ polkit.addRule(function (action, subject) {
         "zeitmaschine-wlan@hotspot.service",
         "zeitmaschine-wlan@client.service",
         "zeitmaschine-wlan@new-password.service",
+        "zeitmaschine-wlan-join.service",
         "zeitmaschine-update.service"
     ];
     // systemd asks with the same action and verb for StartTransientUnit,

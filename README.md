@@ -114,6 +114,12 @@ aim the camera and turn its picture upright, turn the picture on a screen
 mounted upright or upside down, set the overlay, and reboot or shut down
 the Pi.
 
+**A new Wi-Fi without keyboard:** on the hotspot, the System page's
+„WLAN wechseln“ takes a Wi-Fi's name and password from the phone and
+switches the Pi to it. If that fails (wrong password, Wi-Fi not there),
+the hotspot is back after about a minute and the page says why
+([operations.md](docs/operations.md#wi-fi-and-hotspot)).
+
 **No login:** anyone on the same Wi-Fi can control everything. On the
 hotspot, only the Wi-Fi password protects it.
 

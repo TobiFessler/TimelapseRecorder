@@ -51,6 +51,8 @@ WEB=zeitmaschine-web.service
 WLAN_UNIT=zeitmaschine-wlan@.service
 # Client mode at boot without a known network: the hotspot for this boot.
 WLAN_BOOT=zeitmaschine-wlan-boot.service
+# The web interface's join of a new WLAN (deploy/zeitmaschine-wlan join).
+WLAN_JOIN=zeitmaschine-wlan-join.service
 # There while that hotspot runs, with the reason (deploy/zeitmaschine-wlan).
 WLAN_FALLBACK=$ROOT/run/zeitmaschine/wlan-auto
 # Publishes <host name>.local over mDNS, the link the screens show, in
@@ -60,7 +62,8 @@ AVAHI=avahi-daemon.service
 # The service mode's "Update": zm update from UPDATE_HELPER, as root.
 UPDATE_UNIT=zeitmaschine-update.service
 UNITS="$FESTIVAL $PLAYER $RECORDER $WATCHER $WEB zeitmaschine-desktop.service
-    zeitmaschine-festival.service $WLAN_UNIT $WLAN_BOOT $UPDATE_UNIT"
+    zeitmaschine-festival.service $WLAN_UNIT $WLAN_BOOT $WLAN_JOIN
+    $UPDATE_UNIT"
 # What zm update follows: origin's main, fetched by name into its
 # remote-tracking ref, so the checkout needs no upstream (one pushed to
 # from a Mac has none) nor a fetch refspec.
@@ -1187,7 +1190,7 @@ json_value() {
 
 cmd_logs() {
     run journalctl -u "$PLAYER" -u "$RECORDER" -u "$WATCHER" -u "$WEB" \
-        -u 'zeitmaschine-wlan@*' -u "$WLAN_BOOT" "$@"
+        -u 'zeitmaschine-wlan@*' -u "$WLAN_BOOT" -u "$WLAN_JOIN" "$@"
 }
 
 # The permanent switch; it also switches now.

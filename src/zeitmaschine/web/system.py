@@ -12,21 +12,32 @@ import logging
 import socket
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from functools import cache
 from importlib import metadata
 from pathlib import Path
 from typing import Literal, Protocol
 
-from fastapi import APIRouter, BackgroundTasks, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from zeitmaschine.pi.network import (
     Fallback,
+    JoinOutcome,
+    JoinReason,
+    JoinState,
     NetworkMode,
     NetworkState,
+    VisibleNetwork,
     local_name,
+    password_problem,
+    read_join,
     read_state,
+    request_join,
+    ssid_problem,
+    visible_networks,
 )
 from zeitmaschine.pi.power import Throttled as ThrottledBits
 from zeitmaschine.pi.power import read_throttled
@@ -62,6 +73,16 @@ class System(Protocol):
 
     def wlan(self) -> NetworkState:
         """The WLAN mode and network (E8), without the hotspot password."""
+
+    def wlan_join(self) -> JoinOutcome | None:
+        """The last join of a new WLAN this boot, None without one."""
+
+    def wlan_networks(self) -> list[VisibleNetwork]:
+        """The WLANs of the last scan; may be empty in hotspot mode."""
+
+    def join_wlan(self, ssid: str, password: str) -> bool:
+        """Hand a new WLAN to zeitmaschine-wlan join (E8): the hotspot goes
+        down a few seconds later. Whether it took the request."""
 
     def shutdown(self) -> None:
         """Power the machine off."""
@@ -117,6 +138,23 @@ class LinuxSystem:
         """From nmcli, as the player reads it; UNKNOWN where it fails."""
         return read_state(password=False)
 
+    def wlan_join(self) -> JoinOutcome | None:
+        """From the file zeitmaschine-wlan join writes."""
+        return read_join()
+
+    def wlan_networks(self) -> list[VisibleNetwork]:
+        """From nmcli, without a new scan."""
+        return visible_networks()
+
+    def join_wlan(self, ssid: str, password: str) -> bool:
+        """By the request file and zeitmaschine-wlan-join.service; off
+        Linux only logged."""
+        if not sys.platform.startswith("linux"):
+            logger.info("would join the WLAN %r (not on Linux)", ssid)
+            return True
+        logger.warning("joining the WLAN %r", ssid)
+        return request_join(ssid, password, _start_unit)
+
     def shutdown(self) -> None:
         """systemctl poweroff; the polkit rule of step 5.8 allows it."""
         _power("poweroff")
@@ -127,7 +165,7 @@ class LinuxSystem:
 
 
 @dataclass
-class FakeSystem:
+class FakeSystem:  # pylint: disable=too-many-instance-attributes
     """A system for tests: fixed probe values, power actions recorded."""
 
     temperature_c: float | None = 48.5
@@ -138,6 +176,11 @@ class FakeSystem:
         default_factory=lambda: ["192.168.1.20", "fd00::20"]
     )
     wlan_state: NetworkState = field(default_factory=NetworkState)
+    join_outcome: JoinOutcome | None = None
+    networks: list[VisibleNetwork] = field(default_factory=list)
+    join_works: bool = True
+    # The networks joined, with their passwords, for the tests to check.
+    joins: list[tuple[str, str]] = field(default_factory=list)
     actions: list[str] = field(default_factory=list)
 
     def cpu_temperature_c(self) -> float | None:
@@ -163,6 +206,23 @@ class FakeSystem:
     def wlan(self) -> NetworkState:
         """wlan_state."""
         return self.wlan_state
+
+    def wlan_join(self) -> JoinOutcome | None:
+        """join_outcome."""
+        return self.join_outcome
+
+    def wlan_networks(self) -> list[VisibleNetwork]:
+        """networks."""
+        return self.networks
+
+    def join_wlan(self, ssid: str, password: str) -> bool:
+        """Recorded in joins; join_works, joining from then on."""
+        self.joins.append((ssid, password))
+        if self.join_works:
+            self.join_outcome = JoinOutcome(
+                ssid, JoinState.JOINING, None, time.time()
+            )
+        return self.join_works
 
     def shutdown(self) -> None:
         """Recorded in actions."""
@@ -198,6 +258,32 @@ def _version() -> str:
         version = "unbekannt"
     commit = _run(["git", "-C", str(_REPO), "rev-parse", "--short", "HEAD"])
     return f"{version} ({commit})" if commit else version
+
+
+def _start_unit(unit: str) -> bool:
+    """systemctl start --no-block UNIT: whether systemd took the job. The
+    polkit rule allows the WLAN join unit for this user."""
+    command = ["systemctl", "--no-ask-password", "start", "--no-block", unit]
+    try:
+        subprocess.run(
+            command,
+            timeout=_POWER_TIMEOUT_S,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.CalledProcessError as error:
+        logger.error(
+            "%s: exit code %d: %s",
+            " ".join(command),
+            error.returncode,
+            error.stderr.strip(),
+        )
+        return False
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.error("%s: %s", " ".join(command), error)
+        return False
+    return True
 
 
 def _power(action: str) -> None:
@@ -248,6 +334,43 @@ _FALLBACKS: dict[Fallback, Literal["no_network", "not_connected"]] = {
 }
 
 
+_JOIN_REASONS: dict[
+    JoinReason,
+    Literal["wrong_password", "not_found", "timeout", "invalid", "failed"],
+] = {
+    JoinReason.WRONG_PASSWORD: "wrong_password",
+    JoinReason.NOT_FOUND: "not_found",
+    JoinReason.TIMEOUT: "timeout",
+    JoinReason.INVALID: "invalid",
+    JoinReason.FAILED: "failed",
+}
+
+
+class WlanJoin(BaseModel):
+    """The last join of a new WLAN from this page, this boot (E8)."""
+
+    ssid: str = Field(description="The network asked for")
+    state: Literal["joining", "connected", "failed"] = Field(
+        description="joining while the Pi tries it, the hotspot down;"
+        " failed: not joined, the hotspot is back"
+    )
+    reason: (
+        Literal["wrong_password", "not_found", "timeout", "invalid", "failed"]
+        | None
+    ) = Field(description="Why it failed; null unless it did")
+
+    @classmethod
+    def of(cls, outcome: JoinOutcome | None) -> "WlanJoin | None":
+        """The API's view of read_join()."""
+        if outcome is None:
+            return None
+        return cls(
+            ssid=outcome.ssid,
+            state=outcome.state.value,
+            reason=_JOIN_REASONS[outcome.reason] if outcome.reason else None,
+        )
+
+
 class WlanInfo(BaseModel):
     """The WLAN mode now (E8); the hotspot password only the service mode
     shows."""
@@ -265,13 +388,20 @@ class WlanInfo(BaseModel):
         " (not_connected). For this boot only; null otherwise"
     )
 
+    join: WlanJoin | None = Field(
+        description="The last join of a new WLAN this boot; null for none"
+    )
+
     @classmethod
-    def of(cls, state: NetworkState) -> "WlanInfo":
-        """The API's view of read_state()."""
+    def of(
+        cls, state: NetworkState, join: JoinOutcome | None = None
+    ) -> "WlanInfo":
+        """The API's view of read_state() and read_join()."""
         return cls(
             mode=_MODES[state.mode],
             ssid=state.ssid,
             automatic=_FALLBACKS[state.fallback] if state.fallback else None,
+            join=WlanJoin.of(join),
         )
 
 
@@ -347,7 +477,7 @@ async def get_system(request: Request) -> SystemInfo:
             addresses=system.addresses(),
             buttons=buttons,
             config_txt=config_txt,
-            wlan=WlanInfo.of(system.wlan()),
+            wlan=WlanInfo.of(system.wlan(), system.wlan_join()),
             throttled=Throttled.of(system.throttled()),
         )
 
@@ -366,3 +496,78 @@ async def shutdown(request: Request, tasks: BackgroundTasks) -> None:
 async def reboot(request: Request, tasks: BackgroundTasks) -> None:
     """Restart the machine once the answer is sent."""
     tasks.add_task(request.app.state.system.reboot)
+
+
+class WlanNetwork(BaseModel):
+    """A WLAN in range at the last scan."""
+
+    ssid: str
+    signal: int | None = Field(description="In percent; null if unknown")
+    secure: bool = Field(description="Whether it asks for a password")
+
+
+class WlanNetworks(BaseModel):
+    """The WLANs of the last scan, strongest first. While the hotspot runs
+    the Pi hardly scans: the list may be empty or old, and the name can
+    always be typed."""
+
+    networks: list[WlanNetwork]
+
+
+@router.get("/wlan/networks")
+async def list_wlan_networks(request: Request) -> WlanNetworks:
+    """The WLANs NetworkManager saw last, each name once."""
+    system: System = request.app.state.system
+    networks = await asyncio.to_thread(system.wlan_networks)
+    return WlanNetworks(
+        networks=[
+            WlanNetwork(ssid=net.ssid, signal=net.signal, secure=net.secure)
+            for net in networks
+        ]
+    )
+
+
+class WlanJoinRequest(BaseModel):
+    """A new WLAN to join: its name and password, empty for an open one.
+    The password is never sent back, logged or kept by the web service."""
+
+    ssid: str
+    password: str = Field(json_schema_extra={"format": "password"})
+
+    @field_validator("ssid")
+    @classmethod
+    def _ssid(cls, ssid: str) -> str:
+        return _checked(ssid, ssid_problem(ssid))
+
+    @field_validator("password")
+    @classmethod
+    def _password(cls, password: str) -> str:
+        return _checked(password, password_problem(password))
+
+
+def _checked(value: str, problem: str | None) -> str:
+    """value, or the problem as the field's 422 in German."""
+    if problem is not None:
+        raise PydanticCustomError("invalid", problem)
+    return value
+
+
+JOIN_RUNNING = "Der Wechsel in ein WLAN läuft schon."
+JOIN_NOT_STARTED = "Der Wechsel ließ sich nicht starten; der Hotspot bleibt."
+
+
+@router.post(
+    "/wlan/join",
+    status_code=202,
+    responses={409: {"description": JOIN_RUNNING}, 503: {}},
+)
+async def join_wlan(body: WlanJoinRequest, request: Request) -> None:
+    """Switch to a new WLAN (E8). The answer comes before the hotspot goes
+    down; joined, the Pi stays in client mode, else the hotspot is back
+    within about a minute and /api/system says why."""
+    system: System = request.app.state.system
+    current = await asyncio.to_thread(system.wlan_join)
+    if current is not None and current.state is JoinState.JOINING:
+        raise HTTPException(409, detail=JOIN_RUNNING)
+    if not await asyncio.to_thread(system.join_wlan, body.ssid, body.password):
+        raise HTTPException(503, detail=JOIN_NOT_STARTED)

@@ -14,7 +14,7 @@ const INFO = {
   addresses: ["192.168.1.20", "fd00::20"],
   buttons: [],
   config_txt: "read",
-  wlan: { mode: "client", ssid: "Atelier", automatic: null },
+  wlan: { mode: "client", ssid: "Atelier", automatic: null, join: null },
   throttled: null,
 };
 
@@ -49,9 +49,9 @@ function renderPage(
 ) {
   const requests = fakeServer((request) => {
     if (request.method !== "GET") return power();
-    return new URL(request.url).pathname === "/api/player"
-      ? json(PLAYER)
-      : json(info);
+    const path = new URL(request.url).pathname;
+    if (path === "/api/system/wlan/networks") return json({ networks: [] });
+    return path === "/api/player" ? json(PLAYER) : json(info);
   });
   render(
     <Provider store={makeStore()}>
@@ -116,7 +116,12 @@ describe("system page", () => {
   it("says when the hotspot came up by itself, and why", async () => {
     renderPage(undefined, {
       ...INFO,
-      wlan: { mode: "hotspot", ssid: "Zeitmaschine", automatic: "no_network" },
+      wlan: {
+        mode: "hotspot",
+        ssid: "Zeitmaschine",
+        automatic: "no_network",
+        join: null,
+      },
     });
 
     expect(
@@ -238,13 +243,12 @@ describe("system page", () => {
     await user.click(screen.getByRole("button", { name: "Jetzt neu starten" }));
 
     await waitFor(() =>
-      expect(requests.map((r) => r.method)).toEqual(["GET", "GET", "POST"]),
+      expect(requests.map((r) => r.method)).toContain("POST"),
     );
-    expect(requests.map((r) => r.headers.get("X-Zeitmaschine"))).toEqual([
-      "1",
-      "1",
-      "1",
-    ]);
+    expect(requests.length).toBeGreaterThan(2);
+    expect(requests.every((r) => r.headers.get("X-Zeitmaschine") === "1")).toBe(
+      true,
+    );
   });
 
   it.each(ACTIONS)("%s sends nothing when cancelled", async (label) => {

@@ -6,10 +6,13 @@ with nmcli and starts those units; the password never reaches a command
 line it runs, nor a log.
 """
 
+import contextlib
 import enum
 import logging
+import os
 import socket
 import subprocess
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -28,6 +31,22 @@ DEVICE = "wlan0"
 HOTSPOT_UNIT = "zeitmaschine-wlan@hotspot.service"
 CLIENT_UNIT = "zeitmaschine-wlan@client.service"
 PASSWORD_UNIT = "zeitmaschine-wlan@new-password.service"
+# zeitmaschine-wlan join (E8): the web service's request, in its own
+# RuntimeDirectory, which the unit takes and deletes; the outcome, which
+# the unit writes for everyone: state, reason and network name in lines.
+JOIN_REQUEST = Path("/run/zeitmaschine-web/wlan-join")
+JOIN_RESULT = Path("/run/zeitmaschine/wlan-join")
+JOIN_UNIT = "zeitmaschine-wlan-join.service"
+# systemd starts the unit and it takes the request within a second, also
+# on a Pi 3; one still there after this was not taken and goes.
+JOIN_CLAIM_S = 10.0
+# A join takes some two minutes at most (TimeoutStartSec=150 in its
+# unit). One that says it joins for longer was cut off, by a kill.
+JOIN_STALE_S = 180.0
+# WPA's limits: the SSID's bytes, a passphrase's printable ASCII
+# characters; an open network has none.
+SSID_BYTES = 32
+PSK_CHARS = (8, 63)
 # nmcli answers within a fraction of a second, also on a Pi 3; one that
 # hangs must not hold the player's background thread, nor its heartbeat.
 NMCLI_TIMEOUT_S = 2.0
@@ -63,6 +82,45 @@ _FALLBACKS = {
     "no-network": Fallback.NO_NETWORK,
     "not-connected": Fallback.NOT_CONNECTED,
 }
+
+
+class JoinState(enum.Enum):
+    """How the join of a new WLAN from the web interface went (E8)."""
+
+    JOINING = "joining"
+    CONNECTED = "connected"
+    FAILED = "failed"
+
+
+class JoinReason(enum.Enum):
+    """Why a join failed, worded as the screens show it."""
+
+    WRONG_PASSWORD = "Passwort falsch"
+    NOT_FOUND = "WLAN nicht gefunden"
+    TIMEOUT = "keine Verbindung in 45 s"
+    INVALID = "ungültiger Name oder ungültiges Passwort"
+    FAILED = "Verbindung fehlgeschlagen"
+
+
+# The reasons as zeitmaschine-wlan join writes them into JOIN_RESULT.
+_JOIN_REASONS = {
+    "wrong-password": JoinReason.WRONG_PASSWORD,
+    "not-found": JoinReason.NOT_FOUND,
+    "timeout": JoinReason.TIMEOUT,
+    "invalid": JoinReason.INVALID,
+    "failed": JoinReason.FAILED,
+}
+
+
+@dataclass(frozen=True)
+class JoinOutcome:
+    """The last join of this boot: the network, how it went, why it
+    failed (None unless it did), and when it was written (time.time())."""
+
+    ssid: str
+    state: JoinState
+    reason: JoinReason | None
+    at: float
 
 
 @dataclass(frozen=True)
@@ -193,6 +251,163 @@ class Wlan:
         self._settling_until = time.monotonic() + SETTLING_S
         self._state = None  # show the outcome at the next read
         return worked
+
+
+@dataclass(frozen=True)
+class VisibleNetwork:
+    """A WLAN from NetworkManager's last scan; signal in percent."""
+
+    ssid: str
+    signal: int | None
+    secure: bool
+
+
+def visible_networks() -> list[VisibleNetwork]:
+    """The networks of NetworkManager's last scan, strongest first, each
+    name once; empty where nmcli fails. No new scan: one needs root, and
+    while the hotspot runs the radio hardly scans, so the list may be
+    empty or old (docs/operations.md)."""
+    listing = _nmcli(
+        "-t",
+        "-e",
+        "no",
+        "-f",
+        "SIGNAL,SECURITY,SSID",
+        "device",
+        "wifi",
+        "list",
+        "--rescan",
+        "no",
+    )
+    best: dict[str, VisibleNetwork] = {}
+    for line in (listing or "").splitlines():
+        # The SSID last: unescaped, it may hold colons itself.
+        fields = line.split(":", 2)
+        if len(fields) != 3 or not fields[2]:
+            continue  # hidden networks have no name
+        signal = int(fields[0]) if fields[0].isdigit() else None
+        found = VisibleNetwork(fields[2], signal, fields[1] not in ("", "--"))
+        known = best.get(found.ssid)
+        if known is None or (found.signal or 0) > (known.signal or 0):
+            best[found.ssid] = found
+    return sorted(best.values(), key=lambda net: -(net.signal or 0))
+
+
+def ssid_problem(ssid: str) -> str | None:
+    """Why zeitmaschine-wlan join cannot join a network of this name, in
+    German; None if it can. The helper checks the same again."""
+    if 1 <= len(ssid.encode("utf-8")) <= SSID_BYTES and not any(
+        ord(char) < 32 or ord(char) == 127 for char in ssid
+    ):
+        return None
+    return (
+        f"Der WLAN-Name muss 1 bis {SSID_BYTES} Bytes lang sein, ohne"
+        " Steuerzeichen."
+    )
+
+
+def password_problem(password: str) -> str | None:
+    """Why this cannot be a WPA password, in German; None if it can. Empty
+    is an open network."""
+    low, high = PSK_CHARS
+    if not password or (
+        low <= len(password) <= high
+        and all(" " <= char <= "~" for char in password)
+    ):
+        return None
+    return (
+        f"Das Passwort muss {low} bis {high} Zeichen lang sein, ohne"
+        " Umlaute; leer für ein offenes WLAN."
+    )
+
+
+def read_join(
+    path: Path = JOIN_RESULT, now: float | None = None
+) -> JoinOutcome | None:
+    """The last join's outcome this boot; None without one. One joining
+    for longer than JOIN_STALE_S was cut off: failed."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        at = path.stat().st_mtime
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        logger.debug("cannot read %s: %s", path, error)
+        return None
+    lines = text.split("\n")
+    if len(lines) < 3:
+        return None
+    try:
+        state = JoinState(lines[0])
+    except ValueError:
+        return None
+    reason = _JOIN_REASONS.get(lines[1])
+    now = time.time() if now is None else now
+    if state is JoinState.JOINING and now - at > JOIN_STALE_S:
+        state, reason = JoinState.FAILED, JoinReason.FAILED
+    if state is JoinState.FAILED and reason is None:
+        reason = JoinReason.FAILED
+    if state is not JoinState.FAILED:
+        reason = None
+    return JoinOutcome(lines[2], state, reason, at)
+
+
+# One request at a time: a second one while the first waits to be taken
+# would replace it unseen.
+_join_lock = threading.Lock()
+
+
+def request_join(  # pylint: disable=too-many-arguments
+    ssid: str,
+    password: str,
+    start_unit: Callable[[str], bool],
+    *,
+    request: Path = JOIN_REQUEST,
+    claim_s: float = JOIN_CLAIM_S,
+    poll_s: float = 0.1,
+) -> bool:
+    """Hand ssid and password to zeitmaschine-wlan join; whether its unit
+    took them. The password goes into a file only this user may read,
+    which the unit deletes; never onto a command line nor into a log.
+
+    The caller checks ssid_problem() and password_problem() first.
+    start_unit starts a unit and says whether systemd took it; it must not
+    wait for the unit's end: the hotspot goes down a few seconds after the
+    request was taken.
+    """
+    # Not with: a second request must not wait for the first.
+    # pylint: disable-next=consider-using-with
+    if not _join_lock.acquire(blocking=False):
+        return False
+    try:
+        request.unlink(missing_ok=True)
+        # Never through a link someone put there; created unreadable to
+        # others, as the folder is.
+        descriptor = os.open(
+            request,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+        )
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            file.write(f"{ssid}\n{password}\n")
+        if not start_unit(JOIN_UNIT):
+            request.unlink(missing_ok=True)
+            return False
+        deadline = time.monotonic() + claim_s
+        while request.exists():
+            if time.monotonic() >= deadline:
+                logger.error("%s did not take the request", JOIN_UNIT)
+                request.unlink(missing_ok=True)
+                return False
+            time.sleep(poll_s)
+        return True
+    except OSError as error:
+        logger.error("join request %s: %s", request, error)
+        with contextlib.suppress(OSError):
+            request.unlink(missing_ok=True)
+        return False
+    finally:
+        _join_lock.release()
 
 
 def _nmcli(*args: str) -> str | None:
