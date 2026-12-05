@@ -6,6 +6,7 @@ the id a request sent. Bad fields are answered as in recording.py.
 
 from datetime import datetime
 from enum import IntEnum
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -143,7 +144,7 @@ async def change_scene(
     scene_id: str, body: SceneChange, request: Request
 ) -> None:
     """Rename, describe, hide or show a scene; 404 for an unknown id."""
-    scene = _listed(request, scene_id)
+    scene = listed_scene(request, scene_id)
     changes: dict[str, Any] = body.model_dump(exclude_unset=True)
     await written(update_scene_meta, scene.path, **changes)
     await request.app.state.hub.refresh_status()
@@ -163,24 +164,36 @@ async def get_thumb(
 ) -> Response:
     """Frame index (its index column) turned clockwise by turn degrees and
     scaled to at least w px wide, as JPEG."""
-    scene = _listed(request, scene_id)
+    scene = listed_scene(request, scene_id)
     # Newest first: the thumbnail the list asks for is the last frame.
     # reversed() keeps the list it started on; a reload may replace it.
     frame = next((f for f in reversed(scene.frames) if f.index == index), None)
     if frame is None:
         raise HTTPException(404, detail="Dieses Bild gibt es nicht.")
-    path = scene.path / frame.file
-    jpeg = await request.app.state.thumbs.get(path, w, turn)
+    return await thumb_response(
+        request, scene.path / frame.file, w, turn, THUMB_CACHE_CONTROL
+    )
+
+
+async def thumb_response(  # pylint: disable=too-many-arguments
+    request: Request,
+    path: Path,
+    width: int,
+    turn: int,
+    cache_control: str,
+) -> Response:
+    """The frame at path as a thumbnail; 404 if it cannot be read."""
+    jpeg = await request.app.state.thumbs.get(path, width, turn)
     if jpeg is None:
         raise HTTPException(404, detail="Dieses Bild ist nicht lesbar.")
     return Response(
         jpeg,
         media_type="image/jpeg",
-        headers={"Cache-Control": THUMB_CACHE_CONTROL},
+        headers={"Cache-Control": cache_control},
     )
 
 
-def _listed(request: Request, scene_id: str) -> Scene:
+def listed_scene(request: Request, scene_id: str) -> Scene:
     """The scene the catalog lists under this id, else a 404."""
     catalog: Catalog = request.app.state.catalog
     scene = catalog.scene(scene_id)

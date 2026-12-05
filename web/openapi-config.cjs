@@ -10,5 +10,5 @@ module.exports = {
   // A server-sent event stream, not a query: events.ts reads it.
   // Thumbnail and camera preview are JPEGs for an <img>, not store data.
   filterEndpoints: (name) =>
-    !["events", "getThumb", "getPreviewImage"].includes(name),
+    !["events", "getThumb", "getTrashThumb", "getPreviewImage"].includes(name),
 };

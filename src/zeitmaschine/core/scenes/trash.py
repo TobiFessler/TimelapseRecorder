@@ -57,13 +57,15 @@ class NotFound(Exception):
 class TrashedScene:  # pylint: disable=too-many-instance-attributes
     """A scene in the trash, as the trash list shows it.
 
-    id: its folder name in the trash, usually the id it had as a scene.
+    id: its folder name in the trash, usually the id it had as a scene;
+    path: that folder.
     readable: scene.toml loads; else title is the id and frames are 0.
     size_bytes: what purging it frees, as allocated on disk.
     deleted_at: when it was moved to the trash, in seconds since the epoch.
     """
 
     id: str
+    path: Path
     title: str
     readable: bool
     hidden: bool
@@ -207,6 +209,7 @@ def describe(folder: Path) -> TrashedScene:
     meta = scene.meta if scene is not None else None
     return TrashedScene(
         id=folder.name,
+        path=folder,
         title=meta.title if meta is not None else folder.name,
         readable=meta is not None,
         hidden=meta.hidden if meta is not None else False,

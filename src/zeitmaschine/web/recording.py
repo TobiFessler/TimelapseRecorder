@@ -196,12 +196,20 @@ async def written[T](write: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     Without it the phone gets a bare 500 and blames the connection, while
     the likely cause is the SD card.
     """
+    return await on_disk("Speichern", write, *args, **kwargs)
+
+
+async def on_disk[T](
+    action: str, work: Callable[..., T], *args: Any, **kwargs: Any
+) -> T:
+    """work(...) off the loop; a failure becomes a German 500 that says
+    `<action> fehlgeschlagen` and why."""
     try:
-        return await asyncio.to_thread(write, *args, **kwargs)
+        return await asyncio.to_thread(work, *args, **kwargs)
     except (OSError, SceneError) as error:
-        logger.exception("%s failed", write.__name__)
+        logger.exception("%s failed", work.__name__)
         raise HTTPException(
-            500, detail=f"Speichern fehlgeschlagen: {_reason(error)}"
+            500, detail=f"{action} fehlgeschlagen: {_reason(error)}"
         ) from error
 
 

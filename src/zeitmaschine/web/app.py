@@ -40,11 +40,13 @@ from zeitmaschine.web import (
     status,
 )
 from zeitmaschine.web import system as system_api
+from zeitmaschine.web import trash
 from zeitmaschine.web.buttons import BOOT_CONFIG
 from zeitmaschine.web.events import STATUS_PERIOD_S, EventHub
 from zeitmaschine.web.status import StatusReader
 from zeitmaschine.web.system import System
 from zeitmaschine.web.thumbs import Thumbs
+from zeitmaschine.web.trash import TrashList
 
 logger = logging.getLogger(__name__)
 
@@ -111,11 +113,13 @@ def create_app(  # pylint: disable=too-many-arguments
     app.state.hub = hub
     app.state.catalog = catalog
     app.state.thumbs = Thumbs()
+    app.state.trash = TrashList(config.data_dir)
     app.add_middleware(_own_pages_only)
     app.include_router(status.router)
     app.include_router(events.router)
     app.include_router(recording.router)
     app.include_router(scenes.router)
+    app.include_router(trash.router)
     app.include_router(camera.router)
     app.include_router(system_api.router)
     app.include_router(player.router)
