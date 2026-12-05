@@ -556,7 +556,7 @@ Keep the old card and the stick as a backup.
 
 The old pictures only know the time since the recording started; the
 clock time from the file date counts as unconfirmed. So old scenes show
-`Tag 03 · 14 h` instead of a clock time. From day 128 of a recording on,
+only the day, `Tag 03`, without a clock time. From day 128 of a recording on,
 the old stamp reads the days wrong.
 
 ## Troubleshooting
