@@ -162,7 +162,7 @@ allem: [README](../README.md) und [operations.md](operations.md).
 - [ ] Die Wiedergabe läuft beim Umschalten in beide Richtungen ohne
       Ruckeln weiter (bei 1× zusehen); `systemctl show -p NRestarts
       zeitmaschine-player` bleibt gleich.
-- [ ] Servicemodus „WLAN“: Passwort und zwei QR-Codes. Handykamera auf
+- [ ] Servicemodus „WLAN & Weboberfläche“: Passwort und zwei QR-Codes. Handykamera auf
       „WLAN verbinden“ → Handy im Hotspot (iPhone: _offen_, Android:
       _offen_).
 - [ ] DNS-Wildcard: Laptop im Hotspot, `nslookup example.com` und
@@ -237,7 +237,7 @@ allem: [README](../README.md) und [operations.md](operations.md).
       this boot`). Ergebnis: _offen_. `cat /run/zeitmaschine/wlan-auto`
       zeigt `no-network`; `./zm wlan status` `hotspot now (Zeitmaschine,
       10.42.0.1; automatic: no known Wi-Fi found), client at boot`;
-      Servicemodus „WLAN“ und Systemseite im Webinterface zeigen „Hotspot
+      Servicemodus „WLAN & Weboberfläche“ und Systemseite im Webinterface zeigen „Hotspot
       (automatisch, kein bekanntes WLAN gefunden)“.
 - [ ] Falsches Heim-WLAN-Passwort (am Router ändern, oder das gespeicherte
       Profil: `sudo nmcli connection modify <Heim-WLAN> wifi-sec.psk
@@ -331,10 +331,10 @@ tun: [operations.md](operations.md), „Web interface“. Ohne Kamera am Pi 3 ni
 nichts auf; was Bilder braucht, steht in Teil B.
 
 - [ ] Client-Modus: Handy im selben WLAN wie der Pi, `http://<Pi-Adresse>/`
-      (Adresse aus Servicemodus „WLAN“ oder System-Seite) öffnet die
+      (Adresse aus Servicemodus „WLAN & Weboberfläche“ oder System-Seite) öffnet die
       Statusseite, oben rechts „Verbunden“. iPhone: _offen_, Android:
       _offen_
-- [ ] Client-Modus, Servicemodus „WLAN“: ein QR-Code „Webinterface
+- [ ] Client-Modus, Servicemodus „WLAN & Weboberfläche“: ein QR-Code „Webinterface
       öffnen“, darüber `Adresse: http://<Rechnername>.local/` und klein
       `oder http://<IP>/`. Handykamera auf den QR-Code öffnet die
       Statusseite. iPhone: _offen_, Android: _offen_. Ein Android, das
@@ -344,7 +344,7 @@ nichts auf; was Bilder braucht, steht in Teil B.
       QR-Code „Webinterface öffnen“ oder `http://10.42.0.1/`: Statusseite.
       iPhone: _offen_, Android: _offen_
 - [ ] Ein Link für beide Modi: `http://<Rechnername>.local/` (Name aus
-      Servicemodus „WLAN“, Zeile „Adresse“, oder System-Seite) öffnet die
+      Servicemodus „WLAN & Weboberfläche“, Zeile „Adresse“, oder System-Seite) öffnet die
       Statusseite, im Hotspot und im Client-Modus. Vorher auf dem Pi
       `systemctl is-active avahi-daemon` (active); im Hotspot antwortet
       `ping -c1 <Rechnername>.local` vom Mac mit 10.42.0.1 (mDNS).

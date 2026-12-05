@@ -155,7 +155,7 @@ Then either reboot the Pi once the router is up, or pick „Hotspot
 ausschalten“ in the service mode. The same goes for a phone's personal
 hotspot as the known Wi-Fi: keep its settings page open while the Pi
 boots. A switch by hand while the check is still waiting wins; the check
-then leaves the WLAN alone. The service mode („WLAN“) and the
+then leaves the WLAN alone. The service mode („WLAN & Weboberfläche“) and the
 web interface's System page show „Hotspot (automatisch, kein bekanntes
 WLAN gefunden)“ or „Hotspot (automatisch, WLAN nicht erreichbar)“, and
 `./zm wlan status` says for example:
@@ -171,7 +171,7 @@ at boot. A Pi stored in hotspot mode is left alone.
 **Password:** `./zm install` creates it once at random: 12 characters from
 lowercase letters and digits without l, o, 0 and 1, in groups of four
 (like `k7mx-p3qa-9vte`). It stays the same, also on every later
-`./zm install`. It is shown only in the service mode under „WLAN“, as text
+`./zm install`. It is shown only in the service mode under „WLAN & Weboberfläche“, as text
 and as a QR code; `zm` and the logs never show it. A new password comes
 only from „Hotspot-WLAN-Passwort neu“ in the service mode or from:
 
@@ -189,7 +189,7 @@ set. `./zm install` then stops and says what to do:
 reports „fehlgeschlagen“ (failed) and the Pi stays in client mode, also
 after a reboot.
 
-**QR codes:** service mode → „WLAN“ shows the QR code „Webinterface
+**QR codes:** service mode → „WLAN & Weboberfläche“ shows the QR code „Webinterface
 öffnen“ in both modes. In client mode it opens `http://<host name>.local/`,
 which stays right when the router hands out a new address; a phone that
 cannot resolve the name (some older Androids) uses the small IP address

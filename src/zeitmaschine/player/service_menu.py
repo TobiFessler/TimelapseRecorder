@@ -56,7 +56,7 @@ HOTSPOT_OFF = Entry(
 # HOTSPOT_ON stands for the hotspot entry, see menu().
 MENU = (
     Entry("Kamera ausrichten", page=ServicePage.AIM),
-    Entry("WLAN", page=ServicePage.WLAN),
+    Entry("WLAN & Weboberfläche", page=ServicePage.WLAN),
     HOTSPOT_ON,
     Entry(
         "Hotspot-WLAN-Passwort neu",

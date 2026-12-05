@@ -74,7 +74,7 @@ SHORT = 2 * FPS
 # The service menu of E6, in its order.
 MENU = (
     "Kamera ausrichten",
-    "WLAN",
+    "WLAN & Weboberfläche",
     "Hotspot einschalten",
     "Hotspot-WLAN-Passwort neu",
     "Tastentest",
@@ -1268,7 +1268,7 @@ def test_e6_a_double_play_at_a_dialog_requests_at_most_once(presses, actions):
     ("entry", "page"),
     [
         ("Kamera ausrichten", ServicePage.AIM),
-        ("WLAN", ServicePage.WLAN),
+        ("WLAN & Weboberfläche", ServicePage.WLAN),
         ("Tastentest", ServicePage.KEY_TEST),
     ],
 )
@@ -1279,7 +1279,7 @@ def test_e6_play_opens_the_view_of_the_entry(entry, page):
     assert director.view(t).service.page is page
 
 
-@pytest.mark.parametrize("entry", ["Kamera ausrichten", "WLAN"])
+@pytest.mark.parametrize("entry", ["Kamera ausrichten", "WLAN & Weboberfläche"])
 @pytest.mark.parametrize("button", list(Button))
 def test_e6_any_key_closes_a_view_back_to_the_menu(entry, button):
     director, _ = make(scene("a"))
@@ -1363,7 +1363,7 @@ def test_e6_key_test_closes_only_after_5_s_without_a_press(idle, page):
     [
         pytest.param([], id="menu"),
         pytest.param([*select("Herunterfahren"), PLAY, FORWARD], id="dialog"),
-        pytest.param([*select("WLAN"), PLAY], id="view"),
+        pytest.param([*select("WLAN & Weboberfläche"), PLAY], id="view"),
     ],
 )
 @pytest.mark.parametrize(
@@ -1497,7 +1497,7 @@ def test_e6_buttons_never_reach_playback_while_service_mode_is_open(presses):
     [
         pytest.param([], id="menu"),
         pytest.param([*select("Herunterfahren"), PLAY], id="dialog"),
-        pytest.param([*select("WLAN"), PLAY], id="view"),
+        pytest.param([*select("WLAN & Weboberfläche"), PLAY], id="view"),
     ],
 )
 def test_s5_e6_both_scene_keys_in_service_mode_do_what_the_first_does(
