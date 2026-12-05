@@ -262,7 +262,7 @@ REFRESHES = round(P.anfahren * HZ) + 1
     ("pause", "label"),
     [
         pytest.param(False, "JETZT", id="catching-up-at-1x"),
-        pytest.param(True, "Tag 02 · 05:00", id="paused-on-the-way"),
+        pytest.param(True, "Tag 02", id="paused-on-the-way"),
     ],
 )
 def test_o7_l4_jetzt_stays_while_1x_catches_up_with_several_new_frames(
@@ -356,7 +356,7 @@ def make_restarted(data_dir, start_wall, confirmed):
 RESTARTS = [
     pytest.param(START, True, "Tag 03 · 14:30", 2 * DAY + 9000, id="start"),
     pytest.param(None, True, "Tag 02 · 14:30", LAGGING, id="no-start-wall"),
-    pytest.param(START, False, "Tag 02 · 01:00", LAGGING, id="l9-unconfirmed"),
+    pytest.param(START, False, "Tag 02", LAGGING, id="l9-unconfirmed"),
 ]
 
 

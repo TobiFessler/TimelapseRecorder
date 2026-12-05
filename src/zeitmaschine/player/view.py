@@ -215,38 +215,15 @@ def ago_text(seconds: float) -> str:
     return f"vor {_span(seconds, dative=True)}"
 
 
-def time_label(day: int, elapsed_s: float, wall: datetime | None) -> str:
-    """Real time at a frame (O6), e.g. `Tag 03 · 14:32` or `Tag 03 · 14 h`.
-
-    wall is the frame's confirmed local time (L9); without it the label
-    counts hours since the start of the recording day.
-    """
-    return f"{day_text(day)}{TIME_SEPARATOR}{clock_text(elapsed_s, wall)}"
-
-
 def day_text(day: int) -> str:
     """The day of the recording at a frame (O6), e.g. `Tag 03`."""
     return f"Tag {day:02d}"
 
 
-def clock_text(
-    elapsed_s: float,
-    wall: datetime | None,
-    minutes: bool = True,
-    by_day: bool = True,
-) -> str:
-    """The time at a frame (O6, O10), e.g. `14:32` or `14 h`.
-
-    wall is the confirmed time of day. Without it the time counts from the
-    start of the recording day, or with by_day False from the start of the
-    recording, past 24 h.
-    """
-    if wall is not None:
-        return f"{wall:%H:%M}" if minutes else f"{wall:%H} h"
-    span = elapsed_s % _DAY_S if by_day else elapsed_s
-    hours, mins = divmod(math.floor(span / 60), 60)
-    # Two digits, so the label keeps its width while scrubbing.
-    return f"{hours:02d}:{mins:02d}" if minutes else f"{hours:02d} h"
+def clock_text(wall: datetime, minutes: bool) -> str:
+    """The confirmed time of day at a frame (O6, L9), e.g. `14:32`, or
+    `14 h` without minutes (O10)."""
+    return f"{wall:%H:%M}" if minutes else f"{wall:%H} h"
 
 
 def _span(seconds: float, dative: bool = False) -> str:

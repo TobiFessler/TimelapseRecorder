@@ -877,13 +877,11 @@ class Director:  # pylint: disable=too-many-instance-attributes
         parts = []
         if day > 0.0:
             parts.append(TimePart(day_text(frame_time.day), day))
-        if hours > 0.0:
+        # Hours since the start would look just like a time of day, so
+        # without a confirmed one the clock part stays away (O6, L9).
+        if hours > 0.0 and wall is not None:
             minutes = alpha(settings.minutes) > 0.0
-            # Whether the day ever shows, not whether it shows now: the
-            # hours must not jump while the day fades (O6).
-            by_day = settings.day is not Visibility.NEVER
-            text = clock_text(frame_time.elapsed_s, wall, minutes, by_day)
-            parts.append(TimePart(text, hours))
+            parts.append(TimePart(clock_text(wall, minutes), hours))
         return tuple(parts)
 
     def _opening_progress(self, now: float | None) -> float | None:
