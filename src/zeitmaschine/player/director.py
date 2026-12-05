@@ -27,6 +27,7 @@ from zeitmaschine.player.service_menu import (
     YES,
     Entry,
     ServiceAction,
+    legend,
     menu,
 )
 from zeitmaschine.player.transport import Direction, Rewind, Transport
@@ -883,4 +884,5 @@ class Director:  # pylint: disable=too-many-instance-attributes
             dialog=dialog,
             page=self._page,
             keys=tuple(self._key_names),
+            legend=legend(self._page, dialog is not None),
         )

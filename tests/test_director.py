@@ -41,6 +41,7 @@ from zeitmaschine.player.service_menu import KEY_TEST_IDLE, ServiceAction
 from zeitmaschine.player.transport import Direction
 from zeitmaschine.player.view import (
     Edge,
+    LegendItem,
     PreviewCard,
     ServiceDialog,
     ServicePage,
@@ -1377,6 +1378,73 @@ def test_e6_key_test_closes_only_after_5_s_without_a_press(idle, page):
     )
 
 
+ALL_BUTTONS = (BACK, PLAY, FORWARD, PREV, NEXT)
+
+
+@pytest.mark.parametrize(
+    ("presses", "legend"),
+    [
+        pytest.param(
+            [],
+            (
+                LegendItem((BACK, FORWARD), "Auswahl"),
+                LegendItem((PLAY,), "Öffnen"),
+                LegendItem((PREV, NEXT), "Schließen"),
+            ),
+            id="menu",
+        ),
+        pytest.param(
+            [*select("Herunterfahren"), PLAY, FORWARD],
+            (
+                LegendItem((BACK, FORWARD), "Wählen"),
+                LegendItem((PLAY,), "Bestätigen"),
+                LegendItem((PREV, NEXT), "Abbrechen"),
+            ),
+            id="dialog",
+        ),
+        pytest.param(
+            [*select("Kamera ausrichten"), PLAY],
+            (LegendItem(ALL_BUTTONS, "Zurück"),),
+            id="aim",
+        ),
+        pytest.param(
+            [*select("WLAN & Weboberfläche"), PLAY],
+            (LegendItem(ALL_BUTTONS, "Zurück"),),
+            id="wlan",
+        ),
+        pytest.param(
+            [*select("Tastentest"), PLAY, BACK],
+            (
+                LegendItem(ALL_BUTTONS, "Anzeigen"),
+                LegendItem((), "5 s nichts drücken: zurück"),
+            ),
+            id="key-test",
+        ),
+    ],
+)
+def test_e6_the_legend_says_what_each_button_does_now(presses, legend):
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *presses)
+
+    assert director.view(t).service.legend == legend
+
+
+def test_e6_the_legend_follows_a_closed_dialog_and_view_back_to_the_menu():
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0)
+    menu_legend = director.view(start).service.legend
+    t = taps(director, start, *select("Herunterfahren"), PLAY, PREV)
+    to_wlan = [BACK] * (
+        MENU.index("Herunterfahren") - MENU.index("WLAN & Weboberfläche")
+    )
+    t = taps(director, t, *to_wlan, PLAY, NEXT)
+
+    service = director.view(t).service
+
+    assert (service.dialog, service.page) == (None, None)
+    assert service.legend == menu_legend
+
+
 @pytest.mark.parametrize(
     "presses",
     [
@@ -1693,7 +1761,7 @@ def test_e6_arrow_keys_select_and_stop_at_the_ends(presses, selected):
     ("entry", "page"),
     [
         ("Kamera ausrichten", ServicePage.AIM),
-        ("WLAN", ServicePage.WLAN),
+        ("WLAN & Weboberfläche", ServicePage.WLAN),
         ("Tastentest", ServicePage.KEY_TEST),
     ],
 )
@@ -1769,7 +1837,7 @@ def test_e6_keys_cancel_a_dialog_back_to_the_menu(presses):
     )
 
 
-@pytest.mark.parametrize("entry", ["Kamera ausrichten", "WLAN"])
+@pytest.mark.parametrize("entry", ["Kamera ausrichten", "WLAN & Weboberfläche"])
 @pytest.mark.parametrize("key", [UP, DOWN, ENTER, BACKSPACE])
 def test_e6_keys_close_a_view_back_to_the_menu(entry, key):
     director, _ = make(scene("a"))
