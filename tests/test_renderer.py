@@ -15,6 +15,7 @@ from zeitmaschine.core.scenes.format import Crop
 from zeitmaschine.pi.network import Fallback, NetworkMode, NetworkState
 from zeitmaschine.player.frames import Frame
 from zeitmaschine.player.renderer import (
+    _QR_MAX,
     AMBER,
     OFF_WHITE,
     DisplayConfig,
@@ -940,11 +941,29 @@ def test_e8_the_qr_codes_take_the_room_under_the_wlan_lines(
     assert rendered[0].startswith("Modus: Hotspot")
     assert "Adresse: http://zeitmaschine-festival.local/" in rendered
     assert "oder http://192.168.100.100/" in rendered
-    # The room the status left goes to the codes: on 1080 lines both get
-    # at least 8 screen pixels per module, three times the least.
+    # The room the status left goes to the codes, up to _QR_MAX of the
+    # shorter side: on 1080 lines both get at least 6 screen pixels per
+    # module, twice the least, and none is larger than the cap.
     assert len(drawn_codes) == 2
     for modules, code, _ in drawn_codes:
-        assert code.width // modules >= 8
+        assert code.width // modules >= 6
+        assert code.width <= 1080 * _QR_MAX
+
+
+def test_e8_one_qr_code_stays_small_enough_to_scan_from_close(
+    make_renderer, drawn_codes
+):
+    view = View(service=ServiceView(lines=(), page=ServicePage.WLAN))
+    page = wlan_page(
+        NetworkState(NetworkMode.CLIENT, "Atelier", "192.168.1.2"),
+        "zeitmaschine.local",
+    )
+
+    make_renderer(size=(1080, 1920)).draw(view, None, None, wlan=page)
+
+    # A code across the whole width would make a phone step far back.
+    ((_, code, _),) = drawn_codes
+    assert code.width <= 1080 * _QR_MAX
 
 
 def test_e6_status_lines_are_wrapped_only_when_they_change(

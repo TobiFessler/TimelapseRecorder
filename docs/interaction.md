@@ -382,7 +382,7 @@ einem Neustart die Uhrzeit nicht.
   WLAN & Weboberfläche alle fünf Tasten: Zurück. Im Tastentest alle fünf:
   Anzeigen, dazu „5 s nichts drücken: zurück“. Menü, Dialog und Ansichten
   enden über der Legende; die QR-Codes der WLAN-Ansicht nehmen den Platz
-  bis dahin. Passt die Legende nicht in eine Zeile, bricht sie
+  bis dahin, höchstens 40 % der kürzeren Seite (E8). Passt die Legende nicht in eine Zeile, bricht sie
   zwischen den Teilen um; ist ein Teil allein zu breit, fällt sein Text
   weg, die Knöpfe bleiben.
 - **E7** Desktop für Wartung. Hin: Esc auf einer angeschlossenen Tastatur,
@@ -408,7 +408,8 @@ einem Neustart die Uhrzeit nicht.
   Servicemodus, als Text und als QR-Code. Die Ansicht „WLAN &
   Weboberfläche“ zeigt nur das WLAN: Modus, Netzname, im Hotspot das
   Passwort, die Adresse mit der IP-Adresse darunter und die QR-Codes, so
-  groß der Platz erlaubt; darüber höchstens die Zeile zur Unterspannung
+  groß der Platz erlaubt, aber höchstens 40 % der kürzeren Bildschirmseite,
+  damit man sie aus der Nähe scannt; darüber höchstens die Zeile zur Unterspannung
   (E6). Im Hotspot sind es zwei QR-Codes (Verbinden; Adresse des
   Webinterface), sonst nur der zur Adresse, sobald der Pi eine hat, auch wenn
   der Modus unbekannt ist (kein NetworkManager, wie auf dem Mac). Im Hotspot öffnet sich nach dem Verbinden das Webinterface

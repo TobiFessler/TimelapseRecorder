@@ -110,6 +110,10 @@ _RING_STEPS = 72
 _RING_TRACK_ALPHA = 0.3
 _STALE_BORDER = 0.02  # amber frame of a stale camera picture, of the width
 _QR_GAP = 0.05  # between two QR codes, of the logical width
+# A QR code at most this much of the shorter side: a code across the whole
+# screen makes a phone step back to get it into its camera's frame; this is
+# about the size each of the hotspot's two codes has anyway.
+_QR_MAX = 0.4
 _WLAN_LINE_STEP = 1.3  # in units of the text height
 # The legend at the bottom of the service screen: each button a lit disc
 # with its symbol, as on the machine, then what it does now. In the menu's
@@ -961,7 +965,8 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self, wlan: WlanPage | None, top: float, bottom: float
     ) -> None:
         """E8: mode, name, address (and password); the QR codes below in
-        all the room down to their captions above bottom."""
+        the room down to their captions above bottom, but no larger than
+        _QR_MAX of the shorter side."""
         if wlan is None:
             return
         width, _ = self._logical
@@ -972,7 +977,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         cell = (width - 2 * margin - (count - 1) * gap) / count
         # Room below for the captions: _draw_qr's gap, a line, a margin.
         bottom -= margin / 3 + self._fonts["small"].get_height() + margin / 2
-        side = min(cell, bottom - top)
+        side = min(cell, bottom - top, min(self._logical) * _QR_MAX)
         textures = {}
         for index, code in enumerate(wlan.codes):
             texture = self._qr_textures.get(code.payload) or self._qr(code)
