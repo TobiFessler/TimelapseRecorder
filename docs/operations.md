@@ -497,8 +497,10 @@ the old stamp reads the days wrong.
   Trixie“:** wrong system (Bookworm, 32-bit). Flash a new card, see
   [README](../README.md). Nothing was changed.
 - **Under-voltage** („Strom: Unterspannung jetzt!“ or „… seit dem
-  Start“ at the top of the service mode, in amber; a warning on the web
-  interface's System page; `power: …` in `./zm logs`): the Pi's firmware
+  Start“ at the top of the service mode, in amber; on the web interface's
+  System page a red warning, or for one that has passed the note „Die
+  Stromversorgung war seit dem Start zeitweise zu schwach“; `power: …`
+  once in `./zm logs`): the Pi's firmware
   saw its supply drop below about 4.6 V, now or at some point since boot.
   „gedrosselt“ means it also slowed the CPU down. A weak supply makes
   installs and updates crash and leaves empty or broken files. Use the
@@ -506,9 +508,10 @@ the old stamp reads the days wrong.
   and a short, thick cable, no USB hub or phone charger, then reboot: the
   „seit dem Start“ flag clears only with a reboot. `vcgencmd
   get_throttled` shows the raw bits (`0x0` is good; `0x50005` is
-  under-voltage and throttling now and since boot). „Gedrosselt jetzt“
-  without under-voltage is most likely heat: give the Pi air or a heat
-  sink.
+  under-voltage and throttling now and since boot). „Jetzt gedrosselt“,
+  a plain line without under-voltage, is most likely heat: give the Pi
+  air or a heat sink. Heat that only happened since boot shows nowhere
+  but on the status page's note.
 - **Black screen, player keeps restarting:** `./zm logs -f`. An error in
   `config.toml` is shown there with section and key.
 - **Buttons do not respond:** rebooted after `./zm install`? After every

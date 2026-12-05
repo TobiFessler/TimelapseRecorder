@@ -118,9 +118,13 @@ it no longer. Not a Pi or no answer: no flags, never an error.
 `GET /api/system` and `GET /api/status` (`system.throttled`) carry them
 as `throttled`: an object of eight booleans (`under_voltage`,
 `freq_capped`, `throttled`, `soft_temp_limit` and each with
-`_occurred` for since boot), or `null`. The System page warns of
-under-voltage now or since boot, with advice on the power supply; the
-service mode shows the same as its first status line, in amber (E6).
+`_occurred` for since boot), or `null`. Only under-voltage is a power
+problem: the System page alerts to one now and notes one since boot,
+with advice on the power supply, and asks again every 10 s; the service
+mode shows it as its first status line, in amber, never dropped (E6).
+Throttling now without it is a plain service line „Jetzt gedrosselt“;
+throttling or heat only since boot shows in neither (the status page's
+note has it).
 
 ## Network mode
 

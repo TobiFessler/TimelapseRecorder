@@ -315,10 +315,12 @@ einem Neustart die Uhrzeit nicht.
   Statuszeile: Version, Szenenanzahl, freier Speicher, verlorene Frames,
   Uhrzeit (bestätigt/unbestätigt), WLAN-Modus und Adresse, Kamera (Zeit seit
   der letzten Aufnahme, letzter Fehler). Meldet die Firmware des Pi
-  Unterspannung oder Drosselung, steht davor, ganz oben und in Bernstein,
-  eine Zeile dazu, etwa „Strom: Unterspannung jetzt!“, „Strom:
-  Unterspannung seit dem Start“ oder „Gedrosselt jetzt“ (ohne
-  Unterspannung, meist Hitze); sonst fehlt sie. Darunter ein Menü: Kamera ausrichten
+  Unterspannung, jetzt oder seit dem Start, steht davor, ganz oben und in
+  Bernstein, „Strom: Unterspannung jetzt!“ oder „Strom: Unterspannung seit
+  dem Start“, mit „gedrosselt“, wenn der Pi gerade gedrosselt ist. Ist er
+  ohne Unterspannung gerade gedrosselt (meist Hitze), steht dort eine
+  gewöhnliche Zeile „Jetzt gedrosselt“; Drosselung oder Hitze, die nur seit
+  dem Start einmal war, zeigt der Servicemodus nicht. Darunter ein Menü: Kamera ausrichten
   · WLAN · Hotspot einschalten · Hotspot-WLAN-Passwort neu · Tastentest · Neue
   Live-Szene · Update · Pi neu starten · Herunterfahren · Desktop. Läuft der Hotspot,
   heißt der Eintrag „Hotspot ausschalten“, sonst (auch wenn der WLAN-Modus
@@ -351,8 +353,10 @@ einem Neustart die Uhrzeit nicht.
   Dialog gilt dann als abgebrochen.
   Das Menü geht den Statuszeilen vor: Passt es nicht ganz darunter, fallen
   Statuszeilen in derselben Reihenfolge weg wie in der WLAN-Ansicht, bis es
-  passt, nur die Kamerazeilen, die letzte Aktion und die Stromzeile nicht;
-  die Stromzeile bleibt auch über den QR-Codes und dem Kamerabild. Reicht das nicht
+  passt, nur die Kamerazeilen, die letzte Aktion und die Zeile zur
+  Unterspannung nicht; diese bleibt auch über den QR-Codes und dem
+  Kamerabild, auf Bildschirmen von 640×360 und kleiner auch auf Kosten der
+  Mindestgröße der QR-Codes. Reicht das nicht
   (kleiner Bildschirm), rollt das Menü mit der Auswahl, mit mindestens drei
   sichtbaren Zeilen, und ein Pfeil am Rand zeigt, dass darüber oder
   darunter Einträge verborgen sind.
