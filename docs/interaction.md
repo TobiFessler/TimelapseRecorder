@@ -341,7 +341,7 @@ einem Neustart die Uhrzeit nicht.
   Diese Bilder werden nicht gespeichert, die normale Aufnahme läuft weiter.
   „WLAN & Weboberfläche“ zeigt Modus, Netzname, Adresse und QR-Codes, von
   den Statuszeilen nur die zur Unterspannung (E8). Tastentest zeigt jede gedrückte Taste
-  mit Namen; die Ansicht schließt erst nach 5 s ohne Tastendruck. Neue
+  mit Namen, darüber alle Statuszeilen wie im Menü; die Ansicht schließt erst nach 5 s ohne Tastendruck. Neue
   Live-Szene startet sofort mit dem Titel „Live“ und Datum, wenn die Uhrzeit
   bestätigt ist, sonst „Live“ mit fortlaufender Nummer. Update („Wirklich auf
   den neuesten Stand updaten? Die Aufnahme pausiert kurz.“) holt den
