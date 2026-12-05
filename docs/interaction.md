@@ -257,8 +257,11 @@ einem Neustart die Uhrzeit nicht.
 - **L9** Eine Uhrzeit wird nur angezeigt, wenn sie für das Bild bestätigt
   ist (O6).
   - Die Uhr des Pi gilt als bestätigt, sobald der Netzwerk-Zeitabgleich sie
-    bestätigt hat, und bleibt es bis zum nächsten Neustart des Pi, auch wenn
-    das Netz danach wegfällt.
+    bestätigt hat oder ein Handy sie gestellt hat: Das erste Handy, das nach
+    dem Start des Pi das Webinterface öffnet, stellt die Uhr auf seine
+    Uhrzeit. Sie bleibt bestätigt bis zum nächsten Neustart des Pi, auch
+    wenn das Netz danach wegfällt; bis dahin stellt kein weiteres Handy sie
+    um.
   - Bilder, die vorher seit demselben Start des Pi aufgenommen wurden,
     bekommen ihre Uhrzeit nachträglich, auch über Neustarts des Recorders
     hinweg. Über einen Neustart des Pi hinweg nicht: Bilder aus einer
