@@ -1334,8 +1334,8 @@ def test_e8_any_key_closes_the_address_view_back_to_the_submenu(button):
         pytest.param(
             "Hotspot-WLAN-Passwort neu",
             False,
-            "Zurück",
-            id="off-a-gone-entry-gives-its-place",
+            "Zum Hotspot wechseln",
+            id="off-a-gone-entry-falls-back-on-the-one-before",
         ),
         pytest.param(
             "Zum bekannten WLAN wechseln",
@@ -1356,6 +1356,33 @@ def test_e8_the_open_submenu_follows_the_hotspot_and_keeps_its_choice(
 
     assert service.entries == WLAN_MENU[turned_on]
     assert service.entries[service.selected] == now
+
+
+def test_e8_ja_does_what_a_dialog_asked_though_its_entry_went_away():
+    director = make_for("Hotspot-WLAN-Passwort neu")
+    start = open_service(director, 10.0)
+    t = taps(director, start, *select("Hotspot-WLAN-Passwort neu"), PLAY)
+    director.set_hotspot_on(False)
+
+    question = director.view(t).service.dialog.question
+    t = taps(director, t, FORWARD, PLAY)
+    service = director.view(t).service
+
+    assert question == "Wirklich neues Hotspot-WLAN-Passwort?"
+    assert director.take_actions() == [ServiceAction.NEW_PASSWORD]
+    assert service.entries[service.selected] == "Zum Hotspot wechseln"
+
+
+def test_e8_the_address_view_goes_back_to_the_submenu_as_it_is_now():
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select(ADDRESS), PLAY)
+    director.set_hotspot_on(True)
+    t = taps(director, t, BACK)
+
+    service = director.view(t).service
+
+    assert (service.page, service.entries) == (None, WLAN_MENU[True])
+    assert service.selected == 0
 
 
 def test_e8_the_hotspot_changing_leaves_the_main_menu_as_it_is():

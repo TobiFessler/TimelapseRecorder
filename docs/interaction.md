@@ -336,8 +336,7 @@ einem Neustart die Uhrzeit nicht.
   „Hotspot-WLAN-Passwort neu“ gibt es nur, solange der Hotspot läuft; sonst
   fehlt der Eintrag ganz, statt grau dazustehen. Wechselt der Modus, während
   das Untermenü offen ist, folgen die Einträge sofort; die Auswahl bleibt
-  auf ihrem Eintrag, und fällt er weg, steht sie auf dem, der an seine
-  Stelle rückt. Im Untermenü wählen ◀◀/▶▶ und öffnet Play wie im Menü;
+  auf ihrem Eintrag, und fällt er weg, auf dem davor. Im Untermenü wählen ◀◀/▶▶ und öffnet Play wie im Menü;
   |◀ oder ▶| und „Zurück“ führen eine Ebene zurück ins Menü, auf „WLAN &
   Weboberfläche“. Aktionen (Zum Hotspot wechseln/Zum bekannten WLAN
   wechseln, Hotspot-WLAN-Passwort neu, Neue Live-Szene, Update, Pi neu
@@ -372,7 +371,7 @@ einem Neustart die Uhrzeit nicht.
   Servicemodus sofort, ohne Halten; wer eine Tastatur ansteckt, ist Personal.
   ↑ und ← wirken wie ◀◀, ↓ und → wie ▶▶, Enter (auch auf dem Ziffernblock)
   wie Play; Rücktaste schließt: im Dialog „Abbrechen“, in einer Ansicht
-  zurück ins Menü, im Untermenü zurück ins Menü, im Menü den Servicemodus,
+  zurück in das Menü, aus dem sie kam, im Untermenü zurück ins Menü, im Menü den Servicemodus,
   wie |◀ oder ▶|. Pfeile, Enter
   und F1 zeigt der Tastentest nicht, nur die Rücktaste verlässt ihn. Ist der
   Servicemodus zu, tun diese Tasten nichts, außer F1. Eine Taste, die in

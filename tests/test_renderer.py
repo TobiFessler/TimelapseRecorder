@@ -754,7 +754,7 @@ WLAN_SUBMENU = (
 
 @pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080), (800, 480)])
 def test_e8_a_submenu_shows_its_title_above_all_its_entries(
-    make_renderer, choices, rendered, size
+    make_renderer, choices, rendered, size, monkeypatch
 ):
     title = "WLAN & Weboberfläche"
     view = View(
@@ -762,18 +762,22 @@ def test_e8_a_submenu_shows_its_title_above_all_its_entries(
             lines=MAX_STATUS, entries=WLAN_SUBMENU, selected=3, title=title
         )
     )
-    renderer = make_renderer(size=size)
-    shot(renderer, view)
-    titled = list(choices)
-    choices.clear()
-    untitled = dataclasses.replace(view.service, title="")
-    shot(renderer, View(service=untitled))
+    spans = []
+    draw_title = Renderer._draw_menu_title  # pylint: disable=protected-access
 
-    assert [label for label, _, _ in titled] == list(WLAN_SUBMENU)
+    def record(self, text, top):
+        spans.append((top, draw_title(self, text, top)))
+        return spans[-1][1]
+
+    monkeypatch.setattr(Renderer, "_draw_menu_title", record)
+    shot(make_renderer(size=size), view)
+
+    assert [label for label, _, _ in choices] == list(WLAN_SUBMENU)
     assert title in rendered
-    assert_on_screen(titled, size[1])
-    # The title takes a row of its own above the entries.
-    assert titled[0][2][1] > choices[0][2][1]
+    assert_on_screen(choices, size[1])
+    # The title takes a row of its own, right above the first entry.
+    (top, end), first_top = spans[0], choices[0][2][1]
+    assert top < end <= first_top
 
 
 def test_e6_a_menu_that_fits_shows_no_arrow(make_renderer, choices):

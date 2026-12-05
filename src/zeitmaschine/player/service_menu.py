@@ -132,12 +132,14 @@ def wlan_menu(hotspot_on: bool) -> tuple[Entry, ...]:
 def same_entry(entries: tuple[Entry, ...], entry: Entry, index: int) -> int:
     """Where entry is in entries, which replaced a menu that had it at
     index: the hotspot entry stays chosen as it turns into its other self;
-    for an entry that is gone the one now at its place, or the last."""
+    for an entry that is gone the one before it, so the new password falls
+    back on the hotspot entry, not on Zurück, and a brief misread of the
+    hotspot leaves no surprise."""
     twins = {HOTSPOT_ON: HOTSPOT_OFF, HOTSPOT_OFF: HOTSPOT_ON}
     for candidate in (entry, twins.get(entry)):
         if candidate in entries:
             return entries.index(candidate)
-    return min(index, len(entries) - 1)
+    return min(max(index - 1, 0), len(entries) - 1)
 
 
 # "Abbrechen" comes first and is preselected.

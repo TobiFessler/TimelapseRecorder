@@ -78,8 +78,8 @@ recorder, last capture, last error and last action, and the time while
 it is unconfirmed. Below is the menu:
 
 - ◀◀ / ▶▶ select, ▶/❚❚ opens
-- |◀ or ▶| closes, as do 2 min without input; in the submenu they go back
-  to the menu
+- |◀ or ▶| closes, as do 2 min without input
+- in the submenu |◀ or ▶| go back to the menu
 
 | Entry | What it does |
 | --- | --- |

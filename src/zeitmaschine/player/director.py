@@ -18,6 +18,7 @@ from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
 from zeitmaschine.inputs.input_gate import InputGate
 from zeitmaschine.player.service import page_status
 from zeitmaschine.player.service_menu import (
+    BACK,
     CANCEL,
     DIALOG_BUTTONS,
     KEY_NAMES,
@@ -506,6 +507,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
         logger.info("service mode closed")
         self._close_page(now)
         self._dialog_choice = None  # E6: an open dialog counts as cancelled
+        self._submenu = False
         # The closing scene key stays down, so the other one pressed with it
         # changes no scene (S5).
         self._let_go([b for b in Button if b is not closing], now)
@@ -670,7 +672,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
             self._submenu = True
             self._menu_index = 0
             return
-        if entry.page is None:  # Zurück
+        if entry is BACK:
             self._leave_submenu()
             return
         self._page = entry.page
