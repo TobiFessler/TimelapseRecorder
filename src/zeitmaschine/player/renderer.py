@@ -20,6 +20,7 @@ import numpy as np
 import pygame
 from pygame._sdl2 import video
 
+from zeitmaschine.core.events import Button
 from zeitmaschine.core.scenes.format import Crop
 from zeitmaschine.player.frames import Frame
 from zeitmaschine.player.service import (
@@ -38,6 +39,7 @@ from zeitmaschine.player.view import (
     TIME_SEPARATOR,
     TITLE,
     Edge,
+    LegendItem,
     Overlay,
     PreviewCard,
     ServiceDialog,
@@ -113,6 +115,19 @@ _QR_GAP = 0.05  # between two QR codes, of the logical width
 # _status_room).
 _QR_MIN_MODULE_PX = 3
 _WLAN_LINE_STEP = 1.3  # in units of the text height
+# The legend at the bottom of the service screen: each button a lit disc
+# with its symbol, as on the machine, then what it does now. In the menu's
+# text size, so it reads from a step away.
+_LEGEND_STYLE = "time"
+_LEGEND_ICON = 1.25  # disc diameter, of the text height
+_LEGEND_LINE_STEP = 1.2  # of the disc diameter
+_LEGEND_ICON_GAP = 0.2  # between two discs, of the diameter
+_LEGEND_TEXT_GAP = 0.35  # between the discs and their text, of the diameter
+_LEGEND_ITEM_GAP = 1.2  # between two items, of the diameter
+_LEGEND_ALPHA = 0.8  # of the text; the discs are as bright, but opaque
+_LEGEND_DISC = tuple(round(c * _LEGEND_ALPHA) for c in OFF_WHITE)
+_LEGEND_RULE_ALPHA = 0.3
+_LEGEND_SYMBOL = 0.5  # symbol height, of the disc diameter
 
 # IBM Plex has no ◀ ▶ ❚ (they come out as boxes); the key test names the
 # buttons with them, so they are drawn as ASCII look-alikes.
@@ -184,6 +199,10 @@ class _WholeWrapper(textwrap.TextWrapper):
         reversed_chunks[-1] = chunk[cut:]
 
 
+# One part of a legend line: discs of these buttons, then this text.
+_LegendPiece = tuple[tuple[Button, ...], str]
+
+
 @dataclass(frozen=True)
 class DisplayConfig:
     """The physical display and how pictures are turned onto it.
@@ -246,6 +265,10 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self._wrapped: tuple[tuple[str, ...], list[list[str]]] = ((), [])
         # The first menu entry on screen, where the menu scrolls.
         self._menu_first = 0
+        # The legend last laid out and its lines.
+        self._legend_lines: tuple[
+            tuple[LegendItem, ...], list[list[_LegendPiece]]
+        ] = ((), [])
         # The WLAN view last wrapped, its lines and its note wrapped.
         self._wlan_wrapped: tuple[WlanPage | None, list[str], list[str]] = (
             None,
@@ -598,25 +621,29 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         or a view in its place."""
         wrapped = self._status_parts(service.lines)
         parts = [part for line in wrapped for part in line]
+        # Everything else ends above the legend.
+        bottom = self._logical[1] - self._legend_height(service.legend)
         if service.page is ServicePage.AIM:
-            self._draw_aim(parts, aim)
+            self._draw_aim(parts, aim, bottom)
+            self._draw_legend(service.legend)
             return
         if service.page is ServicePage.WLAN and wlan and wlan.codes:
             parts = self._fitted_status(
-                service.lines, wrapped, self._status_room(wlan)
+                service.lines, wrapped, self._status_room(wlan, bottom)
             )
         elif service.page is None:
-            parts = self._menu_status(service, wrapped)
+            parts = self._menu_status(service, wrapped, bottom)
         top = self._draw_status(parts)
         top += self._margin_y()
         if service.page is ServicePage.KEY_TEST:
-            self._draw_key_test(service.keys, top)
+            self._draw_key_test(service.keys, top, bottom)
         elif service.page is ServicePage.WLAN:
-            self._draw_wlan(wlan, top)
+            self._draw_wlan(wlan, top, bottom)
         else:
-            self._draw_menu(service.entries, service.selected, top)
+            self._draw_menu(service.entries, service.selected, top, bottom)
             if service.dialog is not None:
-                self._draw_dialog(service.dialog)
+                self._draw_dialog(service.dialog, bottom)
+        self._draw_legend(service.legend)
 
     def _status_parts(self, lines: tuple[str, ...]) -> list[list[str]]:
         """Each status line wrapped; the width never changes, so the
@@ -678,38 +705,39 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         )
 
     def _menu_status(
-        self, service: ServiceView, wrapped: list[list[str]]
+        self, service: ServiceView, wrapped: list[list[str]], bottom: float
     ) -> list[str]:
         """The status parts above the menu. The menu comes first: lines are
         dropped in the order of STATUS_DROPS until all entries fit, but not
         CAMERA_STATUS; where that is not enough the menu scrolls instead,
-        and the status leaves it at least _MENU_MIN_ROWS rows."""
+        and the status leaves it at least _MENU_MIN_ROWS rows. bottom is
+        where the legend starts."""
         count = len(service.entries)
-        room = self._menu_status_room(count)
+        room = self._menu_status_room(count, bottom)
         drops = tuple(d for d in STATUS_DROPS if d not in CAMERA_STATUS)
         kept = self._kept_status(service.lines, wrapped, room, drops)
         if len(kept) <= room:
             return kept
-        room = self._menu_status_room(min(count, _MENU_MIN_ROWS))
+        room = self._menu_status_room(min(count, _MENU_MIN_ROWS), bottom)
         return self._fitted_status(service.lines, wrapped, room)
 
-    def _menu_status_room(self, rows: int) -> int:
-        """How many status parts leave the menu rows rows."""
+    def _menu_status_room(self, rows: int, bottom: float) -> int:
+        """How many status parts leave the menu rows rows above bottom."""
         # The margins above and below the status and below the menu.
-        free = self._logical[1] - 3 * self._margin_y()
+        free = bottom - 3 * self._margin_y()
         free -= rows * self._row_height()
         return max(0, int(free // self._status_step()))
 
     def _draw_menu(
-        self, entries: tuple[str, ...], selected: int, top: float
+        self, entries: tuple[str, ...], selected: int, top: float, bottom: float
     ) -> None:
-        """The entries from top down; those that do not fit the height are
+        """The entries from top down to bottom; those that do not fit are
         scrolled out of sight, an arrow on the outermost row shown says
         where."""
-        width, height = self._logical
+        width, _ = self._logical
         margin = width * _MARGIN
         row_h = self._row_height()
-        room = max(1, int((height - self._margin_y() - top) // row_h))
+        room = max(1, int((bottom - self._margin_y() - top) // row_h))
         first = self._menu_window(len(entries), selected, room)
         shown = entries[first : first + room]
         rows = []
@@ -752,14 +780,15 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             (centre_x, tip), (centre_x - size, base), (centre_x + size, base)
         )
 
-    def _draw_dialog(self, dialog: ServiceDialog) -> None:
-        """The question in a box in the middle, its buttons below it."""
-        width, height = self._logical
+    def _draw_dialog(self, dialog: ServiceDialog, bottom: float) -> None:
+        """The question in a box in the middle above bottom, its buttons
+        below it."""
+        width, _ = self._logical
         pad = width * _MARGIN / 2
         question = self._text_texture("description", dialog.question)
         button_h = self._row_height()
         box_h = question.height + button_h + 3 * pad
-        box_y = (height - box_h) / 2
+        box_y = (bottom - box_h) / 2
         box = (pad, box_y, width - 2 * pad, box_h)
         self._fill(box, BLACK, _DIALOG_DARKNESS)
         self._outline(box, 1.0)
@@ -785,7 +814,11 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 self._outline(button, _UNSELECTED_ALPHA)
             self._choice(button, label, selected)
 
-    def _draw_key_test(self, keys: tuple[str, ...], top: float) -> None:
+    def _draw_key_test(
+        self, keys: tuple[str, ...], top: float, bottom: float
+    ) -> None:
+        """Title, hint and the last keys pressed, as many of the newest as
+        fit above bottom."""
         width, _ = self._logical
         margin = width * _MARGIN
         rect = self._text("title", KEY_TEST_TITLE, 1.0, midtop=(width / 2, top))
@@ -796,14 +829,19 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         row_h = self._row_height()
         if not keys:
             self._text("time", KEY_TEST_EMPTY, 1.0, midtop=(width / 2, top))
+        room = max(1, int((bottom - self._margin_y() - top) // row_h))
+        keys = keys[-room:]
         for index, name in enumerate(keys):
             row = (margin, top, width - 2 * margin, row_h)
             self._choice(row, name, index == len(keys) - 1)  # newest lit
             top += row_h
 
-    def _draw_aim(self, parts: list[str], aim: AimPicture | None) -> None:
+    def _draw_aim(
+        self, parts: list[str], aim: AimPicture | None, bottom: float
+    ) -> None:
         """E6: the camera picture fills the screen, the status over it
-        darkened; its age or why there is none at the bottom."""
+        darkened; its age or why there is none above bottom, and the band
+        darkened to the foot of the screen, behind the legend too."""
         width, height = self._logical
         margin = width * _MARGIN
         if aim is not None and aim.frame is not None:
@@ -819,14 +857,18 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 self._fill(rect, AMBER, 1.0)
         self._draw_status(parts, dim=True)
         if aim is None:
+            if bottom < height:
+                self._fill(
+                    (0, bottom, width, height - bottom), BLACK, _SCREEN_DIM
+                )
             return
         textures = [
             self._text_texture("time", part)
             for part in self._wrap("time", aim.text)
         ]
         band_h = sum(texture.height for texture in textures) + 2 * margin
-        top = height - band_h
-        self._fill((0, top, width, band_h), BLACK, _SCREEN_DIM)
+        top = bottom - band_h
+        self._fill((0, top, width, height - top), BLACK, _SCREEN_DIM)
         top += margin
         for texture in textures:
             self._blit(texture, 1.0, midtop=(width / 2, top))
@@ -856,13 +898,13 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         not name only if all those are gone."""
         return self._kept_status(lines, wrapped, room)[:room]
 
-    def _status_room(self, wlan: WlanPage) -> int:
+    def _status_room(self, wlan: WlanPage, bottom: float) -> int:
         """How many status parts leave the QR codes _QR_MIN_MODULE_PX per
         module in the height (E8): the codes must stay readable, and the
         status above repeats what the menu screen shows anyway."""
         modules = max(code.modules.shape[0] for code in wlan.codes)
         # The status's margins above and below, as _draw_service has them.
-        free = self._qr_bottom() - self._wlan_text_height(wlan)
+        free = self._qr_bottom(bottom) - self._wlan_text_height(wlan)
         free -= 2 * self._margin_y()
         free -= modules * _QR_MIN_MODULE_PX
         return max(0, int(free // self._status_step()))
@@ -887,13 +929,16 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         note_room = len(note) * note_step + margin / 3 if note else 0.0
         return len(lines) * line_step + max(margin, note_room)
 
-    def _qr_bottom(self) -> float:
-        """Where the codes must end, so their captions fit below them."""
+    def _qr_bottom(self, bottom: float) -> float:
+        """Where the codes must end, so their captions fit below them
+        above bottom."""
         margin = self._logical[0] * _MARGIN
         caption_h = margin / 3 + self._fonts["small"].get_height()
-        return self._logical[1] - margin / 2 - caption_h
+        return bottom - margin / 2 - caption_h
 
-    def _draw_wlan(self, wlan: WlanPage | None, top: float) -> None:
+    def _draw_wlan(
+        self, wlan: WlanPage | None, top: float, bottom: float
+    ) -> None:
         """E8: mode, name, address (and password); the QR codes below."""
         if wlan is None:
             return
@@ -904,7 +949,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         gap = width * _QR_GAP
         count = max(len(wlan.codes), 1)
         cell = (width - 2 * margin - (count - 1) * gap) / count
-        side = min(cell, self._qr_bottom() - top)
+        side = min(cell, self._qr_bottom(bottom) - top)
         textures = {}
         for index, code in enumerate(wlan.codes):
             texture = self._qr_textures.get(code.payload) or self._qr(code)
@@ -956,6 +1001,156 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         )
         texture.update(surface)
         return texture
+
+    def _legend_icon(self) -> float:
+        """The diameter of a button's disc in the legend."""
+        return self._fonts[_LEGEND_STYLE].get_height() * _LEGEND_ICON
+
+    def _legend_height(self, legend: tuple[LegendItem, ...]) -> float:
+        """From the top of the legend to the foot of the screen: its lines
+        and the margin below them; the gap above is the margin that ended
+        the screen without one."""
+        if not legend:
+            return 0.0
+        step = self._legend_icon() * _LEGEND_LINE_STEP
+        return len(self._legend_layout(legend)) * step + self._margin_y()
+
+    def _piece_width(self, piece: _LegendPiece) -> float:
+        buttons, text = piece
+        diameter = self._legend_icon()
+        width = 0.0
+        if buttons:
+            width = diameter * (
+                len(buttons) + (len(buttons) - 1) * _LEGEND_ICON_GAP
+            )
+        if text:
+            font = self._fonts[_LEGEND_STYLE]
+            width += font.size(text.translate(_GLYPH_FALLBACK))[0]
+            if buttons:
+                width += diameter * _LEGEND_TEXT_GAP
+        return width
+
+    def _legend_layout(
+        self, legend: tuple[LegendItem, ...]
+    ) -> list[list[_LegendPiece]]:
+        """The legend in lines within the margins, items never split. An
+        item too wide for a line of its own loses its text, the discs
+        alone still say which buttons; text without discs wraps."""
+        if self._legend_lines[0] == legend:
+            return self._legend_lines[1]
+        room = self._logical[0] * (1 - 2 * _MARGIN)
+        font = self._fonts[_LEGEND_STYLE]
+        pieces: list[_LegendPiece] = []
+        for item in legend:
+            piece = (item.buttons, item.text)
+            if self._piece_width(piece) <= room:
+                pieces.append(piece)
+            elif item.buttons:
+                pieces.append((item.buttons, ""))
+            else:
+                words = len(item.text.split())
+                pieces.extend(
+                    ((), line)
+                    for line in wrap_lines(
+                        item.text.translate(_GLYPH_FALLBACK),
+                        lambda text: font.size(text)[0],
+                        room,
+                        words,
+                    )
+                )
+        gap = self._legend_icon() * _LEGEND_ITEM_GAP
+        lines: list[list[_LegendPiece]] = []
+        used = 0.0
+        for piece in pieces:
+            width = self._piece_width(piece)
+            if lines and used + gap + width <= room:
+                lines[-1].append(piece)
+                used += gap + width
+            else:
+                lines.append([piece])
+                used = width
+        self._legend_lines = (legend, lines)
+        return lines
+
+    def _draw_legend(self, legend: tuple[LegendItem, ...]) -> None:
+        """E6: what the buttons do now, at the foot of the screen, each
+        line centred, a faint rule above."""
+        if not legend:
+            return
+        width, height = self._logical
+        margin = width * _MARGIN
+        diameter = self._legend_icon()
+        step = diameter * _LEGEND_LINE_STEP
+        top = height - self._legend_height(legend)
+        rule = max(1.0, diameter / 24)
+        # Nearer the legend than to what ends above it: the WLAN captions
+        # end only half a margin above the legend.
+        self._fill(
+            (
+                margin,
+                top - self._margin_y() / 4 - rule / 2,
+                width - 2 * margin,
+                rule,
+            ),
+            OFF_WHITE,
+            _LEGEND_RULE_ALPHA,
+        )
+        for line in self._legend_layout(legend):
+            self._draw_legend_line(line, top + step / 2)
+            top += step
+
+    def _draw_legend_line(
+        self, line: list[_LegendPiece], centre_y: float
+    ) -> None:
+        """One legend line, centred across the screen."""
+        diameter = self._legend_icon()
+        gap = diameter * _LEGEND_ITEM_GAP
+        used = sum(self._piece_width(piece) for piece in line)
+        x = (self._logical[0] - used - gap * (len(line) - 1)) / 2
+        for buttons, text in line:
+            for button in buttons:
+                self._button_icon(button, (x + diameter / 2, centre_y))
+                x += diameter * (1 + _LEGEND_ICON_GAP)
+            if buttons:
+                x += diameter * (_LEGEND_TEXT_GAP - _LEGEND_ICON_GAP)
+            if text:
+                rect = self._text(
+                    _LEGEND_STYLE, text, _LEGEND_ALPHA, midleft=(x, centre_y)
+                )
+                x = rect.right
+            x += gap
+
+    def _button_icon(self, button: Button, centre: tuple[float, float]) -> None:
+        """An arcade button as on the machine (spec section 3): a lit disc
+        with its symbol, ◀◀ ▶/❚❚ ▶▶ |◀ ▶|, drawn, as the font has none."""
+        diameter = self._legend_icon()
+        self._disc(centre, diameter / 2, _LEGEND_DISC, 1.0)
+        self._set_colour(BLACK, 1.0)
+        x, y = centre
+        h = diameter * _LEGEND_SYMBOL
+        top = y - h / 2
+        stroke = h * 0.24
+        if button in (Button.BACK, Button.FORWARD):
+            w = h * 0.55
+            right = button is Button.FORWARD
+            self._triangle(x - w, top, w, h, pointing_right=right)
+            self._triangle(x, top, w, h, pointing_right=right)
+        elif button is Button.PLAY:
+            tri, gap, stroke = h * 0.6, h * 0.16, h * 0.2
+            left = x - (tri + 2 * gap + 2 * stroke) / 2
+            self._triangle(left, top, tri, h, pointing_right=True)
+            left += tri + gap
+            self._fill((left, top, stroke, h), BLACK, 1.0)
+            self._fill((left + stroke + gap, top, stroke, h), BLACK, 1.0)
+        else:
+            tri = h * 0.8
+            left = x - (tri + stroke) / 2
+            if button is Button.PREV:
+                self._fill((left, top, stroke, h), BLACK, 1.0)
+                self._triangle(left + stroke, top, tri, h, pointing_right=False)
+            else:
+                self._triangle(left, top, tri, h, pointing_right=True)
+                self._fill((left + tri, top, stroke, h), BLACK, 1.0)
 
     def _draw_opening(self, progress: float) -> None:
         """E6: a ring fills while the scene buttons are held on."""
