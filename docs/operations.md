@@ -64,7 +64,8 @@ Back to the Zeitmaschine:
   manager may ask whether to trust the file), or
 - with only a keyboard: Ctrl+Alt+T opens a terminal, then
   `systemctl start zeitmaschine-festival.service` (what the icon runs; no
-  password; the same works over SSH), or
+  password; the same works over SSH); once the Zeitmaschine runs, F1 opens
+  the service mode (see below), or
 - reboot.
 
 Switch permanently (takes effect now and after every reboot):
@@ -75,6 +76,23 @@ Switch permanently (takes effect now and after every reboot):
 ```
 
 `./zm install` sets the start back to festival mode.
+
+### The service mode with a keyboard
+
+A USB keyboard without a mouse can work the service mode:
+
+| Key | Does |
+| --- | --- |
+| F1 | opens the service mode at once, no holding |
+| ↑ or ← | like ◀◀: selection up, „Abbrechen“ in a dialog |
+| ↓ or → | like ▶▶: selection down, „Ja“ in a dialog |
+| Enter | like Play: opens the entry, confirms the dialog |
+| Backspace | closes: cancels a dialog, leaves a page, closes the menu |
+| Esc | switches to the desktop, as before |
+
+While the service mode is closed these keys do nothing, except F1 and Esc.
+The key test („Tastentest“) shows only the arcade buttons; Backspace leaves
+it. F1 works only while the Zeitmaschine runs, not on the desktop.
 
 ### Why the Zeitmaschine runs without a desktop
 

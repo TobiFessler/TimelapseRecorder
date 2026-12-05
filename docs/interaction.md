@@ -345,6 +345,15 @@ einem Neustart die Uhrzeit nicht.
   Servicemodus offen ist, wirken die Tasten nicht auf die Wiedergabe. 30 s
   ohne Eingabe schließt ihn (während eines Updates 20 min); ein offener
   Dialog gilt dann als abgebrochen.
+  Mit einer USB-Tastatur (ohne Maus) geht es auch: F1 öffnet den
+  Servicemodus sofort, ohne Halten; wer eine Tastatur ansteckt, ist Personal.
+  ↑ und ← wirken wie ◀◀, ↓ und → wie ▶▶, Enter (auch auf dem Ziffernblock)
+  wie Play; Rücktaste schließt: im Dialog „Abbrechen“, in einer Ansicht
+  zurück ins Menü, im Menü den Servicemodus, wie |◀ oder ▶|. Der Tastentest
+  zählt nur die Arcade-Tasten, Tastaturtasten zeigt er nicht; nur die
+  Rücktaste verlässt ihn. Ist der Servicemodus zu, tun diese Tasten nichts,
+  außer F1. Eine Taste, die in `[keys]` einer Arcade-Taste zugeordnet ist,
+  bleibt diese Taste. Esc wechselt weiterhin zum Desktop (E7).
   Das Menü geht den Statuszeilen vor: Passt es nicht ganz darunter, fallen
   Statuszeilen in derselben Reihenfolge weg wie in der WLAN-Ansicht, bis es
   passt, nur die Kamerazeilen und die letzte Aktion nicht. Reicht das nicht

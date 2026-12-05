@@ -84,6 +84,9 @@ allem: [README](../README.md) und [operations.md](operations.md).
 - [ ] Esc auf einer USB-Tastatur → Desktop. Recorder läuft weiter
       (`./zm status`).
 - [ ] Servicemodus (|◀+▶| 5 s), „Desktop“, „Ja“ → Desktop.
+- [ ] USB-Tastatur ohne Maus: F1 öffnet den Servicemodus; ↑/↓ wählen,
+      Enter öffnet, Rücktaste schließt; „Desktop“, →, Enter → Desktop.
+      Bei geschlossenem Servicemodus tun Pfeile, Enter und Rücktaste nichts.
 - [ ] Auf dem Desktop: |◀+▶| 5 s → Zeitmaschine.
 - [ ] Auf dem Desktop: Symbol „Zeitmaschine starten“ → Zeitmaschine. Fragt
       pcmanfm, ob er dem Starter vertrauen soll? Ergebnis: _offen_
