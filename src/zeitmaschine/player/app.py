@@ -23,7 +23,7 @@ from typing import Any, Protocol
 import pygame
 
 from zeitmaschine.core.config import Config, DisplaySettings
-from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.core.events import Button, KeyEvent, RawEvent
 from zeitmaschine.core.player_settings import (
     PlayerSettings,
     default_settings,
@@ -86,7 +86,10 @@ _JOIN_TIMEOUT_S = 5.0
 
 
 class InputSource(Protocol):
-    """Key edges from a device; see the inputs package."""
+    """Key edges from a device; see the inputs package.
+
+    The player clears desktop_requested when it refuses the request.
+    """
 
     desktop_requested: bool
     quit_requested: bool
@@ -94,8 +97,9 @@ class InputSource(Protocol):
     def initially_down(self) -> Iterable[Button]:
         """Buttons already held at start (E4)."""
 
-    def poll(self, now: float) -> list[RawEvent]:
-        """The raw events since the last call."""
+    def poll(self, now: float) -> list[RawEvent | KeyEvent]:
+        """The raw events since the last call; a keyboard's service keys
+        as KeyEvents, which pass the input gate by."""
 
     def close(self) -> None:
         """Release the device; the player calls it once it closes."""
@@ -277,6 +281,9 @@ class Player:  # pylint: disable=too-many-instance-attributes
         """One refresh: input, director, frame, draw, present."""
         t = self._clock()
         for raw in self._source.poll(t):
+            if isinstance(raw, KeyEvent):
+                self._director.handle_key(raw)  # only the service mode
+                continue
             for event in self._gate.feed(raw):
                 self._director.handle(event)
         for event in self._gate.tick(t):
@@ -388,7 +395,10 @@ class Player:  # pylint: disable=too-many-instance-attributes
         if self._source.quit_requested:
             return lambda: logger.info("window closed")
         if self._source.desktop_requested:
-            return self._actions.switch_to_desktop  # E7: Esc
+            if not self._refused_while_updating(ServiceAction.DESKTOP):
+                return self._actions.switch_to_desktop  # E7: Esc
+            # Taken back, or the Esc would switch once the update is over.
+            self._source.desktop_requested = False
         for request in requests:
             if self._refused_while_updating(request):
                 continue

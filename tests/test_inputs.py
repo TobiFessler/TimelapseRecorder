@@ -1,9 +1,10 @@
-"""Keyboard input source on pygame's event queue (step 2.4): E2, E7."""
+"""Keyboard input source on pygame's event queue (step 2.4): E2, E6, E7."""
 
 import pygame
 import pytest
 
-from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.core.config import Config
+from zeitmaschine.core.events import Button, KeyEvent, RawEvent, ServiceKey
 from zeitmaschine.inputs.keyboard import KeyboardSource
 
 
@@ -60,3 +61,63 @@ def test_e7_escape_requests_the_desktop_and_closing_the_window_quits(
 
     assert not source.poll(1.0)
     assert (source.desktop_requested, source.quit_requested) == (desktop, quit_)
+
+
+@pytest.mark.parametrize(
+    ("key", "service_key"),
+    [
+        (pygame.K_F1, ServiceKey.OPEN),
+        (pygame.K_UP, ServiceKey.UP),
+        (pygame.K_LEFT, ServiceKey.UP),
+        (pygame.K_DOWN, ServiceKey.DOWN),
+        (pygame.K_RIGHT, ServiceKey.DOWN),
+        (pygame.K_RETURN, ServiceKey.ENTER),
+        (pygame.K_KP_ENTER, ServiceKey.ENTER),
+        (pygame.K_BACKSPACE, ServiceKey.CLOSE),
+    ],
+)
+def test_e6_service_keys_become_key_events_on_their_press_only(
+    post, key, service_key
+):
+    source = keyboard()
+    post(pygame.KEYDOWN, key=key)
+    post(pygame.KEYUP, key=key)
+
+    assert source.poll(3.0) == [KeyEvent(service_key, 3.0)]
+    assert not (source.desktop_requested or source.quit_requested)
+
+
+def test_e6_a_key_named_in_keys_stays_that_button(post):
+    source = KeyboardSource({pygame.K_LEFT: Button.BACK})
+    post(pygame.KEYDOWN, key=pygame.K_LEFT)
+    post(pygame.KEYUP, key=pygame.K_LEFT)
+
+    assert source.poll(2.0) == [
+        RawEvent(Button.BACK, True, False, 2.0),
+        RawEvent(Button.BACK, False, False, 2.0),
+    ]
+
+
+def test_e7_escape_still_only_requests_the_desktop(post):
+    source = keyboard()
+    post(pygame.KEYDOWN, key=pygame.K_ESCAPE)
+    post(pygame.KEYDOWN, key=pygame.K_F1)
+
+    assert source.poll(1.0) == [KeyEvent(ServiceKey.OPEN, 1.0)]
+    assert source.desktop_requested
+
+
+def test_the_default_keys_drive_the_buttons_on_a_mac(post, tmp_path):
+    source = KeyboardSource(Config(tmp_path).keys)
+    for name in "asdqe":
+        post(pygame.KEYDOWN, key=pygame.key.key_code(name))
+
+    events = source.poll(4.0)
+
+    assert [(e.button, e.pressed) for e in events] == [
+        (Button.BACK, True),
+        (Button.PLAY, True),
+        (Button.FORWARD, True),
+        (Button.PREV, True),
+        (Button.NEXT, True),
+    ]

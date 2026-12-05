@@ -1,5 +1,5 @@
-"""Scene sequence and modes as pure logic: buttons and time in, a View and
-service actions out.
+"""Scene sequence and modes as pure logic: buttons, keys and time in, a View
+and service actions out.
 
 Covers preview, playback, visitor and attract mode, the live scene and the
 service mode (spec S1-S10, L1-L7, A1-A4, E1, E6-E8, O1-O10, Z14-Z16).
@@ -11,7 +11,7 @@ from collections import deque
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
-from zeitmaschine.core.events import Button, ButtonEvent
+from zeitmaschine.core.events import Button, ButtonEvent, KeyEvent, ServiceKey
 from zeitmaschine.core.params import Params
 from zeitmaschine.core.player_settings import PlayerSettings, Visibility
 from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
@@ -83,7 +83,15 @@ _DIRECTIONS = {
     Button.FORWARD: Direction.FORWARD,
 }
 _SCENE_STEPS = {Button.PREV: -1, Button.NEXT: 1}
-_MENU_STEPS = {Button.BACK: -1, Button.FORWARD: 1}
+_MENU_STEPS = {ServiceKey.UP: -1, ServiceKey.DOWN: 1}
+# What each button does in the service mode, as a keyboard's key does.
+_SERVICE_KEYS = {
+    Button.BACK: ServiceKey.UP,
+    Button.FORWARD: ServiceKey.DOWN,
+    Button.PLAY: ServiceKey.ENTER,
+    Button.PREV: ServiceKey.CLOSE,
+    Button.NEXT: ServiceKey.CLOSE,
+}
 
 
 class Catalog(Protocol):
@@ -252,6 +260,27 @@ class Director:  # pylint: disable=too-many-instance-attributes
             self._press(event.button, t)
         else:
             self._release(event.button, t)
+        self._check_end(t)
+
+    def handle_key(self, event: KeyEvent) -> None:
+        """A keyboard's service key (E6): F1 opens the service mode, the
+        others act only while it is open; none reaches playback."""
+        self._let_go_now.clear()
+        t = self._advance(event.t)
+        if t is None:
+            return
+        key = event.key
+        if self._service_last_press is None:
+            if key is ServiceKey.OPEN:
+                self._visit(t)
+                self._open_service(t)
+        elif self._page is ServicePage.KEY_TEST and key is not ServiceKey.CLOSE:
+            pass  # the key test is for the buttons; Backspace leaves it
+        else:
+            self._visit(t)
+            self._service_last_press = t
+            if key is not ServiceKey.OPEN:
+                self._service_key(key, t)
         self._check_end(t)
 
     def view(self, t: float) -> View:
@@ -573,31 +602,39 @@ class Director:  # pylint: disable=too-many-instance-attributes
             self._key_names.append(KEY_NAMES[button])
         elif button in _SCENE_STEPS and self._other_scene_key_down(button):
             pass  # S5: both scene keys together do what the first one did
-        elif self._page is not None:
+        else:
+            self._service_key(_SERVICE_KEYS[button], t, closing=button)
+
+    def _service_key(
+        self, key: ServiceKey, t: float, closing: Button | None = None
+    ) -> None:
+        """A button's or a keyboard's step in the service mode; closing is
+        the scene key that closes it, None for Backspace."""
+        if self._page is not None:
             self._close_page(t)
         elif self._dialog_choice is not None:
-            self._dialog_press(button)
-        elif button in _SCENE_STEPS:
-            self._close_service(t, closing=button)
-        elif button is Button.PLAY:
+            self._dialog_key(key)
+        elif key is ServiceKey.CLOSE:
+            self._close_service(t, closing=closing)
+        elif key is ServiceKey.ENTER:
             self._open_entry(menu(self._hotspot_on)[self._menu_index])
         else:
             # The ends stop the selection: pressing on is a safe way to the
             # first or last entry.
-            index = self._menu_index + _MENU_STEPS[button]
+            index = self._menu_index + _MENU_STEPS[key]
             self._menu_index = min(max(index, 0), len(MENU) - 1)
 
-    def _dialog_press(self, button: Button) -> None:
-        if button is Button.PLAY:
+    def _dialog_key(self, key: ServiceKey) -> None:
+        if key is ServiceKey.ENTER:
             if self._dialog_choice == YES:
                 self._actions.append(self._dialog_entry.action)
             self._dialog_choice = None
-        elif button in _SCENE_STEPS:
+        elif key is ServiceKey.CLOSE:
             self._dialog_choice = None
         else:
             # Abbrechen is on the left, Ja on the right; like the menu, the
             # choice stops at the ends.
-            self._dialog_choice = CANCEL if button is Button.BACK else YES
+            self._dialog_choice = CANCEL if key is ServiceKey.UP else YES
 
     def _open_entry(self, entry: Entry) -> None:
         if entry.action is not None:

@@ -64,7 +64,8 @@ Back to the Zeitmaschine:
   manager may ask whether to trust the file), or
 - with only a keyboard: Ctrl+Alt+T opens a terminal, then
   `systemctl start zeitmaschine-festival.service` (what the icon runs; no
-  password; the same works over SSH), or
+  password; the same works over SSH); once the Zeitmaschine runs, F1 opens
+  the service mode (see below), or
 - reboot.
 
 Switch permanently (takes effect now and after every reboot):
@@ -75,6 +76,24 @@ Switch permanently (takes effect now and after every reboot):
 ```
 
 `./zm install` sets the start back to festival mode.
+
+### The service mode with a keyboard
+
+A USB keyboard without a mouse can work the service mode:
+
+| Key | Does |
+| --- | --- |
+| F1 | opens the service mode at once, no holding |
+| ↑ or ← | like ◀◀: selection up, „Abbrechen“ in a dialog |
+| ↓ or → | like ▶▶: selection down, „Ja“ in a dialog |
+| Enter | like Play: opens the entry, confirms the dialog |
+| Backspace | closes: cancels a dialog, leaves a page, closes the menu |
+| Esc | switches to the desktop, as before |
+
+While the service mode is closed these keys do nothing, except F1 and Esc.
+The key test („Tastentest“) does not show these keys; Backspace leaves it.
+The keys mapped in `[keys]` (a/s/d/q/e by default) count as arcade buttons,
+also on the Pi: in the key test as in playback. F1 works only while the Zeitmaschine runs, not on the desktop.
 
 ### Why the Zeitmaschine runs without a desktop
 
@@ -398,7 +417,8 @@ The service status shows the progress as „Letzte Aktion: Update: …“:
 <commit>“, „prüft <commit>“, then „jetzt auf <commit>“ (with „./zm install
 nötig“, see above) or „schon auf dem neuesten Stand“. While the update
 runs the service mode closes only 20 min after the last press, not
-after 30 s. The player restarts on
+after 30 s, and Esc does not switch to the desktop, just like „Desktop“,
+„Pi neu starten“ and „Herunterfahren“. The player restarts on
 the way; the new one opens the service mode once by itself to show the
 outcome (only for an update from the service mode, at most 15 min after
 it ended), and the line stays for an hour.

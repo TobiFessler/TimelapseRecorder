@@ -10,7 +10,13 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from zeitmaschine.core.events import Button, ButtonEvent, RawEvent
+from zeitmaschine.core.events import (
+    Button,
+    ButtonEvent,
+    KeyEvent,
+    RawEvent,
+    ServiceKey,
+)
 from zeitmaschine.core.params import Params
 from zeitmaschine.core.player_settings import (
     OverlaySettings,
@@ -63,6 +69,11 @@ PLAY = Button.PLAY
 FORWARD = Button.FORWARD
 PREV = Button.PREV
 NEXT = Button.NEXT
+F1 = ServiceKey.OPEN
+UP = ServiceKey.UP
+DOWN = ServiceKey.DOWN
+ENTER = ServiceKey.ENTER
+BACKSPACE = ServiceKey.CLOSE
 # Long enough that no test reaches its end by accident.
 LONG = 100_000
 # Long enough that its rewind takes all of RUECKLAUF and speeds up (Z16).
@@ -241,6 +252,14 @@ def taps(director, t, *buttons):
     for button in buttons:
         t += 0.1
         tap(director, button, t)
+    return t
+
+
+def keys(director, t, *service_keys):
+    """Press keyboard keys 0.1 s apart after t; returns the last time."""
+    for key in service_keys:
+        t += 0.1
+        director.handle_key(KeyEvent(key, t))
     return t
 
 
@@ -1649,6 +1668,258 @@ def test_e6_presses_in_service_mode_count_for_visitor_mode():
     director.update(t + 20.0 + TIMEOUT - 0.01)
 
     assert not director.attract
+
+
+# E6: a USB keyboard in the service mode
+
+
+@pytest.mark.parametrize(
+    ("presses", "selected"),
+    [
+        pytest.param([DOWN, DOWN], 2, id="down"),
+        pytest.param([DOWN, DOWN, UP], 1, id="up"),
+        pytest.param([UP], 0, id="stops-at-the-top"),
+        pytest.param([DOWN] * (len(MENU) + 2), len(MENU) - 1, id="bottom"),
+    ],
+)
+def test_e6_arrow_keys_select_and_stop_at_the_ends(presses, selected):
+    director, _ = make(scene("a"))
+    t = keys(director, open_service(director, 10.0), *presses)
+
+    assert director.view(t).service.selected == selected
+
+
+@pytest.mark.parametrize(
+    ("entry", "page"),
+    [
+        ("Kamera ausrichten", ServicePage.AIM),
+        ("WLAN", ServicePage.WLAN),
+        ("Tastentest", ServicePage.KEY_TEST),
+    ],
+)
+def test_e6_enter_opens_the_view_of_the_entry(entry, page):
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0)
+    t = keys(director, start, *[DOWN] * MENU.index(entry), ENTER)
+
+    assert director.view(t).service.page is page
+
+
+def test_e6_backspace_closes_the_service_mode_from_the_menu():
+    director, _ = make(scene("a"))
+    t = keys(director, open_service(director, 10.0), DOWN, BACKSPACE)
+
+    assert director.view(t).service is None
+
+
+@pytest.mark.parametrize("entry", ACTION_ENTRIES)
+def test_e6_enter_on_ja_requests_the_action_of_the_entry(entry):
+    question, action = ACTION_ENTRIES[entry]
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0)
+    t = keys(director, start, *[DOWN] * MENU.index(entry), ENTER)
+    asked = director.view(t).service.dialog
+    t = keys(director, t, DOWN, ENTER)
+
+    service = director.view(t).service
+
+    assert asked == ServiceDialog(question, ("Abbrechen", "Ja"), 0)
+    assert director.take_actions() == [action]
+    assert (service.dialog, service.selected) == (None, MENU.index(entry))
+
+
+@pytest.mark.parametrize(
+    ("presses", "selected"),
+    [
+        pytest.param([DOWN], 1, id="down-is-ja"),
+        pytest.param([DOWN, DOWN], 1, id="ja-stops"),
+        pytest.param([DOWN, UP], 0, id="up-is-abbrechen"),
+        pytest.param([UP], 0, id="abbrechen-stops"),
+    ],
+)
+def test_e6_arrow_keys_choose_between_abbrechen_and_ja(presses, selected):
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0)
+    t = taps(director, start, *select("Herunterfahren"), PLAY)
+    t = keys(director, t, *presses)
+
+    assert director.view(t).service.dialog.selected == selected
+
+
+@pytest.mark.parametrize(
+    "presses",
+    [
+        pytest.param([ENTER], id="enter-on-abbrechen"),
+        pytest.param([DOWN, BACKSPACE], id="backspace-on-ja"),
+        pytest.param([BACKSPACE], id="backspace"),
+    ],
+)
+def test_e6_keys_cancel_a_dialog_back_to_the_menu(presses):
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0)
+    t = taps(director, start, *select("Herunterfahren"), PLAY)
+    t = keys(director, t, *presses)
+
+    service = director.view(t).service
+
+    assert not director.take_actions()
+    assert (service.dialog, service.selected) == (
+        None,
+        MENU.index("Herunterfahren"),
+    )
+
+
+@pytest.mark.parametrize("entry", ["Kamera ausrichten", "WLAN"])
+@pytest.mark.parametrize("key", [UP, DOWN, ENTER, BACKSPACE])
+def test_e6_keys_close_a_view_back_to_the_menu(entry, key):
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select(entry), PLAY)
+    t = keys(director, t, key)
+
+    service = director.view(t).service
+
+    assert (service.page, service.selected) == (None, MENU.index(entry))
+
+
+def test_e6_backspace_on_the_aiming_view_stops_aiming():
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), PLAY)
+    director.take_actions()
+
+    keys(director, t, BACKSPACE)
+
+    assert director.take_actions() == [ServiceAction.AIM_STOP]
+
+
+def test_e6_the_key_test_shows_no_keyboard_key_and_backspace_leaves_it():
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select("Tastentest"))
+    t = taps(director, t, PLAY, BACK)
+    t = keys(director, t, UP, DOWN, ENTER, F1)
+    shown = director.view(t).service
+    t = keys(director, t, BACKSPACE)
+
+    left = director.view(t).service
+
+    assert (shown.page, shown.keys) == (ServicePage.KEY_TEST, ("◀◀ Zurück",))
+    assert (left.page, left.selected) == (None, MENU.index("Tastentest"))
+
+
+def test_e6_keyboard_keys_do_not_keep_the_key_test_open():
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select("Tastentest"))
+    t = taps(director, t, PLAY)
+    keys(director, t + KEY_TEST_IDLE - 1.0, UP, DOWN, ENTER)
+
+    assert director.view(t + KEY_TEST_IDLE).service.page is None
+
+
+@pytest.mark.parametrize("key", [F1, UP, DOWN])
+def test_e6_keys_keep_the_service_mode_open_for_30_s(key):
+    director, _ = make(scene("a"))
+    t = keys(director, open_service(director, 10.0) + 20.0, key)
+
+    assert director.view(t + SERVICE_TIMEOUT - 0.01).service is not None
+    assert director.view(t + SERVICE_TIMEOUT).service is None
+
+
+def test_e6_f1_opens_the_service_mode_at_the_first_entry():
+    director, _ = make(scene("a"))
+    t = keys(director, 5.0, F1)
+
+    service = director.view(t).service
+
+    assert (service.selected, service.dialog, service.page) == (0, None, None)
+    assert not director.attract
+
+
+@pytest.mark.parametrize(
+    "at",
+    [pytest.param(1.0, id="title-card"), pytest.param(V + 10.0, id="playing")],
+)
+def test_e6_f1_again_after_closing_opens_the_menu_anew(at):
+    director, _ = make(scene("a"))
+    t = keys(director, at, F1, DOWN, DOWN, BACKSPACE, F1)
+
+    assert director.view(t).service.selected == 0
+
+
+def test_e6_f1_during_the_hold_opens_at_once_and_ends_the_hold():
+    director, feed = gated(scene("a"))
+    feed(PREV, True, 10.0)
+    feed(NEXT, True, 10.0)
+    holding = director.view(11.5)
+    director.handle_key(KeyEvent(F1, 11.5))
+    opened = director.view(11.5)
+    director.handle_key(KeyEvent(DOWN, 12.0))
+    # The hold's own time passes: nothing opens anew.
+    later = director.view(10.0 + HALTEN + 1.0)
+    let_go = feed(PREV, False, 10.0 + HALTEN + 1.5)
+    let_go += feed(NEXT, False, 10.0 + HALTEN + 1.5)
+
+    view = director.view(10.0 + HALTEN + 2.0)
+
+    assert holding.service_holding and holding.service is None
+    assert opened.service is not None and not opened.service_holding
+    assert later.service.selected == 1
+    assert not let_go
+    assert view.service.selected == 1
+
+
+def test_e6_f1_ends_a_ride_held_as_the_service_mode_opens():
+    director, feed = gated(scene("a"))
+    feed(FORWARD, True, V + 5.0)
+    riding = director.view(V + 5.5).speed
+    director.handle_key(KeyEvent(F1, V + 6.0))
+    let_go = feed(FORWARD, False, V + 7.0)
+    director.handle_key(KeyEvent(BACKSPACE, V + 8.0))
+
+    view = director.view(V + 9.0)
+
+    assert riding > FPS
+    assert not let_go
+    assert (view.service, view.speed) == (None, FPS)
+
+
+@pytest.mark.parametrize(
+    "at",
+    [
+        pytest.param(1.0, id="title-card"),
+        pytest.param(V + 10.0, id="playing"),
+        pytest.param(V + TIMEOUT + 20.0, id="attract"),
+    ],
+)
+def test_e6_keys_other_than_f1_do_nothing_while_the_service_mode_is_closed(at):
+    director, _ = make(scene("a"), scene("b"))
+    twin, _ = make(scene("a"), scene("b"))
+    tap(director, PLAY, 0.5)
+    tap(twin, PLAY, 0.5)
+    before = director.view(at)
+    t = at
+    for key in (UP, DOWN, ENTER, BACKSPACE, UP, DOWN, ENTER):
+        t += 0.1
+        director.handle_key(KeyEvent(key, t))
+        twin.update(t)  # the same steps of time
+
+    for later in (t, t + 1.0, t + V + 1.0):
+        assert director.view(later) == twin.view(later)
+    assert director.attract is twin.attract
+    assert before.service is None
+
+
+def test_e6_backspace_closes_without_touching_playback():
+    director, _ = make(scene("a"), scene("b"))
+    twin, _ = make(scene("a"), scene("b"))
+    for each in (director, twin):
+        tap(each, PLAY, V + 1.0)  # paused
+        keys(each, V + 5.0, F1)
+    keys(director, V + 5.1, DOWN, ENTER, BACKSPACE, BACKSPACE)
+    keys(twin, V + 5.1, DOWN, DOWN, DOWN, BACKSPACE)
+
+    view = director.view(V + 10.0)
+
+    assert view == twin.view(V + 10.0)
+    assert (view.service, view.scene_id, view.paused) == (None, "a", True)
 
 
 # Section 8: display
