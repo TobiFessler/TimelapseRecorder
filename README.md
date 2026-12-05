@@ -79,13 +79,15 @@ it is unconfirmed. Below is the menu:
 
 - ◀◀ / ▶▶ select, ▶/❚❚ opens
 - |◀ or ▶| closes, as do 2 min without input
+- in the submenu |◀ or ▶| go back to the menu
 
 | Entry | What it does |
 | --- | --- |
 | Kamera ausrichten | camera image full screen, refreshed about once a second |
-| WLAN & Weboberfläche | network name, address, QR code to the web interface; on the hotspot also password and a QR code to join, and whether it came on by itself at boot |
-| Zum Hotspot wechseln / Zum bekannten WLAN wechseln | switches between the Pi's own Wi-Fi „Zeitmaschine“ and the known networks; the entry says which way |
-| Hotspot-WLAN-Passwort neu | new hotspot password |
+| WLAN & Weboberfläche | opens a submenu with the entries below and „Zurück“ |
+| → Adresse & QR-Codes | network name, address, QR code to the web interface; on the hotspot also password and a QR code to join, and whether it came on by itself at boot |
+| → Zum Hotspot wechseln / Zum bekannten WLAN wechseln | switches between the Pi's own Wi-Fi „Zeitmaschine“ and the known networks; the entry says which way |
+| → Hotspot-WLAN-Passwort neu | new hotspot password; shown only while the hotspot runs |
 | Tastentest | shows every button pressed |
 | Neue Live-Szene | starts a new recording right away |
 | Update | updates to the newest `main` from GitHub, as `./zm update`; needs internet, recording pauses briefly, rolls back by itself if the new version does not run |
@@ -98,11 +100,11 @@ Actions ask first; „Abbrechen“ (cancel) is preselected.
 
 Open `http://<host name>.local/` in the phone's browser, e.g.
 `http://zeitmaschine.local/`: the same link on the hotspot and on any
-other Wi-Fi. The service mode shows it under „WLAN & Weboberfläche“, as text and as the
+other Wi-Fi. The service mode shows it under „WLAN & Weboberfläche“ → „Adresse & QR-Codes“, as text and as the
 QR code „Webinterface öffnen“, with the IP address below for a phone that
 cannot resolve the name.
 
-Without another Wi-Fi: choose „Zum Hotspot wechseln“ in the service mode and
+Without another Wi-Fi: choose „WLAN & Weboberfläche“ → „Zum Hotspot wechseln“ in the service mode and
 scan the QR code „WLAN verbinden“ with the phone, then the QR code
 „Webinterface öffnen“, or open `http://<host name>.local/`. A Pi that
 boots where it cannot join a known Wi-Fi opens the hotspot by itself

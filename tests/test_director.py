@@ -92,8 +92,6 @@ SHORT = 2 * FPS
 MENU = (
     "Kamera ausrichten",
     "WLAN & Weboberfläche",
-    "Zum Hotspot wechseln",
-    "Hotspot-WLAN-Passwort neu",
     "Tastentest",
     "Neue Live-Szene",
     "Update",
@@ -101,11 +99,27 @@ MENU = (
     "Herunterfahren",
     "Desktop",
 )
+WLAN = "WLAN & Weboberfläche"
+ADDRESS = "Adresse & QR-Codes"
+# The WLAN submenu (E8), with the hotspot off and on.
+WLAN_MENU = {
+    False: (ADDRESS, "Zum Hotspot wechseln", "Zurück"),
+    True: (
+        ADDRESS,
+        "Zum bekannten WLAN wechseln",
+        "Hotspot-WLAN-Passwort neu",
+        "Zurück",
+    ),
+}
 # The entries that ask first: their question and what Ja requests.
 ACTION_ENTRIES = {
     "Zum Hotspot wechseln": (
         HOTSPOT_ON.question,
         ServiceAction.HOTSPOT_ON,
+    ),
+    "Zum bekannten WLAN wechseln": (
+        HOTSPOT_OFF.question,
+        ServiceAction.HOTSPOT_OFF,
     ),
     "Hotspot-WLAN-Passwort neu": (
         "Wirklich neues Hotspot-WLAN-Passwort?",
@@ -269,9 +283,37 @@ def keys(director, t, *service_keys):
     return t
 
 
+def hotspot_for(entry):
+    """Whether entry shows only while the hotspot runs."""
+    return entry in WLAN_MENU[True] and entry not in WLAN_MENU[False]
+
+
+def position(entry):
+    """The index of entry in its menu: the main menu or the WLAN submenu,
+    with the hotspot as hotspot_for(entry) has it."""
+    if entry in MENU:
+        return MENU.index(entry)
+    return WLAN_MENU[hotspot_for(entry)].index(entry)
+
+
 def select(entry):
-    """The presses that move from the first menu entry to entry."""
-    return [FORWARD] * MENU.index(entry)
+    """The presses that move from the first menu entry to entry, into the
+    WLAN submenu for one of its entries."""
+    if entry in MENU:
+        return [FORWARD] * MENU.index(entry)
+    return [*select(WLAN), PLAY, *[FORWARD] * position(entry)]
+
+
+def select_keys(entry):
+    """The keyboard's keys that do what select(entry) does."""
+    return [{FORWARD: DOWN, PLAY: ENTER}[b] for b in select(entry)]
+
+
+def make_for(entry):
+    """A director over one scene, with the hotspot as entry needs it."""
+    director, _ = make(scene("a"))
+    director.set_hotspot_on(hotspot_for(entry))
+    return director
 
 
 # Section 5: scenes and preview
@@ -1188,7 +1230,7 @@ def test_e6_prev_or_next_closes_the_service_mode_from_the_menu(button):
 @pytest.mark.parametrize("entry", ACTION_ENTRIES)
 def test_e6_an_action_asks_first_with_abbrechen_preselected(entry):
     question, _ = ACTION_ENTRIES[entry]
-    director, _ = make(scene("a"))
+    director = make_for(entry)
     t = taps(director, open_service(director, 10.0), *select(entry), PLAY)
 
     dialog = director.view(t).service.dialog
@@ -1200,30 +1242,167 @@ def test_e6_an_action_asks_first_with_abbrechen_preselected(entry):
 @pytest.mark.parametrize("entry", ACTION_ENTRIES)
 def test_e6_e7_e8_ja_requests_the_action_of_the_entry(entry):
     _, action = ACTION_ENTRIES[entry]
-    director, _ = make(scene("a"))
+    director = make_for(entry)
     start = open_service(director, 10.0)
     t = taps(director, start, *select(entry), PLAY, FORWARD, PLAY)
 
     service = director.view(t).service
 
     assert director.take_actions() == [action]
-    assert (service.dialog, service.selected) == (None, MENU.index(entry))
+    assert (service.dialog, service.selected) == (None, position(entry))
 
 
-def test_e8_with_the_hotspot_on_the_entry_turns_it_off():
+@pytest.mark.parametrize("hotspot_on", [False, True])
+def test_e8_wlan_opens_a_submenu_that_offers_what_the_hotspot_allows(
+    hotspot_on,
+):
     director, _ = make(scene("a"))
-    director.set_hotspot_on(True)
-    start = open_service(director, 10.0)
-    t = taps(director, start, *select("Zum Hotspot wechseln"), PLAY)
+    director.set_hotspot_on(hotspot_on)
+    t = taps(director, open_service(director, 10.0), *select(WLAN), PLAY)
 
     service = director.view(t).service
-    t = taps(director, t, FORWARD, PLAY)
 
-    assert service.entries[MENU.index("Zum Hotspot wechseln")] == (
-        "Zum bekannten WLAN wechseln"
-    )
-    assert service.dialog.question == HOTSPOT_OFF.question
-    assert director.take_actions() == [ServiceAction.HOTSPOT_OFF]
+    assert service.entries == WLAN_MENU[hotspot_on]
+    assert (service.title, service.selected) == (WLAN, 0)
+    assert (service.dialog, service.page) == (None, None)
+
+
+def test_e6_the_main_menu_has_no_title_and_no_wlan_actions():
+    director, _ = make(scene("a"))
+    director.set_hotspot_on(True)
+
+    service = director.view(open_service(director, 10.0)).service
+
+    assert (service.entries, service.title) == (MENU, "")
+
+
+@pytest.mark.parametrize(
+    "leave",
+    [
+        pytest.param([PREV], id="prev"),
+        pytest.param([NEXT], id="next"),
+        pytest.param([FORWARD, FORWARD, PLAY], id="zurueck"),
+    ],
+)
+def test_e8_the_submenu_goes_back_to_the_main_menu_on_its_entry(leave):
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select(WLAN), PLAY)
+    t = taps(director, t, *leave)
+
+    service = director.view(t).service
+
+    assert (service.entries, service.title) == (MENU, "")
+    assert (service.selected, service.dialog) == (MENU.index(WLAN), None)
+
+
+def test_e8_backspace_goes_back_from_the_submenu_and_then_closes():
+    director, _ = make(scene("a"))
+    start = open_service(director, 10.0)
+    t = keys(director, start, *select_keys("Zum Hotspot wechseln"))
+    t = keys(director, t, BACKSPACE)
+    back = director.view(t).service
+
+    t = keys(director, t, BACKSPACE)
+
+    assert (back.entries, back.selected) == (MENU, MENU.index(WLAN))
+    assert director.view(t).service is None
+
+
+@pytest.mark.parametrize("button", list(Button))
+def test_e8_any_key_closes_the_address_view_back_to_the_submenu(button):
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select(ADDRESS), PLAY)
+    t = taps(director, t, button)
+
+    service = director.view(t).service
+
+    assert (service.page, service.entries) == (None, WLAN_MENU[False])
+    assert service.selected == position(ADDRESS)
+
+
+@pytest.mark.parametrize(
+    ("chosen", "turned_on", "now"),
+    [
+        pytest.param("Zurück", True, "Zurück", id="on-keeps-zurueck"),
+        pytest.param(
+            "Zum Hotspot wechseln",
+            True,
+            "Zum bekannten WLAN wechseln",
+            id="on-keeps-the-hotspot-entry",
+        ),
+        pytest.param("Zurück", False, "Zurück", id="off-keeps-zurueck"),
+        pytest.param(
+            "Hotspot-WLAN-Passwort neu",
+            False,
+            "Zum Hotspot wechseln",
+            id="off-a-gone-entry-falls-back-on-the-one-before",
+        ),
+        pytest.param(
+            "Zum bekannten WLAN wechseln",
+            False,
+            "Zum Hotspot wechseln",
+            id="off-keeps-the-hotspot-entry",
+        ),
+    ],
+)
+def test_e8_the_open_submenu_follows_the_hotspot_and_keeps_its_choice(
+    chosen, turned_on, now
+):
+    director = make_for(chosen)
+    t = taps(director, open_service(director, 10.0), *select(chosen))
+
+    director.set_hotspot_on(turned_on)
+    service = director.view(t).service
+
+    assert service.entries == WLAN_MENU[turned_on]
+    assert service.entries[service.selected] == now
+
+
+def test_e8_ja_does_what_a_dialog_asked_though_its_entry_went_away():
+    director = make_for("Hotspot-WLAN-Passwort neu")
+    start = open_service(director, 10.0)
+    t = taps(director, start, *select("Hotspot-WLAN-Passwort neu"), PLAY)
+    director.set_hotspot_on(False)
+
+    question = director.view(t).service.dialog.question
+    t = taps(director, t, FORWARD, PLAY)
+    service = director.view(t).service
+
+    assert question == "Wirklich neues Hotspot-WLAN-Passwort?"
+    assert director.take_actions() == [ServiceAction.NEW_PASSWORD]
+    assert service.entries[service.selected] == "Zum Hotspot wechseln"
+
+
+def test_e8_the_address_view_goes_back_to_the_submenu_as_it_is_now():
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select(ADDRESS), PLAY)
+    director.set_hotspot_on(True)
+    t = taps(director, t, BACK)
+
+    service = director.view(t).service
+
+    assert (service.page, service.entries) == (None, WLAN_MENU[True])
+    assert service.selected == 0
+
+
+def test_e8_the_hotspot_changing_leaves_the_main_menu_as_it_is():
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select("Desktop"))
+
+    director.set_hotspot_on(True)
+    service = director.view(t).service
+
+    assert (service.entries, service.selected) == (MENU, MENU.index("Desktop"))
+
+
+def test_e8_the_service_mode_opens_again_in_the_main_menu():
+    director, _ = make(scene("a"))
+    t = taps(director, open_service(director, 10.0), *select("Zurück"))
+    t = open_service(director, t + SERVICE_TIMEOUT + 1.0)
+
+    service = director.view(t).service
+
+    assert (service.entries, service.selected, service.title) == (MENU, 0, "")
 
 
 def test_e8_ja_does_what_the_dialog_asked_though_the_wlan_changed_since():
@@ -1289,7 +1468,7 @@ def test_e6_a_double_play_at_a_dialog_requests_at_most_once(presses, actions):
     ("entry", "page"),
     [
         ("Kamera ausrichten", ServicePage.AIM),
-        ("WLAN & Weboberfläche", ServicePage.WLAN),
+        (ADDRESS, ServicePage.WLAN),
         ("Tastentest", ServicePage.KEY_TEST),
     ],
 )
@@ -1304,7 +1483,7 @@ def test_e6_play_opens_the_view_of_the_entry(entry, page):
     ("entry", "lines"),
     [
         ("Kamera ausrichten", ("Strom: Unterspannung jetzt!", "Recorder: -")),
-        ("WLAN & Weboberfläche", ("Strom: Unterspannung jetzt!",)),
+        (ADDRESS, ("Strom: Unterspannung jetzt!",)),
     ],
 )
 def test_e6_e8_a_view_shows_only_its_status_lines(entry, lines):
@@ -1317,16 +1496,15 @@ def test_e6_e8_a_view_shows_only_its_status_lines(entry, lines):
     assert director.view(t).service.lines == lines
 
 
-@pytest.mark.parametrize("entry", ["Kamera ausrichten", "WLAN & Weboberfläche"])
 @pytest.mark.parametrize("button", list(Button))
-def test_e6_any_key_closes_a_view_back_to_the_menu(entry, button):
+def test_e6_any_key_closes_a_view_back_to_the_menu(button):
     director, _ = make(scene("a"))
-    t = taps(director, open_service(director, 10.0), *select(entry), PLAY)
+    t = taps(director, open_service(director, 10.0), PLAY)
     t = taps(director, t, button)
 
     service = director.view(t).service
 
-    assert (service.page, service.selected) == (None, MENU.index(entry))
+    assert (service.page, service.selected) == (None, 0)
 
 
 @pytest.mark.parametrize(
@@ -1426,9 +1604,27 @@ ALL_BUTTONS = (BACK, PLAY, FORWARD, PREV, NEXT)
             id="aim",
         ),
         pytest.param(
-            [*select("WLAN & Weboberfläche"), PLAY],
+            [*select(ADDRESS), PLAY],
             (LegendItem(ALL_BUTTONS, "Zurück"),),
             id="wlan",
+        ),
+        pytest.param(
+            [*select(WLAN), PLAY],
+            (
+                LegendItem((BACK, FORWARD), "Auswahl"),
+                LegendItem((PLAY,), "Öffnen"),
+                LegendItem((PREV, NEXT), "Zurück"),
+            ),
+            id="submenu",
+        ),
+        pytest.param(
+            [*select("Zum Hotspot wechseln"), PLAY],
+            (
+                LegendItem((BACK, FORWARD), "Wählen"),
+                LegendItem((PLAY,), "Bestätigen"),
+                LegendItem((PREV, NEXT), "Abbrechen"),
+            ),
+            id="dialog-in-the-submenu",
         ),
         pytest.param(
             [*select("Tastentest"), PLAY, BACK],
@@ -1452,10 +1648,8 @@ def test_e6_the_legend_follows_a_closed_dialog_and_view_back_to_the_menu():
     start = open_service(director, 10.0)
     menu_legend = director.view(start).service.legend
     t = taps(director, start, *select("Herunterfahren"), PLAY, PREV)
-    to_wlan = [BACK] * (
-        MENU.index("Herunterfahren") - MENU.index("WLAN & Weboberfläche")
-    )
-    t = taps(director, t, *to_wlan, PLAY, NEXT)
+    to_wlan = [BACK] * (MENU.index("Herunterfahren") - MENU.index(WLAN))
+    t = taps(director, t, *to_wlan, PLAY, PLAY, NEXT, NEXT)
 
     service = director.view(t).service
 
@@ -1468,7 +1662,9 @@ def test_e6_the_legend_follows_a_closed_dialog_and_view_back_to_the_menu():
     [
         pytest.param([], id="menu"),
         pytest.param([*select("Herunterfahren"), PLAY, FORWARD], id="dialog"),
-        pytest.param([*select("WLAN & Weboberfläche"), PLAY], id="view"),
+        pytest.param([*select(ADDRESS), PLAY], id="view"),
+        pytest.param([*select("Zurück")], id="submenu"),
+        pytest.param([*select("Zum Hotspot wechseln"), PLAY], id="sub-dialog"),
     ],
 )
 @pytest.mark.parametrize(
@@ -1555,7 +1751,7 @@ def test_e6_the_timeout_cancels_an_open_dialog():
             [*select("Herunterfahren"), PLAY, FORWARD, BACK, PREV],
             id="dialog",
         ),
-        pytest.param([PLAY, PLAY, FORWARD, PLAY, BACK], id="views"),
+        pytest.param([PLAY, PLAY, FORWARD, PLAY, PLAY, BACK, NEXT], id="views"),
         pytest.param(
             [*select("Tastentest"), PLAY, BACK, FORWARD, PLAY], id="key-test"
         ),
@@ -1602,7 +1798,8 @@ def test_e6_buttons_never_reach_playback_while_service_mode_is_open(presses):
     [
         pytest.param([], id="menu"),
         pytest.param([*select("Herunterfahren"), PLAY], id="dialog"),
-        pytest.param([*select("WLAN & Weboberfläche"), PLAY], id="view"),
+        pytest.param([*select(ADDRESS), PLAY], id="view"),
+        pytest.param([*select("Zurück")], id="submenu"),
     ],
 )
 def test_s5_e6_both_scene_keys_in_service_mode_do_what_the_first_does(
@@ -1779,14 +1976,14 @@ def test_e6_arrow_keys_select_and_stop_at_the_ends(presses, selected):
     ("entry", "page"),
     [
         ("Kamera ausrichten", ServicePage.AIM),
-        ("WLAN & Weboberfläche", ServicePage.WLAN),
+        (ADDRESS, ServicePage.WLAN),
         ("Tastentest", ServicePage.KEY_TEST),
     ],
 )
 def test_e6_enter_opens_the_view_of_the_entry(entry, page):
     director, _ = make(scene("a"))
     start = open_service(director, 10.0)
-    t = keys(director, start, *[DOWN] * MENU.index(entry), ENTER)
+    t = keys(director, start, *select_keys(entry), ENTER)
 
     assert director.view(t).service.page is page
 
@@ -1801,9 +1998,9 @@ def test_e6_backspace_closes_the_service_mode_from_the_menu():
 @pytest.mark.parametrize("entry", ACTION_ENTRIES)
 def test_e6_enter_on_ja_requests_the_action_of_the_entry(entry):
     question, action = ACTION_ENTRIES[entry]
-    director, _ = make(scene("a"))
+    director = make_for(entry)
     start = open_service(director, 10.0)
-    t = keys(director, start, *[DOWN] * MENU.index(entry), ENTER)
+    t = keys(director, start, *select_keys(entry), ENTER)
     asked = director.view(t).service.dialog
     t = keys(director, t, DOWN, ENTER)
 
@@ -1811,7 +2008,7 @@ def test_e6_enter_on_ja_requests_the_action_of_the_entry(entry):
 
     assert asked == ServiceDialog(question, ("Abbrechen", "Ja"), 0)
     assert director.take_actions() == [action]
-    assert (service.dialog, service.selected) == (None, MENU.index(entry))
+    assert (service.dialog, service.selected) == (None, position(entry))
 
 
 @pytest.mark.parametrize(
@@ -1855,7 +2052,7 @@ def test_e6_keys_cancel_a_dialog_back_to_the_menu(presses):
     )
 
 
-@pytest.mark.parametrize("entry", ["Kamera ausrichten", "WLAN & Weboberfläche"])
+@pytest.mark.parametrize("entry", ["Kamera ausrichten", ADDRESS])
 @pytest.mark.parametrize("key", [UP, DOWN, ENTER, BACKSPACE])
 def test_e6_keys_close_a_view_back_to_the_menu(entry, key):
     director, _ = make(scene("a"))
@@ -1864,7 +2061,8 @@ def test_e6_keys_close_a_view_back_to_the_menu(entry, key):
 
     service = director.view(t).service
 
-    assert (service.page, service.selected) == (None, MENU.index(entry))
+    assert (service.page, service.selected) == (None, position(entry))
+    assert service.title == ("" if entry in MENU else WLAN)
 
 
 def test_e6_backspace_on_the_aiming_view_stops_aiming():

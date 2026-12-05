@@ -150,9 +150,20 @@ def open_service_script(at=0):
     }
 
 
-# Menu entries by number (E6).
-AIM, WLAN, HOTSPOT, PASSWORD, KEY_TEST, NEW_LIVE, UPDATE = range(7)
-REBOOT, SHUTDOWN, DESKTOP = range(7, 10)
+# Menu entries by number (E6); those of the WLAN submenu as (WLAN, number
+# in it), the new password only while the hotspot runs (E8).
+AIM, WLAN, KEY_TEST, NEW_LIVE, UPDATE, REBOOT, SHUTDOWN, DESKTOP = range(8)
+HOTSPOT, PASSWORD = (WLAN, 1), (WLAN, 2)
+HOTSPOT_STATE = NetworkState(NetworkMode.HOTSPOT, "Zeitmaschine", "10.42.0.1")
+
+
+def select(entry):
+    """The presses from the first menu entry to entry, into the WLAN
+    submenu for one of its entries."""
+    if isinstance(entry, int):
+        return [Button.FORWARD] * entry
+    main, sub = entry
+    return [*select(main), Button.PLAY, *[Button.FORWARD] * sub]
 
 
 def press_script(presses):
@@ -168,7 +179,7 @@ def press_script(presses):
 def confirm_script(entry):
     """Open the service mode, then select menu entry number entry and
     confirm it with Ja (E6)."""
-    presses = [Button.FORWARD] * entry
+    presses = select(entry)
     return press_script([*presses, Button.PLAY, Button.FORWARD, Button.PLAY])
 
 
@@ -484,14 +495,15 @@ def key_script(keys):
 
 @pytest.mark.usefixtures("fast_upkeep")
 def test_e6_a_keyboard_opens_and_works_the_service_mode(make_player, calls):
-    keys = [ServiceKey.OPEN, *[ServiceKey.DOWN] * HOTSPOT, ServiceKey.ENTER]
-    keys += [ServiceKey.DOWN, ServiceKey.ENTER]
+    keys = [ServiceKey.OPEN, *[ServiceKey.DOWN] * WLAN, ServiceKey.ENTER]
+    keys += [ServiceKey.DOWN, ServiceKey.ENTER, ServiceKey.DOWN]
+    keys += [ServiceKey.ENTER]
     player = make_player(ScriptedSource(key_script(keys)))
 
     play_on(player, 20)
     wait_until(lambda: calls)
 
-    assert player.step().view.service.selected == HOTSPOT
+    assert player.step().view.service.selected == HOTSPOT[1]
     assert calls == ["hotspot on"]
 
 
@@ -653,6 +665,15 @@ def test_the_bench_player_keeps_its_background_upkeep_running(data_dir, caplog):
     assert "background upkeep failed" not in caplog.text
 
 
+def network_confirm(entry):
+    """confirm_script(entry) for a network action, and the WLAN it needs:
+    the new password is offered once the hotspot was read as running, so
+    its presses wait for that."""
+    if entry == PASSWORD:
+        return confirm_later(entry), HOTSPOT_STATE
+    return confirm_script(entry), NetworkState()
+
+
 def play_on(player, steps=HALTEN_FRAMES + 60):
     """Step the player; it must not end."""
     for _ in range(steps):
@@ -671,9 +692,10 @@ def play_on(player, steps=HALTEN_FRAMES + 60):
 def test_e6_e8_a_network_action_runs_once_in_the_background_and_plays_on(
     make_player, calls, threads, entry, name
 ):
-    player = make_player(ScriptedSource(confirm_script(entry)))
+    script, state = network_confirm(entry)
+    player = make_player(ScriptedSource(script), network_state=lambda: state)
 
-    play_on(player)
+    play_on(player, HALTEN_FRAMES + 150)
     wait_until(lambda: calls)
     play_on(player, 30)
 
@@ -727,8 +749,11 @@ def test_e8_a_failing_network_action_never_shows_or_logs_its_error_text(
             4, ["nmcli", "wifi-sec.psk", "geheim-123"], "", "psk geheim-123"
         )
 
+    script, state = network_confirm(entry)
     player = make_player(
-        ScriptedSource(confirm_script(entry)), **{keyword: fails}
+        ScriptedSource(script),
+        network_state=lambda: state,
+        **{keyword: fails},
     )
 
     with caplog.at_level(logging.DEBUG):
@@ -753,7 +778,9 @@ def test_e6_the_last_action_is_gone_when_the_service_mode_opens_again(
         lambda lines: "Letzte Aktion: Zum Hotspot wechseln erledigt" in lines,
     )
 
-    source.script |= hold(Button.PREV, source.polls, 1)  # closes (E6)
+    # Out of the WLAN submenu, then closed (E6).
+    source.script |= hold(Button.PREV, source.polls, 1)
+    source.script |= hold(Button.PREV, source.polls + 2, 1)
     wait_until(lambda: player.step().view.service is None)
     source.script |= open_service_script(source.polls + 10)
 
@@ -773,7 +800,9 @@ def test_e6_an_outcome_that_comes_after_the_service_mode_closed_never_shows(
     player = make_player(source, set_hotspot=blocks)
     play_on(player)
     wait_until(started.is_set)
-    source.script |= hold(Button.PREV, source.polls, 1)  # closes (E6)
+    # Out of the WLAN submenu, then closed (E6).
+    source.script |= hold(Button.PREV, source.polls, 1)
+    source.script |= hold(Button.PREV, source.polls + 2, 1)
     wait_until(lambda: player.step().view.service is None)
     release.set()  # the outcome comes in while the mode is closed
     source.script |= open_service_script(source.polls + 10)
@@ -948,7 +977,7 @@ def test_e7_esc_does_not_cut_off_a_running_update(make_player, calls):
 def confirm_later(entry):
     """confirm_script(entry), with presses that change nothing first,
     so the service status, update included, is read before Ja."""
-    presses = [Button.BACK] * 30 + [Button.FORWARD] * entry
+    presses = [Button.BACK] * 30 + select(entry)
     return press_script([*presses, Button.PLAY, Button.FORWARD, Button.PLAY])
 
 
@@ -1078,11 +1107,15 @@ def test_e8_an_action_confirmed_again_while_it_runs_is_not_queued_again(
         calls.append("hotspot")
         return release.wait(TIMEOUT)
 
-    confirm_thrice = [Button.FORWARD] * HOTSPOT + [
-        Button.PLAY,
-        Button.FORWARD,
-        Button.PLAY,
-    ] * 3
+    confirm_thrice = (
+        select(HOTSPOT)
+        + [
+            Button.PLAY,
+            Button.FORWARD,
+            Button.PLAY,
+        ]
+        * 3
+    )
     player = make_player(
         ScriptedSource(press_script(confirm_thrice)), set_hotspot=blocks
     )
@@ -1113,19 +1146,21 @@ def test_e8_the_hotspot_entry_says_and_does_what_ja_does_now(
     player = make_player(source, network_state=lambda: NetworkState(mode))
     service_lines(player)  # the WLAN is read
 
+    def press(*buttons):
+        poll = source.polls + 1
+        for button in buttons:
+            source.script |= hold(button, poll, 1)
+            poll += 2
+        play_on(player, 2 * len(buttons) + 2)
+
+    press(*select(WLAN), Button.PLAY)
     entries = player.step().view.service.entries
-    poll = source.polls + 1
-    for button in [Button.FORWARD] * HOTSPOT + [
-        Button.PLAY,
-        Button.FORWARD,
-        Button.PLAY,
-    ]:
-        source.script |= hold(button, poll, 1)
-        poll += 2
+    press(*[Button.FORWARD] * HOTSPOT[1], Button.PLAY, Button.FORWARD)
+    press(Button.PLAY)  # Ja
     play_on(player)
     wait_until(lambda: calls)
 
-    assert entries[HOTSPOT] == label
+    assert entries[HOTSPOT[1]] == label
     assert calls == [call]
 
 
@@ -1553,8 +1588,8 @@ from zeitmaschine.core.scenes.format import write_data_version
 data_dir, hold_s = Path(sys.argv[1]), float(sys.argv[2])
 write_data_version(data_dir)
 (data_dir / "config.toml").write_text(f"[params]\\nservice_halten = {hold_s}\\n")
-# Menu entry 5 is Neue Live-Szene; Play, then Ja.
-keys = [Button.FORWARD] * 5 + [Button.PLAY, Button.FORWARD, Button.PLAY]
+# Menu entry 3 is Neue Live-Szene; Play, then Ja.
+keys = [Button.FORWARD] * 3 + [Button.PLAY, Button.FORWARD, Button.PLAY]
 plan = [(0.0, Button.PREV, True), (0.0, Button.NEXT, True)]
 plan += [(hold_s + 0.3, Button.PREV, False), (hold_s + 0.3, Button.NEXT, False)]
 for n, key in enumerate(keys):

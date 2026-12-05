@@ -744,6 +744,42 @@ def test_e6_on_the_portrait_screen_the_menu_shows_whole_under_any_status(
     } <= shown
 
 
+WLAN_SUBMENU = (
+    "Adresse & QR-Codes",
+    "Zum bekannten WLAN wechseln",
+    "Hotspot-WLAN-Passwort neu",
+    "Zurück",
+)
+
+
+@pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080), (800, 480)])
+def test_e8_a_submenu_shows_its_title_above_all_its_entries(
+    make_renderer, choices, rendered, size, monkeypatch
+):
+    title = "WLAN & Weboberfläche"
+    view = View(
+        service=ServiceView(
+            lines=MAX_STATUS, entries=WLAN_SUBMENU, selected=3, title=title
+        )
+    )
+    spans = []
+    draw_title = Renderer._draw_menu_title  # pylint: disable=protected-access
+
+    def record(self, text, top):
+        spans.append((top, draw_title(self, text, top)))
+        return spans[-1][1]
+
+    monkeypatch.setattr(Renderer, "_draw_menu_title", record)
+    shot(make_renderer(size=size), view)
+
+    assert [label for label, _, _ in choices] == list(WLAN_SUBMENU)
+    assert title in rendered
+    assert_on_screen(choices, size[1])
+    # The title takes a row of its own, right above the first entry.
+    (top, end), first_top = spans[0], choices[0][2][1]
+    assert top < end <= first_top
+
+
 def test_e6_a_menu_that_fits_shows_no_arrow(make_renderer, choices):
     screen = shot(make_renderer(), service_view(selected=len(MENU) - 1))
 

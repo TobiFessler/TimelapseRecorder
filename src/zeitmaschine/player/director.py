@@ -18,17 +18,21 @@ from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
 from zeitmaschine.inputs.input_gate import InputGate
 from zeitmaschine.player.service import page_status
 from zeitmaschine.player.service_menu import (
+    BACK,
     CANCEL,
     DIALOG_BUTTONS,
     KEY_NAMES,
     KEY_TEST_IDLE,
     KEY_TEST_SHOWN,
     MENU,
+    WLAN_INDEX,
+    WLAN_TITLE,
     YES,
     Entry,
     ServiceAction,
     legend,
-    menu,
+    same_entry,
+    wlan_menu,
 )
 from zeitmaschine.player.transport import Direction, Rewind, Transport
 from zeitmaschine.player.view import (
@@ -177,6 +181,8 @@ class Director:  # pylint: disable=too-many-instance-attributes
         self._service_hold_from: float | None = None
         # Set while the service mode is open.
         self._service_last_press: float | None = None
+        # In the WLAN submenu: _menu_index is then an index into it.
+        self._submenu = False
         self._menu_index = 0
         # Index into DIALOG_BUTTONS while a dialog is open.
         self._dialog_choice: int | None = None
@@ -209,7 +215,14 @@ class Director:  # pylint: disable=too-many-instance-attributes
 
     def set_hotspot_on(self, on: bool) -> None:
         """Whether the hotspot runs, as the app last read it (E8): the
-        menu then offers to turn it off, else on."""
+        WLAN submenu then offers to turn it off, else on. An open submenu
+        follows at once and keeps its choice where it can."""
+        if self._submenu and on != self._hotspot_on:
+            entry = self._entries()[self._menu_index]
+            self._hotspot_on = on
+            self._menu_index = same_entry(
+                self._entries(), entry, self._menu_index
+            )
         self._hotspot_on = on
 
     def set_update_running(self, running: bool) -> None:
@@ -487,12 +500,14 @@ class Director:  # pylint: disable=too-many-instance-attributes
         self._let_go(list(Button), now)
         self._service_hold_from = None
         self._service_last_press = now
+        self._submenu = False
         self._menu_index = 0
 
     def _close_service(self, now: float, closing: Button | None = None) -> None:
         logger.info("service mode closed")
         self._close_page(now)
         self._dialog_choice = None  # E6: an open dialog counts as cancelled
+        self._submenu = False
         # The closing scene key stays down, so the other one pressed with it
         # changes no scene (S5).
         self._let_go([b for b in Button if b is not closing], now)
@@ -609,20 +624,32 @@ class Director:  # pylint: disable=too-many-instance-attributes
         self, key: ServiceKey, t: float, closing: Button | None = None
     ) -> None:
         """A button's or a keyboard's step in the service mode; closing is
-        the scene key that closes it, None for Backspace."""
+        the scene key that closes it, None for Backspace. In the WLAN
+        submenu that key goes back to the main menu instead."""
         if self._page is not None:
             self._close_page(t)
         elif self._dialog_choice is not None:
             self._dialog_key(key)
+        elif key is ServiceKey.CLOSE and self._submenu:
+            self._leave_submenu()
         elif key is ServiceKey.CLOSE:
             self._close_service(t, closing=closing)
         elif key is ServiceKey.ENTER:
-            self._open_entry(menu(self._hotspot_on)[self._menu_index])
+            self._open_entry(self._entries()[self._menu_index])
         else:
             # The ends stop the selection: pressing on is a safe way to the
             # first or last entry.
             index = self._menu_index + _MENU_STEPS[key]
-            self._menu_index = min(max(index, 0), len(MENU) - 1)
+            self._menu_index = min(max(index, 0), len(self._entries()) - 1)
+
+    def _entries(self) -> tuple[Entry, ...]:
+        """The menu shown: the main menu or the WLAN submenu."""
+        return wlan_menu(self._hotspot_on) if self._submenu else MENU
+
+    def _leave_submenu(self) -> None:
+        """Back to the main menu, on the entry the submenu came from."""
+        self._submenu = False
+        self._menu_index = WLAN_INDEX
 
     def _dialog_key(self, key: ServiceKey) -> None:
         if key is ServiceKey.ENTER:
@@ -640,6 +667,13 @@ class Director:  # pylint: disable=too-many-instance-attributes
         if entry.action is not None:
             self._dialog_choice = CANCEL
             self._dialog_entry = entry
+            return
+        if entry.submenu:
+            self._submenu = True
+            self._menu_index = 0
+            return
+        if entry is BACK:
+            self._leave_submenu()
             return
         self._page = entry.page
         if entry.page is ServicePage.AIM:
@@ -873,10 +907,11 @@ class Director:  # pylint: disable=too-many-instance-attributes
             )
         return ServiceView(
             lines=page_status(self._page, self._status_lines),
-            entries=tuple(e.label for e in menu(self._hotspot_on)),
+            entries=tuple(e.label for e in self._entries()),
             selected=self._menu_index,
+            title=WLAN_TITLE if self._submenu else "",
             dialog=dialog,
             page=self._page,
             keys=tuple(self._key_names),
-            legend=legend(self._page, dialog is not None),
+            legend=legend(self._page, dialog is not None, self._submenu),
         )

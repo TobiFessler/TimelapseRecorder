@@ -99,7 +99,7 @@ A USB keyboard without a mouse can work the service mode:
 | ↑ or ← | like ◀◀: selection up, „Abbrechen“ in a dialog |
 | ↓ or → | like ▶▶: selection down, „Ja“ in a dialog |
 | Enter | like Play: opens the entry, confirms the dialog |
-| Backspace | closes: cancels a dialog, leaves a page, closes the menu |
+| Backspace | closes: cancels a dialog, leaves a page, goes back from the WLAN submenu, closes the menu |
 | Esc | switches to the desktop, as before |
 
 While the service mode is closed these keys do nothing, except F1 and Esc.
@@ -151,7 +151,7 @@ The web interface has no protection of its own: in client mode, anyone on
 the same Wi-Fi can control the Zeitmaschine; on the hotspot, anyone with
 the hotspot password.
 
-Switching happens by hand, in the service mode with „Zum Hotspot wechseln“ or „Zum bekannten WLAN wechseln“
+Switching happens by hand, in the service mode („WLAN & Weboberfläche“) with „Zum Hotspot wechseln“ or „Zum bekannten WLAN wechseln“
 or over SSH, with one exception at boot (below):
 
 ```bash
@@ -211,11 +211,11 @@ until a reboot or a switch by hand. A switch to the desktop and back does
 not run the check again. A Wi-Fi that only comes up later is not joined
 this boot either: if the router and the Pi share a power strip, the
 router usually needs 1–2 minutes and the Pi is already in the hotspot.
-Then either reboot the Pi once the router is up, or pick „Hotspot
-ausschalten“ in the service mode. The same goes for a phone's personal
+Then either reboot the Pi once the router is up, or pick „Zum bekannten
+WLAN wechseln“ in the service mode („WLAN & Weboberfläche“). The same goes for a phone's personal
 hotspot as the known Wi-Fi: keep its settings page open while the Pi
 boots. A switch by hand while the check is still waiting wins; the check
-then leaves the WLAN alone. The service mode („WLAN & Weboberfläche“) and the
+then leaves the WLAN alone. The service mode („Adresse & QR-Codes“) and the
 web interface's System page show „Hotspot (automatisch, kein bekanntes
 WLAN gefunden)“ or „Hotspot (automatisch, WLAN nicht erreichbar)“, and
 `./zm wlan status` says for example:
@@ -231,9 +231,10 @@ at boot. A Pi stored in hotspot mode is left alone.
 **Password:** `./zm install` creates it once at random: 12 characters from
 lowercase letters and digits without l, o, 0 and 1, in groups of four
 (like `k7mx-p3qa-9vte`). It stays the same, also on every later
-`./zm install`. It is shown only in the service mode under „WLAN & Weboberfläche“, as text
+`./zm install`. It is shown only in the service mode under „WLAN & Weboberfläche“ → „Adresse & QR-Codes“, as text
 and as a QR code; `zm` and the logs never show it. A new password comes
-only from „Hotspot-WLAN-Passwort neu“ in the service mode or from:
+only from „Hotspot-WLAN-Passwort neu“ in the service mode (in the submenu
+„WLAN & Weboberfläche“, only while the hotspot runs) or from:
 
 ```bash
 ./zm wlan new-password
@@ -249,7 +250,7 @@ set. `./zm install` then stops and says what to do:
 reports „fehlgeschlagen“ (failed) and the Pi stays in client mode, also
 after a reboot.
 
-**QR codes:** service mode → „WLAN & Weboberfläche“ shows the QR code „Webinterface
+**QR codes:** service mode → „WLAN & Weboberfläche“ → „Adresse & QR-Codes“ shows the QR code „Webinterface
 öffnen“ in both modes. In client mode it opens `http://<host name>.local/`,
 which stays right when the router hands out a new address; a phone that
 cannot resolve the name (some older Androids) uses the small IP address

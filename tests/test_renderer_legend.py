@@ -19,7 +19,9 @@ from zeitmaschine.player.service_menu import (
     DIALOG_BUTTONS,
     KEY_NAMES,
     MENU,
+    WLAN_TITLE,
     legend,
+    wlan_menu,
 )
 from zeitmaschine.player.view import (
     ServiceDialog,
@@ -30,6 +32,7 @@ from zeitmaschine.player.view import (
 
 LEGEND_SIZES = [(1080, 1920), (1920, 1080), (1024, 768), (800, 480)]
 MENU_LABELS = tuple(entry.label for entry in MENU)
+WLAN_LABELS = tuple(entry.label for entry in wlan_menu(True))
 
 
 @pytest.fixture(name="layout")
@@ -116,17 +119,20 @@ def legend_screen(context):
         "key-test": ServicePage.KEY_TEST,
     }.get(context)
     dialog = None
-    if context == "dialog":
+    if context in ("dialog", "submenu-dialog"):
         question = "Wirklich auf den neuesten Stand updaten? " * 2
         dialog = ServiceDialog(question, DIALOG_BUTTONS, 1)
+    submenu = context.startswith("submenu")
+    entries = WLAN_LABELS if submenu else MENU_LABELS
     service = ServiceView(
         lines=page_status(page, MAX_STATUS),
-        entries=MENU_LABELS,
-        selected=len(MENU_LABELS) - 1,
+        entries=entries,
+        selected=len(entries) - 1,
+        title=WLAN_TITLE if submenu else "",
         dialog=dialog,
         page=page,
         keys=tuple(KEY_NAMES.values()),
-        legend=legend(page, dialog is not None),
+        legend=legend(page, dialog is not None, submenu),
     )
     keywords = {
         "aim": {"aim": AimPicture(None, "Kein Bild: " + "Kamera " * 6, True)},
@@ -136,7 +142,8 @@ def legend_screen(context):
 
 
 @pytest.mark.parametrize(
-    "context", ["menu", "dialog", "aim", "wlan", "key-test"]
+    "context",
+    ["menu", "dialog", "submenu", "submenu-dialog", "aim", "wlan", "key-test"],
 )
 @pytest.mark.parametrize(
     "size", LEGEND_SIZES, ids=[f"{w}x{h}" for w, h in LEGEND_SIZES]
@@ -158,6 +165,8 @@ def test_e6_the_legend_shows_whole_and_clear_of_everything_else(
         assert rect.collidelist(layout["other"]) == -1
     if context in ("menu", "dialog"):
         assert layout["selected"][0] == MENU_LABELS[-1]
+    if context.startswith("submenu"):
+        assert layout["selected"][0] == WLAN_LABELS[-1]
     if context == "wlan":
         assert len(layout["codes"]) == 2
         for modules, code in layout["codes"]:
