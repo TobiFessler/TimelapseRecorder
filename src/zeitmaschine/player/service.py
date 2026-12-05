@@ -10,7 +10,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -32,7 +32,7 @@ from zeitmaschine.core.scenes.format import (
 from zeitmaschine.pi.network import NetworkMode, NetworkState
 from zeitmaschine.pi.power import Throttled
 from zeitmaschine.player.frames import Decoder, Frame
-from zeitmaschine.player.view import ago_text
+from zeitmaschine.player.view import ServicePage, ago_text
 
 logger = logging.getLogger(__name__)
 
@@ -49,39 +49,26 @@ PREVIEW_STALE_S = 5.0
 QR_QUIET_ZONE = 4
 
 # How the power line starts when it tells of under-voltage (power_line):
-# then it is the status's first line, drawn in amber, and never dropped
-# for room (E6).
+# then it is the status's first line, drawn in amber, never dropped for
+# room and shown on every page of the service mode (E6, E8).
 POWER_STATUS = "Strom:"
 # The power line without under-voltage: throttled now, most likely from
 # heat. A plain status line, dropped for room like the others.
 THROTTLED_STATUS = "Jetzt gedrosselt"
 
-# The status lines the screen keeps longest, by how they start: the camera
-# lines (E6 always shows them) and the last action, often the hotspot just
-# switched. The menu screen scrolls rather than drop them (E6).
-CAMERA_STATUS = (
-    "Recorder:",
-    "Letzter Fehler:",
-    "Letzte Aufnahme:",
-    "Letzte Aktion:",
-)
-# The status lines dropped first where the screen is short of room, by how
-# they start: where the WLAN view's QR codes need it (E8), or the menu its
-# rows (E6). First the WLAN line the WLAN view repeats, the recorder's
-# second free space figure, then what matters least while setting up the
-# network; CAMERA_STATUS last.
-STATUS_DROPS = (
-    "WLAN:",
-    "Frei laut Recorder:",
-    "Live-Szene:",
-    "Version",
-    "Verlorene Frames:",
-    "Szenen:",
-    THROTTLED_STATUS,
-    "Frei:",
-    "Uhrzeit:",
-    *CAMERA_STATUS,
-)
+# The camera's status lines, by how they start: over the camera picture
+# the only ones besides the power line (E6). "Recorder" covers
+# "Recorder-Status fehlt" too.
+CAMERA_STATUS = ("Recorder", "Letzter Fehler:", "Letzte Aufnahme:")
+# The status lines the menu screen keeps longest: the camera's and the
+# last action, often the hotspot just switched. It scrolls rather than
+# drop them (E6).
+KEPT_STATUS = (*CAMERA_STATUS, "Letzte Aktion:")
+# The status lines dropped first where the menu screen is short of room,
+# by how they start: the WLAN line the WLAN view shows in full, the free
+# space the recorder warns of itself when it runs low, the version for an
+# update, then the warnings; KEPT_STATUS after them.
+STATUS_DROPS = ("WLAN:", "Frei:", "Version", THROTTLED_STATUS, "Uhrzeit:")
 
 # [0-9], not \d: other scripts' digits are no running number.
 _LIVE_NUMBER = re.compile(r"Live ([0-9]+)")
@@ -124,6 +111,23 @@ def network_line(state: NetworkState) -> str:
     name = f" „{state.ssid}“" if state.ssid else ""
     address = state.address or UNKNOWN
     return f"WLAN: {state.mode.value}{automatic}{name}, {address}"
+
+
+def page_status(
+    page: ServicePage | None, lines: Sequence[str]
+) -> tuple[str, ...]:
+    """The status lines a page of the service mode shows (E6, E8): the
+    menu and the key test all, the camera picture the camera's, the WLAN
+    view none of its own; the power line of an under-voltage each."""
+    if page is None or page is ServicePage.KEY_TEST:
+        return tuple(lines)
+    shown = CAMERA_STATUS if page is ServicePage.AIM else ()
+    return tuple(
+        line
+        for index, line in enumerate(lines)
+        if (index == 0 and line.startswith(POWER_STATUS))
+        or line.startswith(shown)
+    )
 
 
 def power_line(flags: Throttled | None) -> str | None:
@@ -175,7 +179,7 @@ def wlan_page(state: NetworkState, name: str | None = None) -> WlanPage:
     """E8: mode, network name and the web interface's address, and a QR
     code to open it; in hotspot mode also the password and a QR code to
     join the WLAN. A hotspot that came up by itself at boot says so, and
-    why, in the mode's line: a line more would cost the status one.
+    why, in the mode's line.
 
     name is the Pi's .local name (pi.network.local_name). The address
     line shows it, the same in both modes, so it is the one to remember;
@@ -370,16 +374,11 @@ def recorder_lines(
     """
     if status is None:
         return ("Recorder-Status fehlt",)
-    state, scene = status.get("state"), status.get("live_scene")
-    free, error = status.get("free_disk_mb"), status.get("last_error")
+    state, error = status.get("state"), status.get("last_error")
     # A state of a newer recorder is shown as it is.
     state_text = (
         _RECORDER_STATES.get(state, state) if isinstance(state, str) else None
-    )
-    free_text = UNKNOWN
-    if isinstance(free, int) and not isinstance(free, bool):
-        free_text = gigabytes(free * 2**20)
-    state_text = state_text or UNKNOWN
+    ) or UNKNOWN
     # A recorder that hangs or died leaves its last state in the file;
     # only a clean exit says so itself.
     if (
@@ -390,9 +389,7 @@ def recorder_lines(
         state_text = f"meldet sich nicht (zuletzt: {state_text})"
     lines = [
         f"Recorder: {state_text}",
-        f"Live-Szene: {scene if isinstance(scene, str) else UNKNOWN}",
         f"Letzte Aufnahme: {UNKNOWN if age_s is None else ago_text(age_s)}",
-        f"Frei laut Recorder: {free_text}",
     ]
     if isinstance(error, str) and error:
         lines.append(f"Letzter Fehler: {error}")
@@ -615,10 +612,10 @@ def _update_failure(fields: dict[str, Any]) -> str:
     return f"Update fehlgeschlagen ({what}), Zurückgehen auch: ./zm logs"
 
 
-def clock_line(now: datetime, confirmed: bool) -> str:
-    """The time entry of the status line (E6)."""
-    state = "bestätigt" if confirmed else "unbestätigt"
-    return f"Uhrzeit: {now:%d.%m.%Y %H:%M}, {state}"
+def clock_line(now: datetime) -> str:
+    """The time entry of the status line (E6), shown only while the clock
+    is unconfirmed: then the time may be wrong."""
+    return f"Uhrzeit: {now:%d.%m.%Y %H:%M}, unbestätigt"
 
 
 def gigabytes(size: int) -> str:

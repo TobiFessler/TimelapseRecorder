@@ -112,9 +112,11 @@ allem: [README](../README.md) und [operations.md](operations.md).
       kein Ring, kein Abdunkeln; nach 5 s öffnet das Menü wie sonst. Für
       Festivals so lassen, wenn Besucher zusehen können; wieder an für
       neue Betreuer.
-- [ ] Servicemodus zeigt Version, Szenen, freien Speicher, verlorene
-      Frames, Uhrzeit (bestätigt/unbestätigt), WLAN-Modus und Adresse,
-      Recorder und Kamera; alle Zeilen passen auf den Bildschirm.
+- [ ] Servicemodus zeigt über dem Menü Version, freien Speicher,
+      WLAN-Modus und Adresse, Recorder, letzte Aufnahme (dazu letzter
+      Fehler und letzte Aktion, wenn es sie gibt); die Uhrzeit nur, solange
+      sie unbestätigt ist (ohne Netz nach dem Start). Alle Zeilen passen
+      auf den Bildschirm.
 - [ ] Menü: ◀◀/▶▶ wählen, ▶/❚❚ öffnet, |◀ oder ▶| schließt; 2 min ohne
       Eingabe schließen.
 - [ ] Stromzeile: `vcgencmd get_throttled` am Pi ablesen. Bei `0x0`
@@ -126,7 +128,8 @@ allem: [README](../README.md) und [operations.md](operations.md).
       zu schwach“) und dem Rat zum Netzteil; die Seite folgt binnen 10 s.
       `./zm logs` zeigt einmal `power: …`, nicht bei jedem Lesen. Nur
       Hitze seit dem Start (`0x80000`): keine Zeile, keine Warnung.
-- [ ] Kamera ausrichten: Bild etwa einmal pro Sekunde neu, die Aufnahme
+- [ ] Kamera ausrichten: Bild etwa einmal pro Sekunde neu, darüber nur
+      die Recorder-Zeilen (und „Strom:“, wenn es sie gibt); die Aufnahme
       läuft weiter (`frames.csv` wächst im Takt); nach dem Schließen
       endet die Vorschau binnen 10 s (`preview_active` in
       `recorder-status.json`). Recorder gestoppt → nach 5 s Hinweis und
@@ -174,7 +177,9 @@ allem: [README](../README.md) und [operations.md](operations.md).
 - [ ] Die Wiedergabe läuft beim Umschalten in beide Richtungen ohne
       Ruckeln weiter (bei 1× zusehen); `systemctl show -p NRestarts
       zeitmaschine-player` bleibt gleich.
-- [ ] Servicemodus „WLAN & Weboberfläche“: Passwort und zwei QR-Codes. Handykamera auf
+- [ ] Servicemodus „WLAN & Weboberfläche“: nur Modus, Netzname, Passwort,
+      Adresse und zwei QR-Codes, keine Statuszeilen (außer „Strom:“, wenn
+      es sie gibt). Handykamera auf
       „WLAN verbinden“ → Handy im Hotspot (iPhone: _offen_, Android:
       _offen_).
 - [ ] DNS-Wildcard: Laptop im Hotspot, `nslookup example.com` und

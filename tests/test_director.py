@@ -1139,18 +1139,14 @@ def test_e6_letting_go_before_service_halten_leaves_no_trace():
     assert not director.take_actions()
 
 
-def test_e6_service_screen_shows_scene_count_and_status_lines():
-    director, _ = make(scene("a", 0), scene("b"), scene("c"))
+def test_e6_service_screen_shows_the_status_lines():
+    director, _ = make(scene("a"))
     director.set_status_lines(["Version 1.0", "Frei: 12 GB"])
     t = open_service(director, 10.0)
 
     view = director.view(t)
 
-    assert view.service.lines == (
-        "Szenen: 3 (2 mit Bildern)",
-        "Version 1.0",
-        "Frei: 12 GB",
-    )
+    assert view.service.lines == ("Version 1.0", "Frei: 12 GB")
     assert (view.preview, view.overlay, view.paused) == (None, None, False)
 
 
@@ -1302,6 +1298,23 @@ def test_e6_play_opens_the_view_of_the_entry(entry, page):
     t = taps(director, open_service(director, 10.0), *select(entry), PLAY)
 
     assert director.view(t).service.page is page
+
+
+@pytest.mark.parametrize(
+    ("entry", "lines"),
+    [
+        ("Kamera ausrichten", ("Strom: Unterspannung jetzt!", "Recorder: -")),
+        ("WLAN & Weboberfläche", ("Strom: Unterspannung jetzt!",)),
+    ],
+)
+def test_e6_e8_a_view_shows_only_its_status_lines(entry, lines):
+    director, _ = make(scene("a"))
+    director.set_status_lines(
+        ["Strom: Unterspannung jetzt!", "Version 1.0", "Recorder: -"]
+    )
+    t = taps(director, open_service(director, 10.0), *select(entry), PLAY)
+
+    assert director.view(t).service.lines == lines
 
 
 @pytest.mark.parametrize("entry", ["Kamera ausrichten", "WLAN & Weboberfläche"])

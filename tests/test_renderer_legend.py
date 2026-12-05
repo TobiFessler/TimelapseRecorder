@@ -14,7 +14,7 @@ from test_renderer import (  # pylint: disable=unused-import
 )
 
 from zeitmaschine.player.renderer import Renderer
-from zeitmaschine.player.service import AimPicture
+from zeitmaschine.player.service import AimPicture, page_status
 from zeitmaschine.player.service_menu import (
     DIALOG_BUTTONS,
     KEY_NAMES,
@@ -120,7 +120,7 @@ def legend_screen(context):
         question = "Wirklich auf den neuesten Stand updaten? " * 2
         dialog = ServiceDialog(question, DIALOG_BUTTONS, 1)
     service = ServiceView(
-        lines=MAX_STATUS,
+        lines=page_status(page, MAX_STATUS),
         entries=MENU_LABELS,
         selected=len(MENU_LABELS) - 1,
         dialog=dialog,

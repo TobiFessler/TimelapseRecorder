@@ -24,7 +24,7 @@ from zeitmaschine.core.events import Button
 from zeitmaschine.core.scenes.format import Crop
 from zeitmaschine.player.frames import Frame
 from zeitmaschine.player.service import (
-    CAMERA_STATUS,
+    KEPT_STATUS,
     KEY_TEST_EMPTY,
     KEY_TEST_TITLE,
     OPENING_TEXT,
@@ -110,10 +110,6 @@ _RING_STEPS = 72
 _RING_TRACK_ALPHA = 0.3
 _STALE_BORDER = 0.02  # amber frame of a stale camera picture, of the width
 _QR_GAP = 0.05  # between two QR codes, of the logical width
-# Fewer screen pixels per module and a phone a step away struggles to
-# read a code; the WLAN view then shows fewer status lines (see
-# _status_room).
-_QR_MIN_MODULE_PX = 3
 _WLAN_LINE_STEP = 1.3  # in units of the text height
 # The legend at the bottom of the service screen: each button a lit disc
 # with its symbol, as on the machine, then what it does now. In the menu's
@@ -618,7 +614,8 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         wlan: WlanPage | None,
     ) -> None:
         """E6: status lines on top, below them the menu, a dialog over it
-        or a view in its place."""
+        or a view in its place. The director chose the lines for the page
+        (page_status); only the menu's are fitted to the room."""
         wrapped = self._status_parts(service.lines)
         parts = [part for line in wrapped for part in line]
         warn = self._power_parts(service.lines, wrapped)
@@ -628,14 +625,11 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             self._draw_aim(parts, aim, bottom, warn)
             self._draw_legend(service.legend)
             return
-        if service.page is ServicePage.WLAN and wlan and wlan.codes:
-            parts = self._fitted_status(
-                service.lines, wrapped, self._status_room(wlan, bottom)
-            )
-        elif service.page is None:
+        if service.page is None:
             parts = self._menu_status(service, wrapped, bottom)
         top = self._draw_status(parts, warn=warn)
-        top += self._margin_y()
+        if parts:
+            top += self._margin_y()
         if service.page is ServicePage.KEY_TEST:
             self._draw_key_test(service.keys, top, bottom)
         elif service.page is ServicePage.WLAN:
@@ -715,13 +709,12 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
     ) -> list[str]:
         """The status parts above the menu. The menu comes first: lines are
         dropped in the order of STATUS_DROPS until all entries fit, but not
-        CAMERA_STATUS; where that is not enough the menu scrolls instead,
+        KEPT_STATUS; where that is not enough the menu scrolls instead,
         and the status leaves it at least _MENU_MIN_ROWS rows. bottom is
         where the legend starts."""
         count = len(service.entries)
         room = self._menu_status_room(count, bottom)
-        drops = tuple(d for d in STATUS_DROPS if d not in CAMERA_STATUS)
-        kept = self._kept_status(service.lines, wrapped, room, drops)
+        kept = self._kept_status(service.lines, wrapped, room, STATUS_DROPS)
         if len(kept) <= room:
             return kept
         room = self._menu_status_room(min(count, _MENU_MIN_ROWS), bottom)
@@ -886,7 +879,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         lines: tuple[str, ...],
         wrapped: list[list[str]],
         room: int,
-        drops: tuple[str, ...] = STATUS_DROPS,
+        drops: tuple[str, ...],
     ) -> list[str]:
         """The status parts left once whole lines are dropped, in the order
         of drops, until they fit room or drops runs out."""
@@ -901,13 +894,11 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self, lines: tuple[str, ...], wrapped: list[list[str]], room: int
     ) -> list[str]:
         """At most room status parts: whole lines are dropped in the order
-        of STATUS_DROPS, so the camera lines stay longest; a line it does
-        not name only if all those are gone. The power line stays even
-        beyond room: it is first, and STATUS_DROPS does not name it. On a
-        screen of 640×360 or smaller it may push the WLAN view's QR codes
-        below _QR_MIN_MODULE_PX per module; under-voltage matters more."""
+        of STATUS_DROPS, then KEPT_STATUS, then cut off at room. The power
+        line stays even beyond room: it is first, and neither names it."""
         room = max(room, self._power_parts(lines, wrapped))
-        return self._kept_status(lines, wrapped, room)[:room]
+        drops = (*STATUS_DROPS, *KEPT_STATUS)
+        return self._kept_status(lines, wrapped, room, drops)[:room]
 
     @staticmethod
     def _power_parts(lines: tuple[str, ...], wrapped: list[list[str]]) -> int:
@@ -916,17 +907,6 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         if lines and lines[0].startswith(POWER_STATUS):
             return len(wrapped[0])
         return 0
-
-    def _status_room(self, wlan: WlanPage, bottom: float) -> int:
-        """How many status parts leave the QR codes _QR_MIN_MODULE_PX per
-        module in the height (E8): the codes must stay readable, and the
-        status above repeats what the menu screen shows anyway."""
-        modules = max(code.modules.shape[0] for code in wlan.codes)
-        # The status's margins above and below, as _draw_service has them.
-        free = self._qr_bottom(bottom) - self._wlan_text_height(wlan)
-        free -= 2 * self._margin_y()
-        free -= modules * _QR_MIN_MODULE_PX
-        return max(0, int(free // self._status_step()))
 
     def _wlan_parts(self, wlan: WlanPage) -> tuple[list[str], list[str]]:
         """The WLAN view's lines and its note, wrapped within the margins
@@ -938,37 +918,22 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             self._wlan_wrapped = (wlan, lines, note)
         return self._wlan_wrapped[1], self._wlan_wrapped[2]
 
-    def _wlan_text_height(self, wlan: WlanPage) -> float:
-        """From the top of the WLAN lines to the top of the codes."""
-        lines, note = self._wlan_parts(wlan)
-        line_step = self._fonts["time"].get_height() * _WLAN_LINE_STEP
-        note_step = self._fonts["small"].get_height() * _WLAN_LINE_STEP
-        margin = self._logical[0] * _MARGIN
-        # The note takes the margin above the codes, as far as it goes.
-        note_room = len(note) * note_step + margin / 3 if note else 0.0
-        return len(lines) * line_step + max(margin, note_room)
-
-    def _qr_bottom(self, bottom: float) -> float:
-        """Where the codes must end, so their captions fit below them
-        above bottom."""
-        margin = self._logical[0] * _MARGIN
-        caption_h = margin / 3 + self._fonts["small"].get_height()
-        return bottom - margin / 2 - caption_h
-
     def _draw_wlan(
         self, wlan: WlanPage | None, top: float, bottom: float
     ) -> None:
-        """E8: mode, name, address (and password); the QR codes below."""
+        """E8: mode, name, address (and password); the QR codes below in
+        all the room down to their captions above bottom."""
         if wlan is None:
             return
         width, _ = self._logical
         margin = width * _MARGIN
-        self._draw_wlan_lines(wlan, top)
-        top += self._wlan_text_height(wlan)
+        top = self._draw_wlan_lines(wlan, top)
         gap = width * _QR_GAP
         count = max(len(wlan.codes), 1)
         cell = (width - 2 * margin - (count - 1) * gap) / count
-        side = min(cell, self._qr_bottom(bottom) - top)
+        # Room below for the captions: _draw_qr's gap, a line, a margin.
+        bottom -= margin / 3 + self._fonts["small"].get_height() + margin / 2
+        side = min(cell, bottom - top)
         textures = {}
         for index, code in enumerate(wlan.codes):
             texture = self._qr_textures.get(code.payload) or self._qr(code)
@@ -977,15 +942,22 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             self._draw_qr(texture, code.caption, (left, top, cell, side))
         self._qr_textures = textures
 
-    def _draw_wlan_lines(self, wlan: WlanPage, top: float) -> None:
+    def _draw_wlan_lines(self, wlan: WlanPage, top: float) -> float:
+        """The lines and the note under them, the IP address under the
+        .local name; returns where the codes start."""
         margin = self._logical[0] * _MARGIN
         lines, note = self._wlan_parts(wlan)
-        for style, parts in (("time", lines), ("small", note)):
-            # The note is the IP address under the .local name.
-            step = self._fonts[style].get_height() * _WLAN_LINE_STEP
-            for part in parts:
-                self._text(style, part, 1.0, topleft=(margin, top))
-                top += step
+        step = self._fonts["time"].get_height() * _WLAN_LINE_STEP
+        for part in lines:
+            self._text("time", part, 1.0, topleft=(margin, top))
+            top += step
+        codes_top = top + margin
+        step = self._fonts["small"].get_height() * _WLAN_LINE_STEP
+        for part in note:
+            self._text("small", part, 1.0, topleft=(margin, top))
+            top += step
+        # The note takes the margin above the codes, as far as it goes.
+        return max(codes_top, top + margin / 3) if note else codes_top
 
     def _draw_qr(
         self,

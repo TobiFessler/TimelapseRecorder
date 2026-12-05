@@ -73,8 +73,9 @@ off in the web interface under System → Player, so visitors watching don't
 learn the way in: the menu then opens after the same 5 s, with nothing
 shown before.
 
-The top shows the status: version, scenes, free space, time, Wi-Fi and
-address, recorder and camera. Below is the menu:
+The top shows the status: version, free space, Wi-Fi and address,
+recorder, last capture, last error and last action, and the time while
+it is unconfirmed. Below is the menu:
 
 - ◀◀ / ▶▶ select, ▶/❚❚ opens
 - |◀ or ▶| closes, as do 2 min without input

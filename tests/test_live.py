@@ -478,21 +478,14 @@ MISSING = ("Recorder-Status fehlt",)
             },
             (
                 "Recorder: Kamerafehler",
-                "Live-Szene: aufbau",
                 "Letzte Aufnahme: vor 2 Minuten",
-                "Frei laut Recorder: 43,2 GB",
                 "Letzter Fehler: camera: fake camera unplugged",
             ),
             id="valid",
         ),
         pytest.param(
             {"state": "warming_up", "future_key": [1]},
-            (
-                "Recorder: warming_up",
-                f"Live-Szene: {app.UNKNOWN}",
-                "Letzte Aufnahme: vor 2 Minuten",
-                f"Frei laut Recorder: {app.UNKNOWN}",
-            ),
+            ("Recorder: warming_up", "Letzte Aufnahme: vor 2 Minuten"),
             id="other-recorder-version",
         ),
     ],

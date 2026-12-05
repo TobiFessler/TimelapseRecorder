@@ -16,7 +16,7 @@ from zeitmaschine.core.params import Params
 from zeitmaschine.core.player_settings import PlayerSettings, Visibility
 from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
 from zeitmaschine.inputs.input_gate import InputGate
-from zeitmaschine.player.service import POWER_STATUS
+from zeitmaschine.player.service import page_status
 from zeitmaschine.player.service_menu import (
     CANCEL,
     DIALOG_BUTTONS,
@@ -47,7 +47,6 @@ from zeitmaschine.player.view import (
     duration_text,
     live_text,
     position_text,
-    scene_count_line,
 )
 
 logger = logging.getLogger(__name__)
@@ -150,7 +149,6 @@ class Director:  # pylint: disable=too-many-instance-attributes
             settings = PlayerSettings(preview_s=params.vorschau_dauer)
         self._settings = settings
         self._t: float | None = None
-        self._scene_total = 0
         self._playable: list[SceneInfo] = []
         self._index = 0
         self._scene: SceneInfo | None = None
@@ -524,7 +522,6 @@ class Director:  # pylint: disable=too-many-instance-attributes
     def _sync(self, now: float) -> None:
         """Follow the catalog: new, vanished and growing scenes."""
         scenes = self._catalog.scenes()
-        self._scene_total = len(scenes)
         # S10, L7: scenes without frames are skipped.
         self._playable = [s for s in scenes if s.frame_count >= 1]
         if not self._playable:
@@ -867,7 +864,6 @@ class Director:  # pylint: disable=too-many-instance-attributes
         return min(1.0, held / self._params.service_halten)
 
     def _service_view(self) -> ServiceView:
-        count = scene_count_line(self._scene_total, len(self._playable))
         dialog = None
         if self._dialog_choice is not None:
             dialog = ServiceDialog(
@@ -875,12 +871,8 @@ class Director:  # pylint: disable=too-many-instance-attributes
                 buttons=DIALOG_BUTTONS,
                 selected=self._dialog_choice,
             )
-        # The power line goes first, before the count too (E6).
-        lines = (count, *self._status_lines)
-        if self._status_lines[:1] and lines[1].startswith(POWER_STATUS):
-            lines = (lines[1], count, *lines[2:])
         return ServiceView(
-            lines=lines,
+            lines=page_status(self._page, self._status_lines),
             entries=tuple(e.label for e in menu(self._hotspot_on)),
             selected=self._menu_index,
             dialog=dialog,

@@ -28,6 +28,7 @@ from zeitmaschine.player.service import (
     clock_line,
     live_title,
     network_line,
+    page_status,
     power_line,
     qr_code,
     read_update_status,
@@ -38,6 +39,7 @@ from zeitmaschine.player.service import (
     wifi_payload,
     wlan_page,
 )
+from zeitmaschine.player.view import ServicePage
 
 HOTSPOT = NetworkState(
     NetworkMode.HOTSPOT, "Zeitmaschine", "10.42.0.1", "geheim"
@@ -240,17 +242,53 @@ def test_l9_the_clock_counts_as_confirmed_only_by_a_fresh_recorder(
     assert status_clock_confirmed(status, status_age_s) is confirmed
 
 
+def test_e6_the_time_line_says_the_clock_is_unconfirmed():
+    # The status shows it only then (app._read_status).
+    line = clock_line(datetime(2026, 12, 4, 9, 5))
+
+    assert line == "Uhrzeit: 04.12.2026 09:05, unbestätigt"
+
+
 @pytest.mark.parametrize(
-    ("confirmed", "line"),
+    ("page", "shown"),
     [
-        pytest.param(True, "Uhrzeit: 04.12.2026 09:05, bestätigt", id="yes"),
-        pytest.param(False, "Uhrzeit: 04.12.2026 09:05, unbestätigt", id="no"),
+        pytest.param(None, slice(None), id="menu"),
+        pytest.param(ServicePage.KEY_TEST, slice(None), id="key-test"),
+        pytest.param(ServicePage.AIM, [0, 4, 5, 6], id="aim"),
+        pytest.param(ServicePage.WLAN, [0], id="wlan"),
     ],
 )
-def test_e6_status_line_shows_the_time_and_whether_it_is_confirmed(
-    confirmed, line
-):
-    assert clock_line(datetime(2026, 12, 4, 9, 5), confirmed) == line
+def test_e6_e8_each_page_shows_its_status_lines(page, shown):
+    lines = (
+        "Strom: Unterspannung jetzt!",
+        "Version 0.5.0",
+        "Frei: 12,0 GB",
+        "WLAN: Hotspot „Zeitmaschine“, 10.42.0.1",
+        "Recorder: nimmt auf",
+        "Letzte Aufnahme: vor 3 Sekunden",
+        "Letzter Fehler: camera: unplugged",
+        "Letzte Aktion: Hotspot einschalten erledigt",
+    )
+    expected = (
+        lines[shown]
+        if isinstance(shown, slice)
+        else tuple(lines[i] for i in shown)
+    )
+
+    assert page_status(page, lines) == expected
+
+
+@pytest.mark.parametrize(
+    "page", [ServicePage.AIM, ServicePage.WLAN], ids=["aim", "wlan"]
+)
+def test_e6_e8_other_pages_leave_out_heat_throttling(page):
+    lines = ("Jetzt gedrosselt", "Recorder-Status fehlt")
+
+    shown = page_status(page, lines)
+
+    assert "Jetzt gedrosselt" not in shown
+    assert shown == (() if page is ServicePage.WLAN else lines[1:])
+    assert not page_status(page, ())
 
 
 BOOT = "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f"

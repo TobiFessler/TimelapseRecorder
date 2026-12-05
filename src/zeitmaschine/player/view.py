@@ -140,7 +140,7 @@ class LegendItem:
 class ServiceView:
     """Service screen (E6).
 
-    lines: the status at the top.
+    lines: the status at the top, as this page shows it (page_status).
     entries: the menu; selected is the index of the highlighted entry.
     dialog: a confirmation over the menu, or None.
     page: a view in place of the menu, or None.
@@ -245,13 +245,6 @@ def clock_text(
     hours, mins = divmod(math.floor(span / 60), 60)
     # Two digits, so the label keeps its width while scrubbing.
     return f"{hours:02d}:{mins:02d}" if minutes else f"{hours:02d} h"
-
-
-def scene_count_line(total: int, playable: int) -> str:
-    """Scene count for the service screen (E6)."""
-    if playable == total:
-        return f"Szenen: {total}"
-    return f"Szenen: {total} ({playable} mit Bildern)"
 
 
 def _span(seconds: float, dative: bool = False) -> str:

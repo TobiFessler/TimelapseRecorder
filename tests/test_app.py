@@ -367,16 +367,29 @@ def test_e6_service_screen_shows_the_status_lines(make_player):
     lines = service_lines(player)
 
     assert [line.split()[0] for line in lines] == [
-        "Szenen:",
         "Version",
         "Frei:",
-        "Verlorene",
         "Uhrzeit:",
         "WLAN:",
         "Recorder-Status",
     ]
     assert lines[-3].endswith(", unbestätigt")
     assert lines[-2] == "WLAN: Hotspot „Zeitmaschine“, 10.42.0.1"
+
+
+@pytest.mark.usefixtures("fast_upkeep")
+def test_e6_a_confirmed_clock_leaves_the_time_out(make_player, data_dir):
+    (data_dir / STATUS_FILE).write_text(
+        json.dumps({"state": "recording", "clock_confirmed": True})
+    )
+    player = make_player(ScriptedSource(open_service_script()))
+
+    lines = service_lines(
+        player,
+        lambda lines: has_status(lines) and "Recorder: nimmt auf" in lines,
+    )
+
+    assert not any(line.startswith("Uhrzeit:") for line in lines)
 
 
 def test_e6_the_power_line_comes_first_and_is_logged_once(
@@ -403,7 +416,7 @@ def test_e6_the_power_line_comes_first_and_is_logged_once(
         )
 
     assert lines[0] == "Strom: Unterspannung jetzt, gedrosselt!"
-    assert lines[1].startswith("Szenen:")
+    assert lines[1].startswith("Version")
     assert has_status(lines)
     logged = [r.getMessage() for r in caplog.records if "power" in r.message]
     assert logged == [
@@ -419,11 +432,11 @@ def test_e6_no_power_line_off_a_pi(make_player):
 
     lines = service_lines(player)
 
-    assert lines[0].startswith("Szenen:")
+    assert lines[0].startswith("Version")
     assert not any(line.startswith(("Strom:", "Jetzt")) for line in lines)
 
 
-def test_e6_heat_alone_is_a_plain_line_after_the_count_and_no_warning(
+def test_e6_heat_alone_is_a_plain_first_line_and_no_warning(
     make_player, caplog
 ):
     player = make_player(
@@ -433,12 +446,10 @@ def test_e6_heat_alone_is_a_plain_line_after_the_count_and_no_warning(
     with caplog.at_level(logging.WARNING, logger=app.__name__):
         lines = service_lines(
             player,
-            lambda lines: has_status(lines)
-            and len(lines) > 1
-            and lines[1] == "Jetzt gedrosselt",
+            lambda lines: has_status(lines) and lines[0] == "Jetzt gedrosselt",
         )
 
-    assert lines[0].startswith("Szenen:")
+    assert lines[1].startswith("Version")
     assert not [r for r in caplog.records if "power" in r.message]
 
 
