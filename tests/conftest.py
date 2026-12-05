@@ -7,6 +7,8 @@ import time
 import pytest
 from hypothesis import settings
 
+from zeitmaschine.recorder import recorder
+
 # Later pygame tests must never open a window or need a display.
 os.environ.setdefault("SDL_VIDEODRIVER", "offscreen")
 # On macOS SDL gives every window an OpenGL context, which the offscreen
@@ -27,3 +29,9 @@ def fixture_berlin(monkeypatch):
     yield
     monkeypatch.undo()
     time.tzset()
+
+
+@pytest.fixture(name="boot_id", autouse=True)
+def fixture_boot_id(monkeypatch):
+    """The boot id a Machine reads, so no test reads it from /proc."""
+    monkeypatch.setattr(recorder, "boot_id", lambda: "boot-test")

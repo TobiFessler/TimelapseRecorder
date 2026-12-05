@@ -866,7 +866,7 @@ def test_update_scene_meta_refuses_what_it_must_not_write(data_dir, changes):
 class ConfirmedMachine(Machine):
     """The real clocks, confirmed by network time, so start_wall is written."""
 
-    def clock_confirmed(self):
+    def clock_confirmed(self, _failed):
         """Always confirmed."""
         return True
 
@@ -876,7 +876,7 @@ def test_web_update_and_recorder_start_wall_lose_neither_change(
     data_dir, monkeypatch, first
 ):
     scene_dir = data_dir / SCENES_DIR / new_scene(data_dir, "Alt")
-    rec = Recorder(data_dir, FakeCamera(), machine=ConfirmedMachine())
+    rec = Recorder(data_dir, FakeCamera(), machine=ConfirmedMachine(data_dir))
 
     def web():
         update_scene_meta(scene_dir, title="Neu")

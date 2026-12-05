@@ -66,6 +66,7 @@ class FakeMachine:
     def __init__(self):
         self.mono = 1000.0
         self.wall = START
+        self.boot_id = None  # as on macOS: no clock.csv
 
     def monotonic(self):
         """The fake monotonic clock."""
@@ -75,7 +76,7 @@ class FakeMachine:
         """The fake system clock."""
         return self.wall
 
-    def clock_confirmed(self):
+    def clock_confirmed(self, _failed):
         """Network time vouches for it."""
         return True
 

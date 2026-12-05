@@ -1,3 +1,6 @@
+# One Recorder holds the capture's state, so it stays in one module; the
+# frame file helpers (write_frame, read_last_stamp) are what to move out.
+# pylint: disable=too-many-lines
 """The recorder service: one camera frame per interval into the live scene.
 
 It runs apart from the player (decision 9), so a hanging camera never
@@ -14,8 +17,6 @@ import os
 import select
 import shutil
 import signal
-import subprocess
-import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -25,7 +26,22 @@ from typing import Any
 import cv2
 import numpy as np
 
+from zeitmaschine.core.clock import (
+    CLOCK_MARKER_FILE,
+    TIMEDATECTL_TIMEOUT_S,
+    boot_id,
+    clock_confirmed,
+)
 from zeitmaschine.core.config import Config
+from zeitmaschine.core.scenes.clock_file import (
+    CLOCK_FILE,
+    ConfirmedLine,
+    RunLine,
+    append_confirmed,
+    append_run,
+    backfill,
+    read_clock,
+)
 from zeitmaschine.core.scenes.edit import live_scenes
 from zeitmaschine.core.scenes.format import (
     FRAMES_FILE,
@@ -46,6 +62,7 @@ from zeitmaschine.core.scenes.format import (
     fsync_dir,
     lock_file,
     next_index,
+    parse_frame,
     read_scene_meta,
     write_scene_meta,
 )
@@ -72,7 +89,6 @@ PREVIEW_PERIOD_S = 1.0
 # Enough for a phone screen, small enough to fetch once a second.
 PREVIEW_MAX_SIDE = 960
 PREVIEW_JPEG_QUALITY = 70
-TIMEDATECTL_TIMEOUT_S = 2.0
 # How often clock_confirmed in the status is asked anew besides at a
 # capture: timedatectl is a process start, too dear for every tick, and
 # the service screen re-reads the status only every 2 s anyway.
@@ -86,37 +102,17 @@ _NO_WALL = datetime.fromtimestamp(0, UTC)
 # --- Machine -----------------------------------------------------------------
 
 
-def clock_confirmed(
-    platform: str = sys.platform,
-    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
-) -> bool:
-    """Whether network time vouches for the system clock now (L9).
-
-    On Linux only systemd's exact answer counts; a missing timedatectl, a
-    hang or any other output means unconfirmed. macOS has no timedatectl,
-    but a battery clock and network time of its own: its clock counts as
-    confirmed.
-    """
-    if platform == "darwin":
-        return True
-    try:
-        result = run(
-            ["timedatectl", "show", "-p", "NTPSynchronized"],
-            capture_output=True,
-            text=True,
-            timeout=TIMEDATECTL_TIMEOUT_S,
-            check=False,
-        )
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return False
-    return (
-        result.returncode == 0
-        and result.stdout.strip() == "NTPSynchronized=yes"
-    )
-
-
 class Machine:
-    """The clocks and the disk as the recorder reads them; tests fake it."""
+    """The clocks and the disk as the recorder reads them; tests fake it.
+
+    boot_id is None where there is none (macOS): then no clock.csv line
+    is written.
+    """
+
+    def __init__(self, data_dir: Path) -> None:
+        self._data_dir = data_dir
+        # Read once: only a reboot changes it, and that ends this process.
+        self.boot_id = boot_id()
 
     def monotonic(self) -> float:
         """Seconds on a clock that never jumps."""
@@ -126,9 +122,12 @@ class Machine:
         """The system clock with the UTC offset in force now."""
         return datetime.now().astimezone()
 
-    def clock_confirmed(self) -> bool:
-        """Whether network time confirmed the system clock."""
-        return clock_confirmed()
+    def clock_confirmed(self, failed: Callable[[OSError], object]) -> bool:
+        """Whether the system clock is confirmed in this boot (L9).
+
+        failed gets the error of a marker that could not be written.
+        """
+        return clock_confirmed(self._data_dir, self.boot_id, failed=failed)
 
     def free_bytes(self, path: Path) -> int:
         """Free space on the file system holding path."""
@@ -247,7 +246,7 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         self._data_dir = data_dir
         self._camera = camera
         self._min_free = min_free_mb * _MB
-        self._machine = machine or Machine()
+        self._machine = machine or Machine(data_dir)
         self.stop_requested = False
         self._camera_open = False
         self._backoff = 0.0
@@ -262,6 +261,18 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         self._last_mono: float | None = None
         self._earlier_lines = False
         self._start_pending = False
+        # The first frame is unconfirmed and its run is of this boot: the
+        # start comes once this recorder confirms the run (L9).
+        self._start_waits = False
+        # clock.csv of the live scene for this boot: whether it has a run
+        # line and a confirmed line, and the runs not written yet, as
+        # append_run() takes them, retried before each frame line.
+        self._run_written = False
+        self._confirmed_written = False
+        self._pending_runs: list[tuple[float, int, float]] = []
+        # Until a frame line is written, each frame announces its run anew:
+        # one on the index of a failed frame never counts to that one's run.
+        self._run_due = False
         # Whether the live scene's pause was taken up (L10), and the state
         # it hides, given back on the resume.
         self._in_pause = False
@@ -271,6 +282,7 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         self._clamped_interval: float | None = None
         self._several_live = ""
         self._start_error = ""
+        self._clock_error = ""
         self._preview_error = ""
         self._preview_due = -math.inf
         # Apart from the capture's, so a preview error never moves a capture.
@@ -372,8 +384,12 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         # Scheduled from the capture, so a late one is followed by the next
         # one an interval later, not by a burst to catch up.
         self._due = mono + interval
-        stamp = self._stamp(meta.start_wall, interval, wall, confirmed, mono)
-        self._capture(scene_dir, frame, stamp, mono)
+        stamp, starts_run = self._stamp(
+            meta.start_wall, interval, wall, confirmed, mono
+        )
+        self._capture(scene_dir, frame, stamp, mono, starts_run)
+        if confirmed:
+            self._confirm()  # after the frame's run line
         return interval
 
     def _check_clock(self, delay: float) -> float:
@@ -391,14 +407,66 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
             soon and now < self._clock_due + CLOCK_CHECK_S
         ):
             return delay
-        self._clock_confirmed(now)
+        if self._clock_confirmed(now):
+            self._confirm()
         return max(0.0, delay - (self._machine.monotonic() - now))
 
     def _clock_confirmed(self, now: float) -> bool:
-        confirmed = self._machine.clock_confirmed()
+        confirmed = self._machine.clock_confirmed(self._marker_failed)
         self.status["clock_confirmed"] = confirmed
         self._clock_due = now + CLOCK_CHECK_S
         return confirmed
+
+    def _marker_failed(self, error: OSError) -> None:
+        # The clock counts as confirmed anyway; the next check retries.
+        self._clock_error = self._report_aside(
+            f"{CLOCK_MARKER_FILE} not written: {error}", self._clock_error
+        )
+
+    def _confirm(self) -> None:
+        """Write this boot's confirmed line into the live scene, once.
+
+        Only once the scene has a run line of this boot, which back-filling
+        anchors its frames to (L9). Called after a check found the clock
+        confirmed, so the wall time read here is a confirmed one.
+        """
+        if not self._run_written or self._confirmed_written:
+            return
+        mono, wall = self._machine.monotonic(), self._machine.wall_now()
+        if self._append_clock(append_confirmed, mono, wall) is None:
+            self._confirmed_written = True
+            if self._start_waits:
+                self._start_pending, self._start_waits = True, False
+
+    def _write_runs(self) -> None:
+        """Append the pending run lines in order; the rest stay pending. One
+        refused (ValueError) is dropped: a retry would only block the rest."""
+        while self._pending_runs:
+            error = self._append_clock(append_run, *self._pending_runs[0])
+            if error is not None and not isinstance(error, ValueError):
+                return
+            del self._pending_runs[0]
+            self._run_written = self._run_written or error is None
+
+    def _append_clock(
+        self, append: Callable[..., None], *fields: Any
+    ) -> Exception | None:
+        """append(scene_dir, boot_id, *fields) into clock.csv; its error.
+
+        A failure never stops capturing: it is reported, and the caller
+        decides whether to keep the line for the next try.
+        """
+        scene_dir = self._scene_dir
+        assert scene_dir is not None
+        try:
+            append(scene_dir, self._machine.boot_id, *fields)
+        except (OSError, SceneError, ValueError) as error:
+            self._clock_error = self._report_aside(
+                f"{scene_dir.name}: {CLOCK_FILE} not written: {error}",
+                self._clock_error,
+            )
+            return error
+        return None
 
     def _paused(self) -> float:
         """L10: no capture while the live scene is paused.
@@ -600,6 +668,9 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         self._scene_dir = scene[0] if scene else None
         self._scene_id = scene[0].name if scene else None
         self._due, self._index, self._last_mono = -math.inf, None, None
+        self._start_waits = False
+        self._pending_runs, self._run_due = [], False
+        self._run_written, self._confirmed_written = self._clock_lines()
         self._in_pause = False
         # The capture keys describe a frame of the live scene; another
         # scene's index would read as a new frame here (L6).
@@ -608,6 +679,28 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
             last_capture_wall=None,
             last_capture_wall_confirmed=None,
             last_capture_index=None,
+        )
+
+    def _clock_lines(self) -> tuple[bool, bool]:
+        """Whether the live scene's clock.csv has a run line and a confirmed
+        line of this boot; read once per take-up, so a recorder restart
+        never writes a second confirmed line (L9)."""
+        boot = self._machine.boot_id
+        if self._scene_dir is None or boot is None:
+            return False, False
+        try:
+            lines = read_clock(self._scene_dir)
+        except OSError as error:
+            # As if empty: a second confirmed line only repeats the first.
+            self._clock_error = self._report_aside(
+                f"{self._scene_dir.name}: {CLOCK_FILE} not read: {error}",
+                self._clock_error,
+            )
+            return False, False
+        ours = [line for line in lines if line.boot_id == boot]
+        return (
+            any(isinstance(line, RunLine) for line in ours),
+            any(isinstance(line, ConfirmedLine) for line in ours),
         )
 
     def _interval(self, interval_s: float) -> float:
@@ -648,7 +741,12 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         wall: datetime,
         confirmed: bool,
         mono: float,
-    ) -> Stamp:
+    ) -> tuple[Stamp, bool]:
+        """The stamp of the frame taken now, and whether it starts a run.
+
+        A run is a stretch of frames whose elapsed_s follows the monotonic
+        clock; clock.csv anchors each run for back-filling (L9).
+        """
         if start is not None and start.utcoffset() is None:
             if start != self._ignored_start:
                 logger.warning(
@@ -675,14 +773,23 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
                 self._last.elapsed_s + MIN_RESTART_STEP_S if self._last else 0.0
             )
             stamp = Stamp(elapsed, wall, confirmed, gap_before=True)
+            starts_run = True
+        else:
+            starts_run = self._last_mono is None
         if self._last is None and self._earlier_lines:
             # Frames without a usable time came before: mark the gap.
             stamp = dataclasses.replace(stamp, gap_before=True)
-        return stamp
+        return stamp, starts_run
 
-    def _capture(
-        self, scene_dir: Path, frame: np.ndarray, stamp: Stamp, mono: float
+    def _capture(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        scene_dir: Path,
+        frame: np.ndarray,
+        stamp: Stamp,
+        mono: float,
+        starts_run: bool,
     ) -> None:
+        self._run_due = self._run_due or starts_run
         try:
             if self._index is None:
                 self._index = next_index(scene_dir)
@@ -691,7 +798,14 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
             )
             if not ok:
                 raise ValueError("JPEG encoding failed")
+            if self._run_due and self._machine.boot_id is not None:
+                self._pending_runs.append((mono, self._index, stamp.elapsed_s))
+            # Before the frame line, so a power cut never leaves a frame
+            # without its run. One written late, after a failure, still
+            # anchors its frames: readers go by index, not line order.
+            self._write_runs()
             write_frame(scene_dir, self._index, jpeg.tobytes(), stamp)
+            self._run_due = False
         # pylint: disable-next=catching-non-exception
         except (OSError, ValueError, cv2.error) as error:
             # Take the index from the disk again: the frame may be half there.
@@ -715,8 +829,11 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         From the first frame line only, so restarts measure from when the
         recording began, not from `scene new` or a later frame. Retried
         each tick until written, so a crash or failed write after the
-        first frame does not lose it (P7). Under the meta lock and read
-        again, so a live flag changed by `scene new` is kept (L1).
+        first frame does not lose it (P7). An unconfirmed first frame
+        gives it once back-filling dates the frame (L9); while its run
+        waits for this boot's confirmation, _confirm() asks again. Under
+        the meta lock and read again, so a live flag changed by `scene
+        new` is kept (L1).
         """
         scene_dir = self._scene_dir
         assert scene_dir is not None
@@ -726,29 +843,86 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
             if not first:
                 return False  # no frame yet
             stamp = _line_stamp(header, first)
-            if not (stamp and stamp.elapsed_s == 0 and stamp.wall_confirmed):
+            if not (stamp and stamp.elapsed_s == 0):
                 return True  # the start is unknown for good
+            if not stamp.wall_confirmed and self._pending_runs:
+                return False  # its run line may come with the next frame
+            start = (
+                stamp.wall
+                if stamp.wall_confirmed
+                else self._backfilled_start(scene_dir, header, first)
+            )
+            if start is None:
+                return True  # unknown for good, or waits for _confirm()
             with lock_file(self._data_dir / META_LOCK):
                 meta = read_scene_meta(scene_dir / SCENE_FILE)
                 if meta.start_wall is None:
                     write_scene_meta(
-                        scene_dir,
-                        dataclasses.replace(meta, start_wall=stamp.wall),
+                        scene_dir, dataclasses.replace(meta, start_wall=start)
                     )
         except (SceneError, OSError) as error:
-            message = f"{scene_dir.name}: start_wall not written: {error}"
-            if message != self._start_error:
-                logger.error("%s", message)
-            self._start_error = message
-            # Not a state of its own: capture goes on meanwhile.
-            self.status.update(
-                last_error=message,
-                last_error_wall=self._machine.wall_now().isoformat(
-                    timespec="seconds"
-                ),
+            self._start_error = self._report_aside(
+                f"{scene_dir.name}: start_wall not written: {error}",
+                self._start_error,
             )
             return False
         return True
+
+    def _backfilled_start(
+        self, scene_dir: Path, header: list[str], first: bytes
+    ) -> datetime | None:
+        """The back-filled wall time of the unconfirmed first frame line.
+
+        None if clock.csv cannot date it (yet); sets _start_waits while
+        its run is of this boot and this boot has no confirmed line.
+        """
+        boot = self._machine.boot_id
+        if boot is None:
+            return None
+        try:
+            entry = parse_frame(first, header)
+        except (KeyError, ValueError, csv.Error):
+            return None
+        if entry.wall_confirmed:
+            return None  # confirmed, but without a usable wall time
+        lines = read_clock(scene_dir)
+        filled = backfill([entry], lines)[0]
+        if filled.wall_confirmed:
+            return filled.wall
+        # Its run, as backfill() finds it: the later of equal indices.
+        runs = sorted(
+            (
+                line
+                for line in lines
+                if isinstance(line, RunLine) and line.index <= entry.index
+            ),
+            key=lambda run: run.index,
+        )
+        self._start_waits = (
+            bool(runs)
+            and runs[-1].boot_id == boot
+            and not any(
+                isinstance(line, ConfirmedLine) and line.boot_id == boot
+                for line in lines
+            )
+        )
+        return None
+
+    def _report_aside(self, message: str, logged: str) -> str:
+        """Report a failed read or write beside capturing; returns it.
+
+        Logged unless it is the message logged last; not a state of its
+        own, as capture goes on meanwhile.
+        """
+        if message != logged:
+            logger.error("%s", message)
+        self.status.update(
+            last_error=message,
+            last_error_wall=self._machine.wall_now().isoformat(
+                timespec="seconds"
+            ),
+        )
+        return message
 
     def _problem(
         self, state: str, message: str, error: Exception | None = None

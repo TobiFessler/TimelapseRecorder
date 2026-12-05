@@ -251,9 +251,19 @@ einem Neustart die Uhrzeit nicht.
 
 - **L8** Die Aufnahmezeit (Zeit seit Beginn der Szene) läuft nie rückwärts.
   Ist die Systemuhr nach einem Neustart nicht verlässlich, zählt der Recorder
-  ab dem letzten Bild weiter und markiert die Lücke.
-- **L9** Eine Uhrzeit wird nur angezeigt, wenn sie für das Bild per
-  Netzwerk-Zeitabgleich bestätigt war (O6).
+  ab dem letzten Bild weiter und markiert die Lücke. Wird die Uhr später
+  bestätigt, bevor der Pi neu startet, bekommen die Bilder seit dem Start
+  des Pi ihre echte Uhrzeit nachträglich (L9).
+- **L9** Eine Uhrzeit wird nur angezeigt, wenn sie für das Bild bestätigt
+  ist (O6).
+  - Die Uhr des Pi gilt als bestätigt, sobald der Netzwerk-Zeitabgleich sie
+    bestätigt hat, und bleibt es bis zum nächsten Neustart des Pi, auch wenn
+    das Netz danach wegfällt.
+  - Bilder, die vorher seit demselben Start des Pi aufgenommen wurden,
+    bekommen ihre Uhrzeit nachträglich, auch über Neustarts des Recorders
+    hinweg. Über einen Neustart des Pi hinweg nicht: Bilder aus einer
+    Laufzeit des Pi, in der die Uhr nie bestätigt wird, zeigen für immer
+    keine Uhrzeit.
 
 ### Pause und Ende einer Aufnahme
 
