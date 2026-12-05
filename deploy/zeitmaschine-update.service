@@ -15,10 +15,10 @@ IgnoreOnIsolate=yes
 Type=oneshot
 Environment=SUDO_USER=@USER@ ZM_REPO=@REPO@ ZM_UPDATE_BY=service-mode
 ExecStart=/usr/local/sbin/zeitmaschine-update update
-# pip on a Pi 3 may take minutes: no time limit. git fetch gives up on a
-# stalled connection, the health checks after some 30 s each. Stopped
-# halfway all the same (a reboot), zm goes back before it exits.
-TimeoutStartSec=infinity
+# pip on a Pi 3 may take minutes, but a step that hangs (a stalled
+# fetch) must not keep the service mode open and reboots refused for
+# ever: after 45 min systemd stops it, and zm goes back before it exits.
+TimeoutStartSec=45min
 # Stopped (a reboot, a shutdown), zm goes back: stop the services, check
 # out the old commit, switch the venv, start them again. That waits on
 # systemctl stop, so more than the default 90 s before the SIGKILL.

@@ -62,6 +62,10 @@ BUMP_FLASH = 0.3
 EDGE_HOLD = 0.5
 # The service mode closes after this long without a press (E6).
 SERVICE_TIMEOUT = 30.0
+# While zm update runs the service mode waits for its outcome, but no
+# longer than this after the last press: a hung update must not keep the
+# menu in front of visitors (the unit gives up after 45 min).
+UPDATE_SERVICE_TIMEOUT = 1200.0
 # The hold that opens the service mode shows its progress from here (E6).
 SERVICE_PROGRESS_DELAY = 1.0
 # O8: the red dot of the live picture is lit for LIVE_DOT_ON of every
@@ -200,7 +204,8 @@ class Director:  # pylint: disable=too-many-instance-attributes
 
     def set_update_running(self, running: bool) -> None:
         """Whether zm update runs, as the app last read it: meanwhile the
-        open service mode does not close by itself."""
+        open service mode closes only UPDATE_SERVICE_TIMEOUT after the last
+        press."""
         if self._update_running and not running and self._t is not None:
             if self._service_last_press is not None:
                 self._service_last_press = max(
@@ -342,8 +347,13 @@ class Director:  # pylint: disable=too-many-instance-attributes
         if self._service_hold_from is not None:
             open_t = self._service_hold_from + params.service_halten
             timers.append((open_t, self._open_service))
-        if self._service_last_press is not None and not self._update_running:
-            close_t = self._service_last_press + SERVICE_TIMEOUT
+        if self._service_last_press is not None:
+            timeout = (
+                UPDATE_SERVICE_TIMEOUT
+                if self._update_running
+                else SERVICE_TIMEOUT
+            )
+            close_t = self._service_last_press + timeout
             timers.append((close_t, self._close_service))
         if self._page is ServicePage.KEY_TEST:
             idle_t = self._service_last_press + KEY_TEST_IDLE

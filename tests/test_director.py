@@ -28,6 +28,7 @@ from zeitmaschine.player.director import (
     PREVIEW_FADE,
     SERVICE_PROGRESS_DELAY,
     SERVICE_TIMEOUT,
+    UPDATE_SERVICE_TIMEOUT,
     Director,
 )
 from zeitmaschine.player.service_menu import KEY_TEST_IDLE, ServiceAction
@@ -1372,6 +1373,16 @@ def test_the_service_mode_stays_open_while_the_update_runs():
     assert still_open
     assert director.view(t + 600.0 + SERVICE_TIMEOUT - 0.01).service
     assert director.view(t + 600.0 + SERVICE_TIMEOUT).service is None
+
+
+def test_a_hung_update_keeps_the_service_mode_open_20_min_at_most():
+    director, _ = make(scene("a"))
+    t = open_service(director, 10.0)
+    director.set_update_running(True)
+
+    assert director.view(t + UPDATE_SERVICE_TIMEOUT - 0.01).service
+    assert director.view(t + UPDATE_SERVICE_TIMEOUT).service is None
+    assert UPDATE_SERVICE_TIMEOUT == 1200.0
 
 
 def test_open_service_opens_the_menu_once_for_an_update_outcome():

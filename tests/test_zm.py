@@ -2237,7 +2237,8 @@ def test_update_unit_runs_roots_own_copy_of_zm_for_the_user(pi):
         " ZM_UPDATE_BY=service-mode"
     ) in lines
     assert "User=" not in " ".join(lines)
-    assert "TimeoutStartSec=infinity" in lines
+    # Long enough for pip on a Pi 3; a hung step does not run for ever.
+    assert "TimeoutStartSec=45min" in lines
     # Going back on a stop waits for the services to stop.
     assert "TimeoutStopSec=5min" in lines
     # The desktop entry or zm mode desktop must not stop it halfway.
