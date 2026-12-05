@@ -480,3 +480,41 @@ def test_a_live_folder_unreadable_at_its_take_up_is_not_taken_up_again(
     )
     rec.tick()
     assert not taken
+
+
+def add_d(data_dir):
+    """A fourth scene d, below c."""
+    make_scene(
+        data_dir, "d", replace(META, title="D", order=4), [timed(0), timed(1)]
+    )
+
+
+@pytest.mark.parametrize("first", ["b", "c"])
+def test_a_reorder_between_two_deletes_is_kept_whichever_comes_back_first(
+    data_dir, first
+):
+    add_d(data_dir)
+    trash_scene(data_dir, "b")
+    set_scene_order(data_dir, ["live", "c", "a", "d"])
+    trash_scene(data_dir, "c")  # b no longer stood right above it
+    for slug in (first, "bc".replace(first, "")):
+        restore_scene(data_dir, slug)
+    assert ids(data_dir) == ["live", "c", "a", "b", "d"]
+
+
+def test_a_new_scene_under_a_trashed_ones_slug_is_not_taken_for_it(data_dir):
+    trash_scene(data_dir, "a")
+    new_scene(data_dir, "A")  # slug a, live: a, live, b, c
+    trash_scene(data_dir, "b")  # stood right below the trashed a
+    restore_scene(data_dir, "b")
+    assert ids(data_dir) == ["a", "live", "b", "c"]
+
+
+def test_a_scene_follows_its_neighbour_back_under_a_new_name(data_dir):
+    add_d(data_dir)
+    trash_scene(data_dir, "b")
+    trash_scene(data_dir, "c")
+    new_scene(data_dir, "B")  # takes the slug b
+    assert restore_scene(data_dir, "b") == "b-2"
+    restore_scene(data_dir, "c")
+    assert ids(data_dir) == ["b", "live", "a", "b-2", "c", "d"]

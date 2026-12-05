@@ -255,21 +255,24 @@ only code that moves folders in and out.
   by that name. Its mtime is set to the time of the delete; the trash list
   shows the scene deleted last first. `scene.toml` stays as it is, `order`
   and `hidden` included.
-- `.papierkorb.json` in the trashed folder: `{"id": "<slug>", "after":
-  [...], "before": "<slug>"}`. `id` is the slug the scene had. `after`
-  lists the scenes it may follow on a restore, nearest first: the trashed
-  ones that stood right above it (so neighbours deleted one after another
-  come back in their old order whichever is restored first), then every
-  scene above it in the list (L1), then `null` for the top. `before` is
-  the scene below it, or `null`. Written before the move, best effort;
-  removed once the restore has moved the folder back.
+- `.papierkorb.json` in the trashed folder: `{"id": "<slug>", "trashed":
+  [...], "after": [...], "before": "<slug>"}`. `id` is the slug the scene
+  had. `trashed` lists the trashed scenes that stood right above it,
+  nearest first, so neighbours deleted one after another come back in
+  their old order whichever is restored first. `after` lists the scenes
+  above it in the list (L1), nearest first, then `null` for the top.
+  `before` is the scene below it, or `null`. Written before the move,
+  best effort; removed once the restore has moved the folder back.
 - Restore moves the folder back under its old slug from `id`, or the
-  next free one with `-2`, `-3`, … if a scene took it meanwhile. It goes
-  right after the first entry of `after` still listed, and the scenes are
+  next free one with `-2`, `-3`, … if a scene took it meanwhile (then
+  the `trashed` lists of the scenes still in the trash name it so). It
+  goes right after the first scene of `trashed` that is back (one the
+  trash still holds by that id does not count: a listed one is new),
+  else after the first entry of `after` still listed, and the scenes are
   numbered 1, 2, … as a reorder numbers them. Without a usable
   `.papierkorb.json` it keeps its old `order`, and a scene holding that
-  number moves down with every later one. A trashed scene flagged live by hand comes back with `live =
-  false`. One whose `scene.toml` is unusable stays in the trash: the
+  number moves down with every later one. A trashed scene flagged live
+  by hand comes back with `live = false`. One whose `scene.toml` is unusable stays in the trash: the
   catalog would skip it (S10), so it would be in no list.
 - Purge renames the folder to `.weg-<random>` in the trash, under the
   lock, and then removes it without the lock. A purge cut short (power

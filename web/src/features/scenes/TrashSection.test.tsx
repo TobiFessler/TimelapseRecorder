@@ -209,7 +209,9 @@ describe("trash", () => {
       within(dialog).getByRole("button", { name: "Endgültig löschen" }),
     );
 
-    expect(await screen.findByText("Der Papierkorb ist leer.")).not.toBeNull();
+    expect(
+      await screen.findByText("2 Szenen endgültig gelöscht."),
+    ).not.toBeNull();
     expect(sent()).toEqual(["DELETE /api/trash"]);
     expect(await bodies()[0]).toEqual({ ids: ["garten", "test"] });
     await waitFor(() => expect(screen.queryByText("Papierkorb")).toBeNull());

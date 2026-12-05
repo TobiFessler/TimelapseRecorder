@@ -200,7 +200,12 @@ function EmptyTrash({ ids, sizeBytes }: { ids: string[]; sizeBytes: number }) {
     if (emptying.isLoading) return;
     try {
       await empty({ trashIds: { ids: asked.ids } }).unwrap();
-      toast.success("Der Papierkorb ist leer.");
+      // Not "leer": another phone may have added one meanwhile.
+      toast.success(
+        count === 1
+          ? "1 Szene endgültig gelöscht."
+          : `${count} Szenen endgültig gelöscht.`,
+      );
     } catch (error) {
       toast.error(failureText(error));
     }
