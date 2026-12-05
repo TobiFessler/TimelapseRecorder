@@ -394,9 +394,10 @@ einem Neustart die Uhrzeit nicht.
   zuletzt gewählte Modus. Das
   Hotspot-Passwort wird bei der Installation zufällig erzeugt und bleibt
   gleich; nur „Hotspot-WLAN-Passwort neu“ ändert es. Sichtbar ist es nur im
-  Servicemodus, als Text und als QR-Code. Die Ansicht „WLAN & Weboberfläche“ zeigt im Hotspot
-  zwei QR-Codes (Verbinden; Adresse des Webinterface), im Client-Modus nur
-  die Adresse. Im Hotspot öffnet sich nach dem Verbinden das Webinterface
+  Servicemodus, als Text und als QR-Code. Die Ansicht „WLAN &
+  Weboberfläche“ zeigt im Hotspot zwei QR-Codes (Verbinden; Adresse des
+  Webinterface), sonst nur die Adresse, sobald der Pi eine hat, auch wenn
+  der Modus unbekannt ist (kein NetworkManager, wie auf dem Mac). Im Hotspot öffnet sich nach dem Verbinden das Webinterface
   von selbst (Captive Portal; das Webinterface hat eine eigene Spec). Ein
   WLAN-Wechsel unterbricht die Wiedergabe nie. Das Webinterface hat keinen
   eigenen Schutz: Wer im selben WLAN ist, im Hotspot also mit dem

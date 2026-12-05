@@ -143,6 +143,17 @@ def test_e8_the_web_interface_url_is_the_address_on_port_80():
             (),
             id="unknown",
         ),
+        pytest.param(
+            NetworkState(address="192.168.1.20"),
+            (
+                "Modus: unbekannt",
+                "Netzname: —",
+                "Adresse: http://zeitmaschine.local/",
+            ),
+            "oder http://192.168.1.20/",
+            (("Webinterface öffnen", "http://zeitmaschine.local/"),),
+            id="unknown-with-address",
+        ),
     ],
 )
 def test_e8_wlan_view_shows_the_web_qr_code_and_in_hotspot_the_join_code(
