@@ -4,9 +4,12 @@ import { createRoot } from "react-dom/client";
 import { Provider } from "react-redux";
 import { AppRouter } from "@/app/router";
 import { store } from "@/app/store";
+import { sendPhoneTime } from "@/shared/api/clock";
 import { startEvents } from "@/shared/api/events";
 import "./index.css";
 
+// Here, not in a component: once per page load, whatever renders.
+sendPhoneTime(store.dispatch);
 startEvents(store.dispatch);
 
 createRoot(document.getElementById("root")!).render(
