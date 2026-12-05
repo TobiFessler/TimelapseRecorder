@@ -777,6 +777,45 @@
         }
       }
     },
+    "/api/system/clock": {
+      "post": {
+        "summary": "Set Clock",
+        "description": "Set the Pi's clock to the phone's, only while it is not confirmed\nin this boot and the phone's time is plausible (L9).",
+        "operationId": "set_clock",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneTime"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClockAnswer"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/player": {
       "get": {
         "summary": "Get Player",
@@ -922,6 +961,41 @@
         ],
         "title": "ButtonPin",
         "description": "One arcade button and the GPIO it is wired to."
+      },
+      "ClockAnswer": {
+        "properties": {
+          "set": {
+            "type": "boolean",
+            "title": "Set",
+            "description": "Whether the system clock was set"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "already_confirmed",
+                  "implausible",
+                  "not_supported",
+                  "failed",
+                  "not_confirmed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why not: already_confirmed (in this boot, by network time or a phone), implausible (the phone's time before 2026-01-01 UTC), not_supported (no boot id: not a Pi), failed (the system refused). With set true, not_confirmed: the clock was set, but its confirmation not saved; the next request sets it again. Null when set and confirmed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set",
+          "reason"
+        ],
+        "title": "ClockAnswer",
+        "description": "Whether the Pi took the phone's time, and why not."
       },
       "DiskStatus": {
         "properties": {
@@ -1120,6 +1194,23 @@
         ],
         "title": "Overlay",
         "description": "When each element of the overlay shows: always, on a press or never.\n\nminutes never show more than hours; a higher minutes is stored and\nanswered as hours."
+      },
+      "PhoneTime": {
+        "properties": {
+          "unix_ms": {
+            "type": "integer",
+            "exclusiveMaximum": 7258118400000.0,
+            "minimum": 0.0,
+            "title": "Unix Ms",
+            "description": "Milliseconds since 1970-01-01 UTC (Date.now())"
+          }
+        },
+        "type": "object",
+        "required": [
+          "unix_ms"
+        ],
+        "title": "PhoneTime",
+        "description": "The phone's clock as the page read it."
       },
       "Player": {
         "properties": {

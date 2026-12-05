@@ -560,8 +560,9 @@ def unit_lines(pi, name):
 
 
 def test_web_unit_runs_as_the_user_on_port_80_with_low_priority(pi):
-    """Decision 3: port 80 by capability, never root; P1, P5: it yields
-    to the player and the recorder; it runs in both modes."""
+    """Decision 3: port 80 by capability, never root, and the clock the
+    phone sets (L9); P1, P5: it yields to the player and the recorder; it
+    runs in both modes."""
     venv = pi.venvs / "current"
 
     assert unit_lines(pi, WEB) == [
@@ -572,7 +573,7 @@ def test_web_unit_runs_as_the_user_on_port_80_with_low_priority(pi):
         f"User={USER}",
         "SupplementaryGroups=video",
         f"WorkingDirectory={pi.home}",
-        "AmbientCapabilities=CAP_NET_BIND_SERVICE",
+        "AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_SYS_TIME",
         f"ExecStart={venv}/bin/python -m zeitmaschine web"
         f" --data-dir {pi.data_dir}",
         # Only the user's: the request to join a WLAN (E8).

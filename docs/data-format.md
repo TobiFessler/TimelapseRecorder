@@ -13,6 +13,7 @@ text, append-only where it grows, and tolerant of a half-written last line.
 <data_dir>/                 default ~/zeitmaschine-data, outside the code
   VERSION                   format version, one integer: 1
   recorder-status.json      what the recorder does now
+  clock-confirmed.json      the clock is confirmed until the next reboot
   preview-request           touched to ask the recorder for a preview
   preview.jpg               the latest preview frame
   player.json               the player's settings from the phone
@@ -22,6 +23,7 @@ text, append-only where it grows, and tolerant of a half-written last line.
     <slug>/                 one folder per scene; the slug is the scene id
       scene.toml            title and settings
       frames.csv            one line per frame, append-only
+      clock.csv             recorder runs and clock confirmations, append-only
       000000.jpg            frames as recorded (<index:06d>.jpg)
       000001.jpg
       ...
@@ -68,7 +70,7 @@ start_wall = "2026-07-01T12:00:00+02:00"
 | `live` | bool | yes | The recorder captures into this scene (L1) |
 | `interval_s` | float | yes | Capture interval in seconds, positive |
 | `crop` | inline table | no | Insets in pixels cut off each edge (`left`, `top`, `right`, `bottom`; missing sides are 0) |
-| `start_wall` | string or TOML datetime | no | ISO 8601 wall time of the recording start, only when it was confirmed by network time (L9) |
+| `start_wall` | string or TOML datetime | no | ISO 8601 wall time of the recording start, only when it was confirmed (L9): in `frames.csv`, or back-filled from `clock.csv` |
 | `hidden` | bool | no | Hidden in the web interface: not in the player's collection (S11). A hidden live scene is still recorded. Written only as `hidden = true`; a visible scene has no `hidden` key |
 | `paused` | bool | no | The live scene is paused (L10): it stays live, but the recorder captures nothing into it. Counts only on the live scene. Written only as `paused = true`; a scene that is not paused has no `paused` key |
 
@@ -102,6 +104,59 @@ line is the header; then one line per frame, in recording order.
 A frame's index for the player is its position among the loaded lines, not
 the `index` column.
 
+## `clock.csv`
+
+```
+kind,boot_id,mono_s,index,elapsed_s,wall
+run,6f1c…,812.4,120,86412.0,
+confirmed,6f1c…,9301.2,,,2026-07-03T14:02:11+02:00
+```
+
+Optional, next to `frames.csv`; written by the recorder
+(`core/scenes/clock_file.py`). It gives frames taken while the clock was
+not confirmed their real time once the clock is confirmed later in the
+same boot (back-filling, L9). UTF-8, CSV as Python's `csv` module writes
+it, lines end in `\n`; the first line is the header, then one line per
+event in the order they happened. A field a kind does not use is empty.
+
+| Column | Content |
+| ------ | ------- |
+| `kind` | `run` or `confirmed` |
+| `boot_id` | The boot the line belongs to (`/proc/sys/kernel/random/boot_id`), never empty |
+| `mono_s` | Monotonic clock in seconds (float). It runs on across recorder restarts and restarts at boot, so values compare only within one boot |
+| `index` | `run` only: the `index` column of the run's first frame |
+| `elapsed_s` | `run` only: the `elapsed_s` of the run's first frame |
+| `wall` | `confirmed` only: ISO 8601 wall time with its UTC offset |
+
+- `run`: the first frame of a recorder run: the first frame after the
+  recorder took up the scene, and any frame whose `elapsed_s` does not
+  follow the monotonic clock from the previous frame. `mono_s` is that
+  frame's monotonic time. Within a run a frame's monotonic time is
+  `frame_mono = run.mono_s + (frame.elapsed_s − run.elapsed_s)`.
+- `confirmed`: once per boot and scene, as soon as the clock is confirmed
+  while the scene has a `run` line of this boot and no `confirmed` line of
+  this boot yet: `mono_s` and `wall` read together on a confirmed clock.
+  The recorder learns at take-up which lines of this boot the file has,
+  so a restart in the same boot writes no second one, unless the file
+  could not be read then and counted as empty; readers use the first.
+- A `run` line is appended before its frame's line. If that fails, the
+  frame is written anyway and the line is appended before a later frame
+  line; written late it still anchors its frames, as frames are assigned
+  by `index`, not by line order. A line with a value the reader would
+  skip is dropped instead, and its frames count to the run before. A
+  failed append never stops capturing.
+- Without a boot id (macOS) the recorder writes no `clock.csv`.
+- A frame belongs to the run with the greatest `index` not above its own;
+  of `run` lines with equal `index` the later one counts.
+- A frame with `wall_confirmed` 0 and a known `elapsed_s` whose run's boot
+  has a `confirmed` line (the first one, if there are several) gets
+  `wall = confirmed.wall − (confirmed.mono_s − frame_mono)`, in the UTC
+  offset of the `confirmed` line, and counts as confirmed. Frames without
+  a run, of a boot never confirmed, or confirmed in `frames.csv` already
+  stay as they are; so does a frame whose result is out of range.
+  `frames.csv` is never rewritten: back-filling is applied when reading
+  (`backfill()`).
+
 ## Write order
 
 All writes go through `core/scenes/`:
@@ -121,6 +176,14 @@ All writes go through `core/scenes/`:
   the new line stays whole. If the file is empty (left so by an older
   writer), the header is written first. A file name that is not a plain
   name, or contains a newline, is refused.
+- `clock.csv` is created like `frames.csv` (header in a temp file,
+  hard-linked, folder fsynced) by the first line written to it; a link
+  that fails because the file exists already just means appending to it.
+  Its lines are appended like frame lines: flushed, fsynced, a cut last
+  line ended first. The `run` line is appended before the frame line, so
+  a power cut never leaves a frame without its run; one whose append
+  failed is written before a later frame line (see `clock.csv`). A value
+  the reader would skip is refused before anything is written.
 - The recorder (step 3.2) writes each JPEG first: temp file, fsync, rename;
   only then appends its line. So a line never points to a missing or
   half-written JPEG, and a JPEG without a line is an orphan that is ignored.
@@ -143,7 +206,7 @@ All writes go through `core/scenes/`:
   | `end_live()` | `new_scene()`, `stop_live()` | `live = false` and no `paused` on every live scene; on the one that was recording (see One live scene) the fields of the ending, and `order` = 1, the other scenes 2, 3, … (L11, see below). How a recording ends |
   | `stop_live()` | web | `end_live()` with an optional `title` (not empty), `description` and `hidden` for the scene that was recording; returns that scene. With `scene`, nothing is written if another scene is recording |
   | `pause_live()` | web | `paused = true`, or no `paused` key, on the recording scene only; nothing if it already is so |
-  | recorder `start_wall` | recorder | `start_wall`, once, from the first confirmed frame; keeps every other key, `paused` included |
+  | recorder `start_wall` | recorder | `start_wall`, once, from the first frame once it is confirmed or back-filled; keeps every other key, `paused` included |
   | `update_scene_meta()` | web | `title` (not empty), `description`, `order`, `hidden`, `interval_s` (1 s … 86400 s), `live` only to `false`, as a plain field: no placement, `paused` not cleared, and no web route offers it; any other key is refused |
   | `set_scene_order()` | web | `order` = 1, 2, … for the given ids, which must name each scene the catalog lists, hidden ones included, exactly once |
   | `retime_live()` | web | `interval_s` of the recording scene, paused or not |
@@ -205,6 +268,16 @@ All writes go through `core/scenes/`:
 - A scene without any readable frame is left out (S10), except the live
   scene: it is listed with 0 frames and the player skips it until frames
   arrive (L7).
+- `clock.csv` is read as a whole. A missing file means no lines. A last
+  line without its newline, and a complete line that does not parse (wrong
+  field count, an unknown `kind`, an empty `boot_id`, a `mono_s` or
+  `elapsed_s` that is no finite number, an `index` that is no integer of
+  0 or more, a `wall` that does not parse, is out of range or does not
+  end in a full `±HH:MM` offset, as a line cut inside it may), are
+  skipped with one log line each. A header that lacks one of the six
+  columns skips the whole file, logged once. Unknown columns are
+  ignored. None of this raises; only a file that exists but cannot be
+  read does, as with `frames.csv`.
 - Time since the recording start (the day in O6, the duration in S6): when
   a frame's `wall` is confirmed and the scene has a `start_wall`, it is
   `wall` − `start_wall`, else `elapsed_s`. After a restart with an
@@ -339,7 +412,7 @@ system clock, so it need not be confirmed.
 | `last_capture_index` | `index` of the last stored frame; changes with every frame, so a reader can time the age of the newest frame on its own monotonic clock, without trusting either wall clock |
 | `last_error`, `last_error_wall` | Text and wall time of the latest problem; kept after it is resolved |
 | `free_disk_mb` | Free space on the data file system at the last check, in MiB |
-| `clock_confirmed` | Whether network time confirms the system clock now; asked at each capture and at least every 10 s besides, with or without captures |
+| `clock_confirmed` | Whether the system clock is confirmed in this boot (`clock-confirmed.json`, else network time now); asked at each capture and at least every 10 s besides, with or without captures |
 | `camera_backend`, `camera_width`, `camera_height` | OpenCV backend (`v4l2`, `avfoundation`) and the resolution the camera delivers |
 | `preview_active` | Whether the recorder is writing previews, as of its last tick: `preview-request` was then less than 10 s from the system clock (see below). It follows a new or lapsed request only at the next tick, up to about 5 s later; `false` from the start |
 | `preview_index` | Counts the preview frames written since the recorder started, from 0; a reader that sees it change knows `preview.jpg` is new |
@@ -371,6 +444,35 @@ monotonic clock from when it first sees the scene's frame count grow or
 `last_capture_index` change (counted only while `live_scene` names the
 scene); until then it takes the system time minus the mtime of
 `frames.csv`.
+
+## `clock-confirmed.json`
+
+```json
+{
+  "boot_id": "6f1c2e4a-…",
+  "source": "ntp",
+  "wall": "2026-07-03T14:02:11+02:00"
+}
+```
+
+Says that the system clock was confirmed in the boot named by `boot_id`
+(`/proc/sys/kernel/random/boot_id`): `source` `ntp` when network time
+confirmed it (`timedatectl show -p NTPSynchronized` answered `yes`) or
+`phone` when the web service set it from a phone; `wall` is the system
+clock then, ISO 8601 with its UTC offset. Written by `core/clock.py`,
+replaced atomically (temp file, fsync, rename, folder fsync).
+
+The confirmation holds until the next reboot: while the file names the
+current boot, the clock counts as confirmed without asking systemd,
+because NTPSynchronized can drop hours after the last sync without
+network although the clock stays good to seconds. A reboot loses the
+clock, and the boot id changes with it, so a file of another boot is
+ignored and replaced at the next confirmation. Without a boot id (macOS)
+the file is neither read nor written. A file that is missing, not JSON
+or lacks a usable field reads as no confirmation; a failed write is
+logged and shown as `last_error` in `recorder-status.json`, and the clock
+counts as confirmed anyway; the next check writes it again. Older
+versions ignore the file.
 
 ## `preview-request` and `preview.jpg`
 
@@ -489,6 +591,11 @@ again. Plain text, one line; deleted or missing does no harm.
   dot file, so a rollback shows no trashed scene. They keep their space
   until a version with the trash purges them, or they are moved back to
   `scenes/` by hand (`.papierkorb.json` may stay; nothing reads it there).
+- `clock.csv` is a new file: a player rolled back to before it ignores it
+  (it lists only the scene folders in `scenes/` and, inside a scene, looks
+  only for the files `frames.csv` names) and shows the frames as
+  `frames.csv` holds them, back-filled ones unconfirmed. `frames.csv` is
+  unchanged by it.
 - `player.json` breaks that rule: its readers refuse unknown keys. A
   version that knows `rotation` and `frame_rotation` writes them with
   every change from the phone, and a player rolled back to before them

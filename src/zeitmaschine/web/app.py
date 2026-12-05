@@ -31,15 +31,9 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from zeitmaschine.core.config import Config
 from zeitmaschine.core.scenes import trash
 from zeitmaschine.core.scenes.catalog import Catalog
-from zeitmaschine.web import (
-    camera,
-    captive,
-    events,
-    player,
-    recording,
-    scenes,
-    status,
-)
+from zeitmaschine.web import camera, captive
+from zeitmaschine.web import clock as clock_api
+from zeitmaschine.web import events, player, recording, scenes, status
 from zeitmaschine.web import system as system_api
 from zeitmaschine.web import trash as trash_api
 from zeitmaschine.web.buttons import BOOT_CONFIG
@@ -128,6 +122,7 @@ def create_app(  # pylint: disable=too-many-arguments
     app.include_router(trash_api.router)
     app.include_router(camera.router)
     app.include_router(system_api.router)
+    app.include_router(clock_api.router)
     app.include_router(player.router)
     app.include_router(captive.router)
 

@@ -50,11 +50,9 @@ from zeitmaschine.player.view import (
     ServiceDialog,
     ServicePage,
     Symbol,
-    clock_text,
     duration_text,
     live_text,
     position_text,
-    time_label,
 )
 
 P = Params()
@@ -2409,40 +2407,27 @@ def test_o4_pause_symbol_follows_play_at_once_during_a_ride():
     assert (view.paused, view.overlay.symbol) == (True, Symbol.FORWARD)
 
 
-@pytest.mark.parametrize(
-    ("frame_time", "label"),
-    [
-        pytest.param(
-            FrameTime(2 * DAY + 50_000, datetime(2026, 7, 3, 14, 32), True),
-            "Tag 03 · 14:32",
-            id="wall-confirmed",
-        ),
-        pytest.param(
-            FrameTime(2 * DAY + 50_000, datetime(2026, 7, 3, 14, 32), False),
-            "Tag 03 · 13:53",
-            id="l9-wall-unconfirmed",
-        ),
-        pytest.param(None, None, id="no-time"),
-    ],
-)
-def test_o6_overlay_shows_the_real_time_of_the_frame(frame_time, label):
-    director, _ = make(scene("a"), times={("a", FPS): frame_time})
+def test_o6_a_frame_without_a_known_time_shows_no_label():
+    director, _ = make(scene("a"))
     tap(director, PLAY, 1.0)
     tap(director, PLAY, 2.0 + SOFT)  # paused at frame 30
 
-    assert director.view(2.5 + SOFT).overlay.time_label == label
+    assert director.view(2.5 + SOFT).overlay.time_label is None
 
 
 @pytest.mark.parametrize(
     ("fresh", "pause_t", "label"),
     [
         pytest.param(True, 3.0, "JETZT", id="newest-frame"),
-        pytest.param(True, 1.5, "Tag 01 · 00:07", id="before-newest"),
-        pytest.param(False, 3.0, "Tag 01 · 00:29", id="l6-stale"),
+        pytest.param(True, 1.5, "Tag 01 · 12:07", id="before-newest"),
+        pytest.param(False, 3.0, "Tag 01 · 12:29", id="l6-stale"),
     ],
 )
 def test_o7_live_scene_shows_jetzt_at_the_newest_frame(fresh, pause_t, label):
-    times = {("live", i): FrameTime(i * 60.0, None, False) for i in range(30)}
+    times = {
+        ("live", i): FrameTime(1, i * 60.0, datetime(2026, 7, 1, 12, i), True)
+        for i in range(30)
+    }
     director, _ = make(scene("live", 30, live=True, fresh=fresh), times=times)
     tap(director, PLAY, 1.0)
     tap(director, PLAY, pause_t)
@@ -2451,7 +2436,9 @@ def test_o7_live_scene_shows_jetzt_at_the_newest_frame(fresh, pause_t, label):
 
 
 def test_o7_jetzt_stays_while_playback_catches_up_with_a_new_frame():
-    times = {("live", i): FrameTime(i * 60.0, None, False) for i in range(31)}
+    times = {
+        ("live", i): FrameTime(1, i * 60.0, None, False) for i in range(31)
+    }
     director, catalog = make(
         scene("live", 30, live=True, fresh=True), times=times
     )
@@ -2473,7 +2460,7 @@ ALWAYS, ON_PRESS, NEVER = (
 EVERY = ("title", "symbol", "progress_bar", "day", "hours", "minutes")
 # 14:32 on the third day of the recording, on a confirmed clock.
 FRAME_TIME = FrameTime(
-    2 * 86400 + 14 * 3600 + 32 * 60, datetime(2026, 5, 3, 14, 32), True
+    3, 2 * 86400 + 14 * 3600 + 32 * 60, datetime(2026, 5, 3, 14, 32), True
 )
 
 
@@ -2567,26 +2554,30 @@ def test_o10_each_part_of_the_time_label_follows_its_setting(
 
 
 @pytest.mark.parametrize(
-    ("day", "resting"),
+    ("confirmed", "day", "minutes", "label"),
     [
-        pytest.param(NEVER, "27:30", id="day-never-counts-on"),
-        # The day may show on a press, so the hours stay within the day.
-        pytest.param(ON_PRESS, "03:30", id="day-on-press-stays-in-the-day"),
+        pytest.param(True, ALWAYS, ALWAYS, "Tag 03 · 14:32", id="confirmed"),
+        pytest.param(True, ALWAYS, NEVER, "Tag 03 · 14 h", id="no-minutes"),
+        pytest.param(True, NEVER, ALWAYS, "14:32", id="no-day"),
+        pytest.param(False, ALWAYS, ALWAYS, "Tag 03", id="l9-unconfirmed"),
+        pytest.param(
+            False, ALWAYS, NEVER, "Tag 03", id="l9-unconfirmed-no-minutes"
+        ),
+        pytest.param(False, NEVER, ALWAYS, None, id="l9-unconfirmed-no-day"),
     ],
 )
-def test_o6_without_a_clock_the_day_setting_decides_how_hours_count(
-    day, resting
+def test_o6_the_label_shows_a_clock_time_only_when_it_is_confirmed(
+    confirmed, day, minutes, label
 ):
-    chosen = OverlaySettings(day=day, hours=ALWAYS, minutes=ALWAYS)
-    unconfirmed = FrameTime(DAY + 3 * 3600 + 30 * 60, None, False)
+    chosen = OverlaySettings(day=day, hours=ALWAYS, minutes=minutes)
+    frame_time = dataclasses.replace(FRAME_TIME, wall_confirmed=confirmed)
     director, _ = make(
-        scene("a"), times={("a", FPS): unconfirmed}, overlay=chosen
+        scene("a"), times={("a", FPS): frame_time}, overlay=chosen
     )
     tap(director, PLAY, 1.0)
     tap(director, PLAY, 2.0 + SOFT)  # paused at frame 30
-    rest = 2.0 + SOFT + TAP + NACHLAUF + OVERLAY_FADE + 0.01
 
-    assert director.view(rest).overlay.time_label == resting
+    assert director.view(2.5 + SOFT).overlay.time_label == label
 
 
 def test_o10_a_part_shown_always_stays_while_the_rest_fades():
@@ -2606,7 +2597,9 @@ def test_o10_a_part_shown_always_stays_while_the_rest_fades():
 
 
 def test_o10_jetzt_shows_while_a_part_of_the_time_shows():
-    times = {("live", i): FrameTime(i * 60.0, None, False) for i in range(30)}
+    times = {
+        ("live", i): FrameTime(1, i * 60.0, None, False) for i in range(30)
+    }
     chosen = OverlaySettings(day=NEVER, hours=ALWAYS, minutes=NEVER)
     director, _ = make(
         scene("live", 30, live=True, fresh=True), times=times, overlay=chosen
@@ -2652,64 +2645,3 @@ def test_s6_duration_text_picks_the_unit_and_number(real, runtime, text):
 )
 def test_l5_live_text_uses_the_dative(real, text):
     assert live_text(real) == text
-
-
-@pytest.mark.parametrize(
-    ("elapsed", "wall", "text"),
-    [
-        (0.0, None, "Tag 01 · 00:00"),
-        (2 * DAY + 14 * 3600 + 3599, None, "Tag 03 · 14:59"),
-        (2 * DAY + 1, datetime(2026, 7, 3, 14, 32, 59), "Tag 03 · 14:32"),
-        (99 * DAY, None, "Tag 100 · 00:00"),
-    ],
-)
-def test_o6_time_label_shows_day_and_clock_or_hours(elapsed, wall, text):
-    assert time_label(elapsed, wall) == text
-
-
-WALL = datetime(2026, 7, 3, 14, 32, 59)
-
-
-@pytest.mark.parametrize(
-    ("elapsed", "wall", "minutes", "by_day", "text"),
-    [
-        pytest.param(
-            DAY + 5 * 3600 + 23 * 60 + 59,
-            None,
-            True,
-            True,
-            "05:23",
-            id="within-the-day",
-        ),
-        pytest.param(
-            DAY + 5 * 3600 + 23 * 60, None, False, True, "05 h", id="hours-only"
-        ),
-        pytest.param(
-            DAY + 3 * 3600 + 30 * 60,
-            None,
-            True,
-            False,
-            "27:30",
-            id="no-day-counts-on",
-        ),
-        pytest.param(
-            DAY + 3 * 3600 + 30 * 60,
-            None,
-            False,
-            False,
-            "27 h",
-            id="no-day-hours-only",
-        ),
-        pytest.param(
-            13 * DAY, None, True, False, "312:00", id="no-day-past-99-h"
-        ),
-        pytest.param(
-            DAY, WALL, True, False, "14:32", id="wall-never-counts-on"
-        ),
-        pytest.param(DAY, WALL, False, False, "14 h", id="wall-hours-only"),
-    ],
-)
-def test_o6_without_a_clock_the_time_counts_hours_and_minutes(
-    elapsed, wall, minutes, by_day, text
-):
-    assert clock_text(elapsed, wall, minutes, by_day) == text

@@ -119,6 +119,13 @@ const injectedRtkApi = api.injectEndpoints({
         body: queryArg.wlanJoinRequest,
       }),
     }),
+    setClock: build.mutation<SetClockApiResponse, SetClockApiArg>({
+      query: (queryArg) => ({
+        url: `/api/system/clock`,
+        method: "POST",
+        body: queryArg.phoneTime,
+      }),
+    }),
     getPlayer: build.query<GetPlayerApiResponse, GetPlayerApiArg>({
       query: () => ({ url: `/api/player` }),
     }),
@@ -211,6 +218,11 @@ export type ListWlanNetworksApiArg = void;
 export type JoinWlanApiResponse = /** status 202 Successful Response */ any;
 export type JoinWlanApiArg = {
   wlanJoinRequest: WlanJoinRequest;
+};
+export type SetClockApiResponse =
+  /** status 200 Successful Response */ ClockAnswer;
+export type SetClockApiArg = {
+  phoneTime: PhoneTime;
 };
 export type GetPlayerApiResponse = /** status 200 Successful Response */ Player;
 export type GetPlayerApiArg = void;
@@ -439,6 +451,24 @@ export type WlanJoinRequest = {
   ssid: string;
   password: string;
 };
+export type ClockAnswer = {
+  /** Whether the system clock was set */
+  set: boolean;
+  /** Why not: already_confirmed (in this boot, by network time or a phone), implausible (the phone's time before 2026-01-01 UTC), not_supported (no boot id: not a Pi), failed (the system refused). With set true, not_confirmed: the clock was set, but its confirmation not saved; the next request sets it again. Null when set and confirmed */
+  reason:
+    | (
+        | "already_confirmed"
+        | "implausible"
+        | "not_supported"
+        | "failed"
+        | "not_confirmed"
+      )
+    | null;
+};
+export type PhoneTime = {
+  /** Milliseconds since 1970-01-01 UTC (Date.now()) */
+  unix_ms: number;
+};
 export type Visibility = "always" | "on_press" | "never";
 export type Overlay = {
   /** The scene's title, at the top */
@@ -489,6 +519,7 @@ export const {
   useRebootMutation,
   useListWlanNetworksQuery,
   useJoinWlanMutation,
+  useSetClockMutation,
   useGetPlayerQuery,
   useSetPlayerMutation,
   useResetPlayerMutation,

@@ -390,6 +390,10 @@ kennt, z. B. der persönliche Hotspot eines zweiten Handys.
 - [ ] Spannungswarnung aus dem Dienst heraus (Gruppe `video` für
       `/dev/vcio`): `curl -s http://127.0.0.1/api/status` enthält
       `"throttled":{`, nicht `"throttled":null`.
+- [ ] Darf die Uhr stellen (L9): Nach dem `./zm update`, das
+      `CAP_SYS_TIME` bringt, verlangt es `./zm install`; danach zeigt
+      `systemctl show zeitmaschine-web -p AmbientCapabilities`
+      `cap_net_bind_service cap_sys_time`.
 - [ ] Ein Pi, der vor dem Webinterface installiert wurde: `./zm update`
       warnt „no zeitmaschine-web.service yet“; `./zm install` richtet es
       nur ein (enable), dann `sudo reboot`, `./zm status`: der Dienst
@@ -622,6 +626,30 @@ Am Handy wie in Teil A, „Webinterface am Handy“, jetzt mit Kamera.
 - [ ] Neue Live-Szene im Servicemodus, während im Webinterface eine
       Aufnahme läuft: Die Karte am Handy wechselt binnen weniger Sekunden
       zur neuen Szene, die alte steht als erste Szene darunter (L11).
+
+### Uhrzeit vom Handy (L9)
+
+Im Hotspot, ohne Internet. Bis zum Handy öffnet niemand das
+Webinterface, auch nicht der Laptop: Jeder Browser darauf stellt die Uhr.
+Befehle per SSH vom Laptop im Hotspot.
+
+- [ ] `sudo reboot`, dann einige Minuten aufnehmen (Live-Szene). Vorher:
+      `timedatectl show -p NTPSynchronized` zeigt `no`, die Bilder am
+      Display zeigen nur den Tag (`Tag 01`).
+- [ ] Handy in den Hotspot, Webinterface öffnen. Danach:
+  - [ ] `date` auf dem Pi stimmt bis auf wenige Sekunden mit dem Handy
+        überein.
+  - [ ] `cat ~/zeitmaschine-data/clock-confirmed.json` hat die Boot-ID
+        aus `cat /proc/sys/kernel/random/boot_id` und `"source": "phone"`.
+  - [ ] `cat ~/zeitmaschine-data/scenes/<slug>/clock.csv` hat eine Zeile
+        `confirmed` mit dieser Boot-ID.
+  - [ ] Das Display zeigt auch für die Bilder von vor dem Handy die
+        Uhrzeit (`Tag 01 · 14:32`).
+- [ ] Zwei Recorder-Läufe in einem Start: `sudo reboot`, aufnehmen,
+      `sudo systemctl restart zeitmaschine-recorder`, weiter aufnehmen,
+      erst dann das Webinterface am Handy öffnen. `clock.csv` hat zwei
+      Zeilen `run` und eine `confirmed` dieser Boot-ID; das Display zeigt
+      die Uhrzeit für die Bilder beider Läufe.
 
 ### 24 h Dauerlauf (P6)
 

@@ -20,9 +20,18 @@ import pytest
 import simplejpeg
 
 from zeitmaschine.__main__ import main
+from zeitmaschine.core import clock
+from zeitmaschine.core.clock import read_marker
 from zeitmaschine.core.config import Config
 from zeitmaschine.core.scenes import edit
 from zeitmaschine.core.scenes.catalog import Catalog
+from zeitmaschine.core.scenes.clock_file import (
+    CLOCK_FILE,
+    ConfirmedLine,
+    RunLine,
+    backfill,
+    read_clock,
+)
 from zeitmaschine.core.scenes.edit import new_scene, pause_live
 from zeitmaschine.core.scenes.format import (
     FRAMES_FILE,
@@ -52,7 +61,6 @@ from zeitmaschine.recorder.recorder import (
     RECORDER_LOCK,
     TIMEDATECTL_TIMEOUT_S,
     Recorder,
-    clock_confirmed,
     read_last_stamp,
     record,
     serve,
@@ -77,6 +85,7 @@ class FakeMachine:
         self.wall = START
         self.confirmed = True
         self.free = 10_000 * MB
+        self.boot_id = "boot-1"
 
     def monotonic(self):
         """The fake monotonic clock."""
@@ -86,8 +95,8 @@ class FakeMachine:
         """The fake system clock."""
         return self.wall
 
-    def clock_confirmed(self):
-        """Whether network time confirmed the system clock."""
+    def clock_confirmed(self, _failed):
+        """Whether the clock is confirmed in this boot."""
         return self.confirmed
 
     def free_bytes(self, _path):
@@ -755,43 +764,10 @@ def test_of_several_live_scenes_the_one_written_last_gets_the_frames(
 # --- Time stamps -------------------------------------------------------------
 
 
-def run_timedatectl(stdout="", returncode=0, raises=None):
-    """A subprocess.run that answers like timedatectl, or raises."""
-
-    def run(command, **_kwargs):
-        if raises is not None:
-            raise raises
-        return subprocess.CompletedProcess(command, returncode, stdout, "")
-
-    return run
-
-
-@pytest.mark.parametrize(
-    ("platform", "run", "confirmed"),
-    [
-        ("linux", run_timedatectl("NTPSynchronized=yes\n"), True),
-        ("linux", run_timedatectl("NTPSynchronized=no\n"), False),
-        ("linux", run_timedatectl("NTPSynchronized=yes\n", 1), False),
-        ("linux", run_timedatectl("NTPSynchronized=yes, maybe\n"), False),
-        ("linux", run_timedatectl(raises=FileNotFoundError()), False),
-        (
-            "linux",
-            run_timedatectl(raises=subprocess.TimeoutExpired("timedatectl", 2)),
-            False,
-        ),
-        ("darwin", run_timedatectl(raises=FileNotFoundError()), True),
-    ],
-)
-def test_l9_only_systemds_exact_yes_confirms_the_clock_on_linux(
-    platform, run, confirmed
-):
-    assert clock_confirmed(platform, run) is confirmed
-
-
 class SyncingMachine(FakeMachine):
     """Network time sets the clock right after the recorder asked."""
 
-    def clock_confirmed(self):
+    def clock_confirmed(self, _failed):
         answer = self.confirmed
         self.confirmed, self.wall = True, START
         return answer
@@ -832,9 +808,9 @@ class CountingMachine(FakeMachine):
         super().__init__()
         self.checks = 0
 
-    def clock_confirmed(self):
+    def clock_confirmed(self, failed):
         self.checks += 1
-        return super().clock_confirmed()
+        return super().clock_confirmed(failed)
 
 
 def test_l9_the_clock_is_checked_every_clock_check_period_not_every_tick(
@@ -858,9 +834,9 @@ def test_l9_the_clock_is_checked_every_clock_check_period_not_every_tick(
 class HangingClockMachine(FakeMachine):
     """timedatectl hangs until its timeout on every call."""
 
-    def clock_confirmed(self):
+    def clock_confirmed(self, failed):
         self.advance(TIMEDATECTL_TIMEOUT_S)
-        return super().clock_confirmed()
+        return super().clock_confirmed(failed)
 
 
 @pytest.mark.parametrize("interval_s", [12, 14, 60])
@@ -920,9 +896,10 @@ def test_l9_a_clock_sync_during_capture_never_marks_a_stale_wall_confirmed(
 @pytest.mark.parametrize(
     ("confirmed", "start_wall"), [(True, START), (False, None)]
 )
-def test_l9_start_wall_is_written_only_from_a_confirmed_first_frame(
+def test_l9_without_a_boot_id_start_wall_needs_a_confirmed_first_frame(
     tmp_path, machine, confirmed, start_wall
 ):
+    machine.boot_id = None  # as on macOS: nothing to back-fill from
     scene = new_scene(tmp_path, "Live", interval_s=10)
     assert meta(tmp_path, scene).start_wall is None
     rec = Recorder(tmp_path, FakeCamera(), machine=machine)
@@ -1066,6 +1043,344 @@ def test_l8_naive_start_wall_is_ignored_with_a_log_line(
     # Without a usable start the restart counts on the least step (L8).
     assert frames(tmp_path, scene)[-1].elapsed_s == MIN_RESTART_STEP_S
     assert "without UTC offset" in caplog.text
+
+
+# --- Back-filling: clock.csv ------------------------------------------------
+
+# The system clock before network time confirms it: wrong, never shown.
+STALE = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def real_time(mono):
+    """The real time at a monotonic time of FakeMachine (START at 1000 s)."""
+    return START + timedelta(seconds=mono - 1000.0)
+
+
+def unconfirmed(machine):
+    """A Pi booted without network: its clock is stale."""
+    machine.confirmed, machine.wall = False, STALE
+
+
+def network_time(machine):
+    """Network time sets the clock right and confirms it."""
+    machine.confirmed, machine.wall = True, real_time(machine.mono)
+
+
+def capture(rec, machine, count):
+    """count frames, 10 s apart in a scene of that interval; their
+    monotonic times."""
+    monos = []
+    for _ in range(count):
+        monos.append(machine.mono)
+        rec.tick()
+        machine.advance(10)
+    return monos
+
+
+def clock_lines(data_dir, scene):
+    """A scene's clock.csv."""
+    return read_clock(data_dir / SCENES_DIR / scene)
+
+
+def run_indices(data_dir, scene):
+    """The index of each run line in a scene's clock.csv."""
+    return [
+        line.index
+        for line in clock_lines(data_dir, scene)
+        if isinstance(line, RunLine)
+    ]
+
+
+def backfilled(data_dir, scene):
+    """(wall, wall_confirmed) of a scene's frames, back-filled."""
+    entries = backfill(frames(data_dir, scene), clock_lines(data_dir, scene))
+    return [(entry.wall, entry.wall_confirmed) for entry in entries]
+
+
+def test_l9_the_first_frame_after_a_take_up_gets_a_run_line_before_its_line(
+    tmp_path, machine, monkeypatch
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    real_write = recorder.write_frame
+    seen = []
+
+    def write_frame(scene_dir, index, jpeg, stamp):
+        seen.append((index, index in run_indices(tmp_path, scene)))
+        real_write(scene_dir, index, jpeg, stamp)
+
+    monkeypatch.setattr(recorder, "write_frame", write_frame)
+    capture(Recorder(tmp_path, FakeCamera(), machine=machine), machine, 2)
+    machine.advance(100)
+    capture(Recorder(tmp_path, FakeCamera(), machine=machine), machine, 2)
+
+    assert seen == [(0, True), (1, False), (2, True), (3, False)]
+    assert run_indices(tmp_path, scene) == [0, 2]
+
+
+def test_l9_a_frame_after_the_stamp_fallback_gets_a_run_line(
+    tmp_path, machine, monkeypatch
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    real_next = recorder.next_stamp
+    calls = []
+
+    def failing_second(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 2:
+            raise ValueError("unusable")
+        return real_next(*args, **kwargs)
+
+    monkeypatch.setattr(recorder, "next_stamp", failing_second)
+    capture(Recorder(tmp_path, FakeCamera(), machine=machine), machine, 3)
+
+    assert run_indices(tmp_path, scene) == [0, 1]
+
+
+def test_l9_after_a_fallback_frame_that_failed_the_next_frame_starts_a_run(
+    tmp_path, machine, monkeypatch
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    unconfirmed(machine)
+    real_next, real_write = recorder.next_stamp, recorder.write_frame
+    calls = []
+
+    def failing_third(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 3:
+            raise ValueError("unusable")
+        return real_next(*args, **kwargs)
+
+    def write_frame(scene_dir, index, jpeg, stamp):
+        if len(calls) == 3:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real_write(scene_dir, index, jpeg, stamp)
+
+    monkeypatch.setattr(recorder, "next_stamp", failing_third)
+    monkeypatch.setattr(recorder, "write_frame", write_frame)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    monos = capture(rec, machine, 5)
+    del monos[2]  # the frame not written
+    network_time(machine)
+    monos += capture(rec, machine, 1)
+
+    assert run_indices(tmp_path, scene) == [0, 2, 2]
+    assert backfilled(tmp_path, scene) == [(real_time(m), True) for m in monos]
+
+
+def test_l9_a_confirmation_fills_every_run_of_its_boot(tmp_path, machine):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    unconfirmed(machine)
+    monos = capture(
+        Recorder(tmp_path, FakeCamera(), machine=machine), machine, 2
+    )
+    machine.advance(100)  # the recorder restarts
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    monos += capture(rec, machine, 2)
+    network_time(machine)
+    monos += capture(rec, machine, 1)
+
+    assert backfilled(tmp_path, scene) == [(real_time(m), True) for m in monos]
+
+
+def test_l9_a_reboot_before_the_confirmation_leaves_its_frames_unconfirmed(
+    tmp_path, machine
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    unconfirmed(machine)
+    capture(Recorder(tmp_path, FakeCamera(), machine=machine), machine, 2)
+    # The monotonic clock starts anew with the boot.
+    machine.boot_id, machine.mono = "boot-2", 50.0
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    capture(rec, machine, 1)
+    machine.confirmed, machine.wall = True, START + timedelta(days=1)
+    capture(rec, machine, 1)
+
+    assert [confirmed for _, confirmed in backfilled(tmp_path, scene)] == [
+        False,
+        False,
+        True,
+        True,
+    ]
+    assert meta(tmp_path, scene).start_wall is None
+
+
+def test_l9_one_confirmed_line_per_boot_also_across_a_restart(
+    tmp_path, machine
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    capture(Recorder(tmp_path, FakeCamera(), machine=machine), machine, 2)
+    machine.advance(100)
+    capture(Recorder(tmp_path, FakeCamera(), machine=machine), machine, 3)
+
+    confirmed = [
+        line
+        for line in clock_lines(tmp_path, scene)
+        if isinstance(line, ConfirmedLine)
+    ]
+    assert len(confirmed) == 1
+
+
+class SettingMachine(FakeMachine):
+    """Network time sets the clock right while the recorder asks."""
+
+    network = False
+
+    def clock_confirmed(self, _failed):
+        if self.network and not self.confirmed:
+            network_time(self)
+        return self.confirmed
+
+
+@pytest.mark.parametrize("at", ["capture", "clock check"])
+def test_l9_the_confirmed_line_reads_the_clock_after_the_check(tmp_path, at):
+    machine = SettingMachine()
+    unconfirmed(machine)
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    rec.tick()
+    machine.network = True
+    if at == "clock check":
+        machine.free = 0  # no capture
+    machine.advance(10)
+    rec.tick()
+
+    [confirmed] = [
+        line
+        for line in clock_lines(tmp_path, scene)
+        if isinstance(line, ConfirmedLine)
+    ]
+    assert confirmed == ConfirmedLine(
+        "boot-1", machine.mono, real_time(machine.mono)
+    )
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_l9_start_wall_comes_from_the_back_filled_first_frame(
+    tmp_path, machine, restart
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    unconfirmed(machine)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    first = capture(rec, machine, 2)[0]
+    if restart:
+        machine.advance(100)
+        rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+        capture(rec, machine, 1)
+    assert meta(tmp_path, scene).start_wall is None
+    network_time(machine)
+    capture(rec, machine, 2)
+
+    assert meta(tmp_path, scene).start_wall == real_time(first)
+
+
+def test_l9_without_a_boot_id_no_clock_file_is_written(tmp_path, machine):
+    machine.boot_id = None  # as on macOS
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    unconfirmed(machine)
+    capture(Recorder(tmp_path, FakeCamera(), machine=machine), machine, 2)
+    machine.advance(100)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    capture(rec, machine, 1)
+    network_time(machine)
+    capture(rec, machine, 2)
+
+    assert not (tmp_path / SCENES_DIR / scene / CLOCK_FILE).exists()
+    assert [f.wall_confirmed for f in frames(tmp_path, scene)] == [
+        False,
+        False,
+        False,
+        True,
+        True,
+    ]
+
+
+def full_disk_once(module, name, monkeypatch):
+    """Make module.name raise a full disk on its first call only."""
+    real = getattr(module, name)
+    calls = []
+
+    def failing(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(*args)
+
+    monkeypatch.setattr(module, name, failing)
+
+
+def test_l9_a_run_line_that_fails_is_written_before_the_next_frame(
+    tmp_path, machine, monkeypatch
+):
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    unconfirmed(machine)
+    full_disk_once(recorder, "append_run", monkeypatch)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    monos = capture(rec, machine, 1)
+    assert len(frames(tmp_path, scene)) == 1
+    assert status(tmp_path)["state"] == "recording"
+    assert CLOCK_FILE in status(tmp_path)["last_error"]
+    monos += capture(rec, machine, 1)
+    assert clock_lines(tmp_path, scene) == [RunLine("boot-1", monos[0], 0, 0.0)]
+    network_time(machine)
+    monos += capture(rec, machine, 1)
+
+    assert backfilled(tmp_path, scene) == [(real_time(m), True) for m in monos]
+
+
+class NtpMachine(FakeMachine):
+    """Asks the real check, and systemd says network time confirmed it."""
+
+    def __init__(self, data_dir):
+        super().__init__()
+        self.data_dir = data_dir
+
+    def clock_confirmed(self, failed):
+        return clock.clock_confirmed(
+            self.data_dir,
+            self.boot_id,
+            failed=failed,
+            platform="linux",
+            run=lambda command, **_: subprocess.CompletedProcess(
+                command, 0, "NTPSynchronized=yes\n", ""
+            ),
+            wall_now=self.wall_now,
+        )
+
+
+def has_confirmed_line(data_dir, scene):
+    """Whether the scene's clock.csv has a confirmed line."""
+    lines = clock_lines(data_dir, scene)
+    return any(isinstance(line, ConfirmedLine) for line in lines)
+
+
+def has_marker(data_dir, _scene):
+    """Whether the data folder has a clock marker."""
+    return read_marker(data_dir) is not None
+
+
+@pytest.mark.parametrize(
+    ("module", "name", "written"),
+    [
+        (recorder, "append_confirmed", has_confirmed_line),
+        (clock, "write_atomic", has_marker),
+    ],
+    ids=["confirmed line", "marker"],
+)
+def test_l9_a_failed_clock_write_is_retried_at_the_next_check(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    tmp_path, monkeypatch, module, name, written
+):
+    machine = NtpMachine(tmp_path)
+    scene = new_scene(tmp_path, "Live", interval_s=10)
+    full_disk_once(module, name, monkeypatch)
+    rec = Recorder(tmp_path, FakeCamera(), machine=machine)
+    capture(rec, machine, 1)
+    assert status(tmp_path)["state"] == "recording"
+    assert "No space left" in status(tmp_path)["last_error"]
+    assert not written(tmp_path, scene)
+    capture(rec, machine, 1)
+
+    assert written(tmp_path, scene)
+    assert len(frames(tmp_path, scene)) == 2
 
 
 # --- Preview -----------------------------------------------------------------

@@ -131,32 +131,16 @@ def write_scene_meta(scene_dir: Path, meta: SceneMeta) -> None:
 
 
 def create_frames_file(scene_dir: Path) -> None:
-    """Create frames.csv with its header; fails if it already exists.
-
-    The header is made durable in a temp file and then linked into place,
-    so a power cut never leaves a frames.csv without its whole header, and
-    a link never replaces an existing file. Raises SceneError on a file
-    system without hard links, such as FAT or exFAT.
-    """
-    tmp = _write_temp(scene_dir, _csv_line(FRAME_COLUMNS))
-    try:
-        os.link(tmp, scene_dir / FRAMES_FILE)
-    except OSError as error:
-        if error.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
-            raise
-        raise SceneError(
-            f"{scene_dir}: no hard links; the data folder must be on a POSIX"
-            " file system with hard links, such as ext4"
-        ) from error
-    finally:
-        tmp.unlink()
-    fsync_dir(scene_dir)
+    """Create frames.csv with its header, as create_csv does."""
+    create_csv(scene_dir / FRAMES_FILE, FRAME_COLUMNS)
 
 
 def append_frame(scene_dir: Path, entry: FrameEntry) -> None:
     """Append one line to an existing frames.csv and fsync it."""
     _check_file_name(entry.file)
-    line = _csv_line(
+    append_csv_line(
+        scene_dir / FRAMES_FILE,
+        FRAME_COLUMNS,
         (
             entry.index,
             entry.file,
@@ -164,13 +148,44 @@ def append_frame(scene_dir: Path, entry: FrameEntry) -> None:
             "" if entry.wall is None else entry.wall.isoformat(),
             int(entry.wall_confirmed),
             int(entry.gap_before),
-        )
+        ),
     )
+
+
+def create_csv(path: Path, columns: Sequence[str]) -> None:
+    """Create a CSV file with its header; fails if it already exists.
+
+    The header is made durable in a temp file and then linked into place,
+    so a power cut never leaves the file without its whole header, and a
+    link never replaces an existing file. Raises SceneError on a file
+    system without hard links, such as FAT or exFAT.
+    """
+    tmp = _write_temp(path.parent, _csv_line(columns))
+    try:
+        os.link(tmp, path)
+    except OSError as error:
+        if error.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
+        raise SceneError(
+            f"{path.parent}: no hard links; the data folder must be on a"
+            " POSIX file system with hard links, such as ext4"
+        ) from error
+    finally:
+        tmp.unlink()
+    fsync_dir(path.parent)
+
+
+def append_csv_line(
+    path: Path, columns: Sequence[str], fields: Sequence[object]
+) -> None:
+    """Append one line to an existing CSV file with columns and fsync it."""
+    line = _csv_line(fields)
     # r+b, not a: appending must never create a file without its header.
-    with (scene_dir / FRAMES_FILE).open("r+b") as file:
+    with path.open("r+b") as file:
         if file.seek(0, os.SEEK_END) == 0:
-            # Left empty by a power cut while an older version created it.
-            line = _csv_line(FRAME_COLUMNS) + line
+            # A frames.csv left empty by a power cut while an older version
+            # created it.
+            line = _csv_line(columns) + line
         else:
             file.seek(-1, os.SEEK_END)
             # A power cut can leave a partial last line. Ending it keeps this
@@ -200,13 +215,13 @@ def next_index(scene_dir: Path) -> int:
         lines = []
     if lines:
         try:
-            header = _parse_row(lines[0])
+            header = parse_row(lines[0])
         except (ValueError, csv.Error):
             header = []
         column = header.index("index") if "index" in header else 0
         for raw in lines[1:]:
             try:
-                indices.append(int(_parse_row(raw)[column]))
+                indices.append(int(parse_row(raw)[column]))
             except (ValueError, IndexError, csv.Error):
                 continue
     corrupt = [index for index in indices if index > _MAX_INDEX]
@@ -425,12 +440,12 @@ def _crop(table: dict[str, Any]) -> Crop:
 
 def _start_wall(value: str | datetime) -> datetime:
     # TOML has its own datetime type; an unquoted one is just as clear.
-    return _usable_time(
+    return usable_time(
         datetime.fromisoformat(value) if isinstance(value, str) else value
     )
 
 
-def _usable_time(when: datetime) -> datetime:
+def usable_time(when: datetime) -> datetime:
     """when, if it converts to a timestamp; ordering needs one (L1)."""
     try:
         when.timestamp()
@@ -446,14 +461,15 @@ def _check_file_name(name: str) -> None:
         raise ValueError(f"bad file name: {name!r}")
 
 
-def _parse_row(raw: bytes) -> list[str]:
+def parse_row(raw: bytes) -> list[str]:
+    """The fields of one CSV line; raises ValueError or csv.Error."""
     rows = list(csv.reader([raw.decode("utf-8")]))
     return rows[0] if rows else []
 
 
 def parse_frame(raw: bytes, header: list[str]) -> FrameEntry:
     """One frames.csv line; raises ValueError if malformed."""
-    row = _parse_row(raw)
+    row = parse_row(raw)
     if len(row) != len(header):
         raise ValueError(f"{len(row)} fields, header has {len(header)}")
     fields = dict(zip(header, row))
@@ -467,7 +483,7 @@ def parse_frame(raw: bytes, header: list[str]) -> FrameEntry:
         index=int(fields["index"]),
         file=name,
         elapsed_s=elapsed,
-        wall=_usable_time(datetime.fromisoformat(wall)) if wall else None,
+        wall=usable_time(datetime.fromisoformat(wall)) if wall else None,
         wall_confirmed=_flag(fields["wall_confirmed"]),
         gap_before=_flag(fields["gap_before"]),
     )
@@ -499,7 +515,7 @@ def signature(path: Path) -> FileSig | None:
 def parse_header(raw: bytes) -> list[str]:
     """The column names of frames.csv; SceneError if one is lacking."""
     try:
-        header = _parse_row(raw)
+        header = parse_row(raw)
     except (ValueError, csv.Error) as error:
         raise SceneError(f"{FRAMES_FILE} header: {error}") from error
     lacking = [name for name in FRAME_COLUMNS if name not in header]

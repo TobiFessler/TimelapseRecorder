@@ -257,9 +257,22 @@ einem Neustart die Uhrzeit nicht.
 
 - **L8** Die Aufnahmezeit (Zeit seit Beginn der Szene) läuft nie rückwärts.
   Ist die Systemuhr nach einem Neustart nicht verlässlich, zählt der Recorder
-  ab dem letzten Bild weiter und markiert die Lücke.
-- **L9** Eine Uhrzeit wird nur angezeigt, wenn sie für das Bild per
-  Netzwerk-Zeitabgleich bestätigt war (O6).
+  ab dem letzten Bild weiter und markiert die Lücke. Wird die Uhr später
+  bestätigt, bevor der Pi neu startet, bekommen die Bilder seit dem Start
+  des Pi ihre echte Uhrzeit nachträglich (L9).
+- **L9** Eine Uhrzeit wird nur angezeigt, wenn sie für das Bild bestätigt
+  ist (O6).
+  - Die Uhr des Pi gilt als bestätigt, sobald der Netzwerk-Zeitabgleich sie
+    bestätigt hat oder ein Handy sie gestellt hat: Das erste Handy, das nach
+    dem Start des Pi das Webinterface öffnet, stellt die Uhr auf seine
+    Uhrzeit. Sie bleibt bestätigt bis zum nächsten Neustart des Pi, auch
+    wenn das Netz danach wegfällt; bis dahin stellt kein weiteres Handy sie
+    um.
+  - Bilder, die vorher seit demselben Start des Pi aufgenommen wurden,
+    bekommen ihre Uhrzeit nachträglich, auch über Neustarts des Recorders
+    hinweg. Über einen Neustart des Pi hinweg nicht: Bilder aus einer
+    Laufzeit des Pi, in der die Uhr nie bestätigt wird, zeigen für immer
+    keine Uhrzeit.
 
 ### Pause und Ende einer Aufnahme
 
@@ -485,9 +498,9 @@ einem Neustart die Uhrzeit nicht.
   - Die Teile der Zeit erscheinen je für sich: Steht der Tag auf „Immer“
     und die Uhrzeit auf „Bei Tastendruck“, steht in Ruhe `Tag 03` und nach
     einem Druck `Tag 03 · 14:32`. Minuten gibt es nur mit Stunden; ohne
-    Minuten zeigt die Uhrzeit `14 h`. Das gilt auch ohne bestätigte
-    Uhrzeit (O6). `JETZT` (O7) erscheint, sobald Tag
-    oder Stunden zu sehen sind.
+    Minuten zeigt die Uhrzeit `14 h`. Ohne bestätigte Uhrzeit steht nur
+    der Tag (O6). `JETZT` (O7) erscheint, sobald Tag oder Stunden zu sehen
+    sind.
   - Der Titel steht oben in der Mitte, höchstens 70 % der Bildbreite breit
     und höchstens zwei Zeilen hoch. Er bricht zwischen Wörtern um; was
     nicht passt, endet mit „…“.
@@ -496,15 +509,15 @@ einem Neustart die Uhrzeit nicht.
 
 - **O6** Statt Videolaufzeit zeigt das Overlay die Zeit innerhalb des
   aufgenommenen Vorgangs. Sie läuft beim Spulen mit.
-  - Uhrzeit des Bildes bestätigt (L9): `Tag 03 · 14:32` (Tag seit
-    Aufnahmebeginn, Uhrzeit der Aufnahme)
-  - nur die Aufnahmezeit bekannt: `Tag 03 · 14 h`, mit Minuten (O10)
-    `Tag 03 · 14:05` (Stunden und Minuten seit Beginn des Tages 03 der
-    Aufnahme). Steht der Tag auf „Nie“, zählen die Stunden ab
-    Aufnahmebeginn durch: `62 h` oder `62:05`. Steht er auf „Bei
-    Tastendruck“, zählen sie innerhalb des Tages, auch solange der Tag
-    gerade nicht zu sehen ist; so springt die Zahl beim Einblenden nicht.
-  - Eine bestätigte Uhrzeit zählt nie durch: Ohne Tag steht `14:32`.
+  - Uhrzeit des Bildes bestätigt (L9): `Tag 03 · 14:32`. Der Tag zählt
+    Kalendertage in der Zeitzone des Pi: `Tag 01` ist das Datum des
+    Aufnahmebeginns, `Tag 02` beginnt um die nächste Mitternacht. Dahinter
+    steht die Uhrzeit des Bildes. Steht der Tag auf „Nie“: `14:32`.
+  - Uhrzeit nicht bestätigt: nur der Tag, `Tag 03`, egal wie Stunden und
+    Minuten stehen. Das Bild bekommt das Datum von Aufnahmebeginn plus
+    Aufnahmezeit (L8). Steht der Tag auf „Nie“, gibt es keine Zeit, nur den
+    Fortschrittsbalken.
+  - Aufnahmebeginn unbekannt: Der Tag zählt 24-h-Blöcke der Aufnahmezeit.
   - keine Zeitinformation: nur der Fortschrittsbalken
 - **O7** In der Live-Szene steht am neuesten Bild `JETZT` statt der Zeit (L4).
 - **O8** Ein roter Punkt blinkt wie die Aufnahmeleuchte einer Kamera
@@ -590,4 +603,5 @@ einem Neustart die Uhrzeit nicht.
 - **Metadaten alter Projekte:** Die vorhandenen Aufnahmen kennen nur die Zeit
   seit Programmstart (in Pixeln kodiert). Die Migration übernimmt sie als
   Aufnahmezeit und das Dateidatum als unbestätigte Uhrzeit. Alte Szenen zeigen
-  deshalb `Tag 03 · 14 h`, bis jemand den Aufnahmebeginn von Hand bestätigt.
+  deshalb nur den Tag, `Tag 03`, ohne Uhrzeit. Bestätigt jemand den
+  Aufnahmebeginn von Hand, zählt der Tag ab dessen Datum.

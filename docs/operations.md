@@ -319,6 +319,15 @@ under System. The service mode also shows the QR code „Webinterface
 stopping the recording and shutting down. On the hotspot only the Wi-Fi
 password protects it.
 
+**Clock:** the Pi has no battery clock, and on the hotspot no network
+time. The first phone that opens the web interface after a boot sets the
+Pi's clock to its own; until then the display shows only the day, no
+clock times. So after every power cut or reboot, open the web interface
+once with a phone. If the overlay shows wrong times after that (the
+phone's clock was wrong), reboot the Pi and open the web interface with a
+phone whose time is right: until the next reboot no other phone changes
+the clock.
+
 The pages keep themselves up to date: what another phone changes shows up
 here after a few seconds. Top right says „Verbunden“ (connected); if
 „Verbinde …“ pulses there, the Pi cannot be reached right now and the page
@@ -573,7 +582,7 @@ Keep the old card and the stick as a backup.
 
 The old pictures only know the time since the recording started; the
 clock time from the file date counts as unconfirmed. So old scenes show
-`Tag 03 · 14 h` instead of a clock time. From day 128 of a recording on,
+only the day, `Tag 03`, without a clock time. From day 128 of a recording on,
 the old stamp reads the days wrong.
 
 ## Troubleshooting

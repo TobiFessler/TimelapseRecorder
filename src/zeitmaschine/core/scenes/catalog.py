@@ -6,6 +6,7 @@ render loop never touch the disk (S10, L1, L7).
 
 import csv
 import logging
+import math
 import os
 import time
 from collections.abc import Callable, Sequence
@@ -15,6 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from zeitmaschine.core.params import Params
+from zeitmaschine.core.scenes.clock_file import (
+    CLOCK_FILE,
+    ClockLine,
+    backfill,
+    read_clock,
+)
 from zeitmaschine.core.scenes.format import (
     FORMAT_VERSION,
     FRAMES_FILE,
@@ -34,6 +41,8 @@ from zeitmaschine.core.scenes.format import (
 )
 
 logger = logging.getLogger(__name__)
+
+_DAY_S = 86400.0
 
 
 @dataclass(frozen=True)
@@ -61,10 +70,12 @@ class SceneInfo:  # pylint: disable=too-many-instance-attributes
 class FrameTime:
     """When a frame was recorded (O6, L9).
 
-    elapsed_s counts from the recording start; wall is local time and only
-    shown when wall_confirmed.
+    day is the day of the recording, counted from 1; elapsed_s counts from
+    the recording start; wall is local time and only shown when
+    wall_confirmed.
     """
 
+    day: int
     elapsed_s: float
     wall: datetime | None
     wall_confirmed: bool
@@ -73,8 +84,9 @@ class FrameTime:
 class Scene:  # pylint: disable=too-many-instance-attributes
     """A scene folder in memory: its meta and the frames that can be shown.
 
-    frames holds the lines of frames.csv whose JPEG exists, in file order;
-    a frame's position in this list is its index for the director.
+    frames holds the lines of frames.csv whose JPEG exists, in file order,
+    back-filled from clock.csv (L9); a frame's position in this list is
+    its index for the director.
     generation grows with every full read of frames.csv, not with appended
     lines: a position may then hold another frame than before.
     since_start holds each frame's shown seconds since the recording
@@ -85,6 +97,8 @@ class Scene:  # pylint: disable=too-many-instance-attributes
         """Load the folder; raises SceneError if scene.toml is unusable."""
         self.path = path
         self.frames: list[FrameEntry] = []
+        # frames as frames.csv gives them, before back-filling.
+        self._raw: list[FrameEntry] = []
         self.since_start: list[float | None] = []
         # Shown minus elapsed seconds at the last confirmed frame (L8).
         self._correction = 0.0
@@ -98,6 +112,10 @@ class Scene:  # pylint: disable=too-many-instance-attributes
         self._header: list[str] | None = None
         self._line_number = 0
         self.generation = 0
+        self._clock_sig: FileSig | None = None
+        self._clock_lines: list[ClockLine] = []
+        self._clock_error: str | None = None
+        self._read_clock()
         self._read_frames()
 
     @property
@@ -119,18 +137,33 @@ class Scene:  # pylint: disable=too-many-instance-attributes
         """Pick up changes on disk after a cheap stat; True if any.
 
         Lines appended to frames.csv are read from where the last read
-        stopped. A shrunk or replaced file is read again in full. Raises
-        SceneError if scene.toml became unusable.
+        stopped. A shrunk or replaced file is read again in full. A
+        changed clock.csv back-fills every frame again from its line as
+        read (L9), without reading frames.csv again. Raises SceneError if
+        scene.toml became unusable.
         """
-        changed = False
+        changed = retime = False
         meta_sig = signature(self.path / SCENE_FILE)
         if meta_sig != self._meta_sig:
             meta = read_scene_meta(self.path / SCENE_FILE)
             changed = meta != self.meta
-            start_changed = meta.start_wall != self.meta.start_wall
+            retime = meta.start_wall != self.meta.start_wall
             self.meta, self._meta_sig = meta, meta_sig
-            if start_changed:
-                self.since_start = self._times(self.frames, 0.0)
+        # Before frames.csv, so frame lines read below see the run lines
+        # written before them. A run line written between the two reads
+        # changes clock.csv, so the next call fills that frame again.
+        frames = self.frames
+        if self._read_clock():
+            # From the lines as read: no fill stays that the lines of a
+            # shrunk or replaced clock.csv no longer give.
+            frames = backfill(self._raw, self._clock_lines)
+            retime = retime or frames != self.frames
+        if retime:
+            # New lists, not changed ones: the render thread reads them
+            # without a lock. Positions stay, so generation does too.
+            self.since_start = self._times(frames, 0.0)
+            self.frames = frames
+            changed = True
         return self._read_frames() or changed
 
     def _read_frames(self) -> bool:
@@ -144,31 +177,60 @@ class Scene:  # pylint: disable=too-many-instance-attributes
             and sig.size > old.size
             and self._tail_intact()
         ):
-            new = self._with_jpeg(self._read_lines(), self._has_file)
+            raw = self._with_jpeg(self._read_lines(), self._has_file)
+            new = backfill(raw, self._clock_lines)
             # Times first: the render thread looks up a frame's time only
             # for an index both lists hold.
             self.since_start.extend(self._times(new, self._correction))
             self.frames.extend(new)
+            self._raw.extend(raw)
             changed = bool(new)
         else:
             previous = self.frames
             self.generation += 1
             self._offset, self._header, self._line_number = 0, None, 0
             self._tail = b""
-            frames = []
+            raw = []
             if sig is not None:
                 lines = self._read_lines()
                 # Listed after reading: the recorder renames each JPEG
                 # before appending its line, so every line read has its
                 # JPEG in this listing. One listing, not a stat per frame.
                 names = set(os.listdir(self.path))
-                frames = self._with_jpeg(lines, names.__contains__)
+                raw = self._with_jpeg(lines, names.__contains__)
+            frames = backfill(raw, self._clock_lines)
             self.since_start = self._times(frames, 0.0)
-            self.frames = frames
+            self.frames, self._raw = frames, raw
             changed = self.frames != previous
         # Only after a successful read, so a failed one is tried again.
         self._frames_sig = sig
         return changed
+
+    def _read_clock(self) -> bool:
+        """Read clock.csv again if it changed; True if it was read.
+
+        An unreadable file keeps the lines read before and is tried again
+        on the next call; the scene still loads (S10).
+        """
+        try:
+            sig = signature(self.path / CLOCK_FILE)
+            if sig == self._clock_sig:
+                return False
+            lines = read_clock(self.path)
+        except OSError as error:
+            # Logged once, not on every refresh.
+            if str(error) != self._clock_error:
+                logger.warning(
+                    "%s: %s not read, kept as it was: %s",
+                    self.id,
+                    CLOCK_FILE,
+                    error,
+                )
+            self._clock_error = str(error)
+            return False
+        self._clock_sig, self._clock_lines = sig, lines
+        self._clock_error = None
+        return True
 
     def _times(
         self, entries: list[FrameEntry], correction: float
@@ -348,7 +410,8 @@ class Catalog:  # pylint: disable=too-many-instance-attributes
         entry, since_start = frames[index], times[index]
         if since_start is None:
             return None
-        return FrameTime(since_start, entry.wall, entry.wall_confirmed)
+        day = _day(scene.meta.start_wall, since_start)
+        return FrameTime(day, since_start, entry.wall, entry.wall_confirmed)
 
     def scene(self, scene_id: str) -> Scene | None:
         """The loaded scene with this id, for frame paths and live reloads."""
@@ -520,6 +583,26 @@ def _wall_since_start(
     # naive ones, an hour off across a DST change. A clock corrected back
     # a little after the start must not give day 0.
     return max(0.0, entry.wall.timestamp() - start.timestamp())
+
+
+def _day(start: datetime | None, since_start: float) -> int:
+    """O6: the calendar day of a frame, 1 on the date of the start.
+
+    Without a start there is no date to count from, so a day is 24 h of
+    the time since the recording start.
+    """
+    if start is not None:
+        # Dates in the Pi's time zone, not in the offset the start was
+        # stored with; from a timestamp, so the frame's date follows a DST
+        # change.
+        try:
+            shown = datetime.fromtimestamp(start.timestamp() + since_start)
+            return (shown.date() - start.astimezone().date()).days + 1
+        except (OverflowError, OSError, ValueError):
+            # A local date outside years 1-9999 has no calendar day, and
+            # broken scene data must not stop the player (S10).
+            pass
+    return math.floor(since_start / _DAY_S) + 1
 
 
 def _info(scene: Scene, is_live: bool, live_fresh: bool) -> SceneInfo:
