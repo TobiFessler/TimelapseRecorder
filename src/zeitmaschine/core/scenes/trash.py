@@ -15,7 +15,7 @@ import logging
 import os
 import shutil
 import uuid
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -84,13 +84,14 @@ def trash_scene(data_dir: Path, scene_id: str) -> str:
     folder, SceneError if its scene.toml is unusable (the catalog lists no
     such scene). The id stays unless the trash already holds one by that
     name. Order and hidden stay in scene.toml; PLACE_FILE notes the scene
-    before it in the list, for a restore. The list is read before the
-    lock is taken, so the recorder never waits on it.
+    before it in the list, for a restore. The list is read under the
+    lock, unlike edit.py's writers: a delete is rare, and a list read
+    before it could miss a restore just made.
     """
     scenes_dir = data_dir / SCENES_DIR
     trash_dir = scenes_dir / TRASH_DIR
-    listed = catalog_order(data_dir)
     with lock_file(data_dir / META_LOCK):
+        listed = catalog_order(data_dir)
         scene_dir = _child(scenes_dir, scene_id)
         if scene_dir is None:
             raise NotFound(scene_id)
@@ -126,29 +127,28 @@ def restore_scene(data_dir: Path, trash_id: str) -> str:
     scene holding that number now moves down with every later one. Hidden
     stays as it was. A scene flagged live by hand in the trash comes back
     not live, so restoring never adds a second live one (L1). Raises
-    NotFound without such a scene in the trash.
+    NotFound without such a scene in the trash, SceneError if its
+    scene.toml is unusable: the catalog would skip it (S10), so it would
+    be in no list at all. The list is read under the lock, as in
+    trash_scene(): two restores in a row each number the scenes they see.
     """
     scenes_dir = data_dir / SCENES_DIR
     trash_dir = scenes_dir / TRASH_DIR
-    listed = catalog_order(data_dir)
     with lock_file(data_dir / META_LOCK):
         source = _child(trash_dir, trash_id)
         if source is None:
             raise NotFound(trash_id)
-        try:
-            meta = read_scene_meta(source / SCENE_FILE)
-        except SceneError:
-            meta = None  # back as it is; the catalog skips it (S10)
-        if meta is not None and meta.live:
+        meta = read_scene_meta(source / SCENE_FILE)
+        if meta.live:
             meta = replace(meta, live=False, paused=False)
             write_scene_meta(source, meta)
+        listed = catalog_order(data_dir)
         place = _take_place(source)
         name = _free_name(scenes_dir, trash_id)
         os.rename(source, scenes_dir / name)
         fsync_dir(scenes_dir)
         fsync_dir(trash_dir)
-        if meta is not None:
-            _place(data_dir, name, meta.order, place, listed)
+        _place(data_dir, name, meta.order, place, listed)
     logger.info("scene %s restored from the trash as %s", trash_id, name)
     return name
 
@@ -169,11 +169,16 @@ def purge_scene(data_dir: Path, trash_id: str) -> None:
     _remove_set_aside(trash_dir)
 
 
-def empty_trash(data_dir: Path) -> list[str]:
-    """Remove every scene in the trash for good; returns their ids."""
+def empty_trash(data_dir: Path, ids: Collection[str]) -> list[str]:
+    """Remove the scenes of these ids from the trash for good; returns
+    those that were there.
+
+    The ids the person confirmed: a scene deleted meanwhile, say on
+    another phone, stays.
+    """
     trash_dir = data_dir / SCENES_DIR / TRASH_DIR
     with lock_file(data_dir / META_LOCK):
-        folders = list(trashed(data_dir))
+        folders = [f for f in trashed(data_dir) if f.name in ids]
         for folder in folders:
             _set_aside(trash_dir, folder)
     names = [folder.name for folder in folders]
@@ -356,6 +361,17 @@ def _set_aside(trash_dir: Path, folder: Path) -> None:
     """Rename a trashed folder out of the list before it is removed."""
     os.rename(folder, trash_dir / f"{_PURGING}{uuid.uuid4().hex}")
     fsync_dir(trash_dir)
+
+
+def sweep(data_dir: Path) -> None:
+    """Finish purges cut short, e.g. by a power cut; logs what fails.
+
+    For the web service's start: such leftovers take space no list shows.
+    """
+    try:
+        _remove_set_aside(data_dir / SCENES_DIR / TRASH_DIR)
+    except OSError:
+        pass  # logged per folder
 
 
 def _remove_set_aside(trash_dir: Path) -> None:

@@ -68,7 +68,11 @@ function renderTrash(trash: Trash = TRASH, after: Trash = trash) {
       .filter(({ method }) => method !== "GET")
       .map(({ method, url }) => `${method} ${new URL(url).pathname}`);
   const reads = () => requests.filter(({ method }) => method === "GET").length;
-  return { user: userEvent.setup(), sent, reads, listChanged };
+  const bodies = () =>
+    requests
+      .filter(({ method }) => method !== "GET")
+      .map((request) => request.clone().json());
+  return { user: userEvent.setup(), sent, reads, bodies, listChanged };
 }
 
 /** Opens the section; returns it. */
@@ -123,7 +127,9 @@ describe("trash", () => {
     await open(user);
 
     await user.click(
-      within(card("Garten")).getByRole("button", { name: "Wiederherstellen" }),
+      within(card("Garten")).getByRole("button", {
+        name: "„Garten“ wiederherstellen",
+      }),
     );
 
     expect(await screen.findByText("„Garten“ ist wieder da.")).not.toBeNull();
@@ -138,7 +144,9 @@ describe("trash", () => {
     await open(user);
 
     await user.click(
-      within(card("Garten")).getByRole("button", { name: "Endgültig löschen" }),
+      within(card("Garten")).getByRole("button", {
+        name: "„Garten“ endgültig löschen",
+      }),
     );
     const dialog = screen.getByRole("alertdialog");
     expect(
@@ -164,7 +172,9 @@ describe("trash", () => {
     await open(user);
 
     await user.click(
-      within(card("Test")).getByRole("button", { name: "Endgültig löschen" }),
+      within(card("Test")).getByRole("button", {
+        name: "„Test“ endgültig löschen",
+      }),
     );
     await user.click(screen.getByRole("button", { name: "Abbrechen" }));
 
@@ -173,7 +183,10 @@ describe("trash", () => {
   });
 
   it("empties the trash after asking", async () => {
-    const { user, sent } = renderTrash(TRASH, { scenes: [], size_bytes: 0 });
+    const { user, sent, bodies } = renderTrash(TRASH, {
+      scenes: [],
+      size_bytes: 0,
+    });
     await open(user);
 
     await user.click(screen.getByRole("button", { name: "Papierkorb leeren" }));
@@ -187,6 +200,7 @@ describe("trash", () => {
 
     expect(await screen.findByText("Der Papierkorb ist leer.")).not.toBeNull();
     expect(sent()).toEqual(["DELETE /api/trash"]);
+    expect(await bodies()[0]).toEqual({ ids: ["garten", "test"] });
     await waitFor(() => expect(screen.queryByText("Papierkorb")).toBeNull());
   });
 
@@ -201,6 +215,23 @@ describe("trash", () => {
     expect(
       screen.queryByRole("button", { name: "Papierkorb leeren" }),
     ).toBeNull();
+  });
+
+  it("offers no restore for a scene it cannot read", async () => {
+    const { user } = renderTrash({
+      scenes: [trashed({ id: "kaputt", title: "kaputt", readable: false })],
+      size_bytes: 1_200_000_000,
+    });
+
+    await open(user);
+
+    expect(within(card("kaputt")).getByText("unlesbar · 1,2 GB"));
+    expect(
+      screen.queryByRole("button", { name: /wiederherstellen/ }),
+    ).toBeNull();
+    expect(
+      screen.getByText("Unlesbar, nicht wiederherstellbar."),
+    ).not.toBeNull();
   });
 
   it("reads the trash again when the scene list changes", async () => {

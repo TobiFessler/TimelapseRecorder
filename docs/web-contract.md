@@ -107,7 +107,10 @@ deleted scene is one that vanished, a restored one is new.
 - `POST /api/trash/{id}/restore`: back among the scenes; answers its id
   there, which is new if a scene took the old one meanwhile.
 - `DELETE /api/trash/{id}`: purge, answered once the files are gone;
-  `DELETE /api/trash`: purge them all.
+  `DELETE /api/trash` with `{"ids": […]}`: purge those, the ones the
+  phone showed when it asked; others stay.
+- `POST /api/trash/{id}/restore` of a scene whose `scene.toml` is
+  unusable fails (500) and leaves it in the trash.
 - `GET /api/trash/{id}/frames/{index}/thumb`: as for a scene, for the
   newest frame only, with `Cache-Control: no-cache`, as a purged id may
   come back with other pictures.

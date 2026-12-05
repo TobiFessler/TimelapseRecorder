@@ -436,11 +436,31 @@
       },
       "delete": {
         "summary": "Empty Trash",
-        "description": "Remove every scene in the trash for good.",
+        "description": "Remove these scenes from the trash for good; ids no longer in the\ntrash are skipped. Only those confirmed: a scene deleted meanwhile on\nanother phone stays.",
         "operationId": "empty_trash",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashIds"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
         }
       }
@@ -1798,6 +1818,23 @@
         ],
         "title": "Trash",
         "description": "The trash, the scene deleted last first."
+      },
+      "TrashIds": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "title": "TrashIds",
+        "description": "The trashed scenes the person confirmed to remove."
       },
       "TrashedId": {
         "properties": {

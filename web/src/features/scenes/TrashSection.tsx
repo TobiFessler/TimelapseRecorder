@@ -83,7 +83,10 @@ export function TrashSection({ sceneIds }: { sceneIds: string }) {
             </ul>
             {/* One scene has its own Endgültig löschen. */}
             {count > 1 && (
-              <EmptyTrash count={count} sizeBytes={data.size_bytes} />
+              <EmptyTrash
+                ids={data.scenes.map((scene) => scene.id)}
+                sizeBytes={data.size_bytes}
+              />
             )}
           </div>
         </CollapsibleContent>
@@ -146,17 +149,26 @@ function TrashedScene({ scene }: { scene: TrashedSceneSummary }) {
         </span>
       </div>
       <div className="grid grid-cols-2 gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={putBack}
-          aria-disabled={busy}
-        >
-          <RotateCcw data-icon="inline-start" />
-          Wiederherstellen
-        </Button>
+        {scene.readable ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={putBack}
+            aria-disabled={busy}
+            aria-label={`„${scene.title}“ wiederherstellen`}
+          >
+            <RotateCcw data-icon="inline-start" />
+            Wiederherstellen
+          </Button>
+        ) : (
+          // Back among the scenes it would be in no list (S10).
+          <span className="self-center text-xs text-muted-foreground">
+            Unlesbar, nicht wiederherstellbar.
+          </span>
+        )}
         <Confirm
           trigger="Endgültig löschen"
+          label={`„${scene.title}“ endgültig löschen`}
           disabled={busy}
           title={`„${scene.title}“ endgültig löschen?`}
           text={
@@ -174,19 +186,18 @@ function TrashedScene({ scene }: { scene: TrashedSceneSummary }) {
   );
 }
 
-function EmptyTrash({
-  count,
-  sizeBytes,
-}: {
-  count: number;
-  sizeBytes: number;
-}) {
+/**
+ * Removes the scenes listed, and only those: one deleted meanwhile on
+ * another phone was not in the confirmation.
+ */
+function EmptyTrash({ ids, sizeBytes }: { ids: string[]; sizeBytes: number }) {
   const [empty, emptying] = useEmptyTrashMutation();
+  const count = ids.length;
 
   async function confirm() {
     if (emptying.isLoading) return;
     try {
-      await empty().unwrap();
+      await empty({ trashIds: { ids } }).unwrap();
       toast.success("Der Papierkorb ist leer.");
     } catch (error) {
       toast.error(failureText(error));
@@ -208,6 +219,7 @@ function EmptyTrash({
 /** A destructive button that asks first, saying it cannot be undone. */
 function Confirm({
   trigger,
+  label,
   disabled,
   wide = false,
   title,
@@ -215,6 +227,8 @@ function Confirm({
   onConfirm,
 }: {
   trigger: string;
+  /** The button's name for a screen reader, if the text is not enough. */
+  label?: string;
   disabled: boolean;
   wide?: boolean;
   title: string;
@@ -230,6 +244,7 @@ function Confirm({
           variant="destructive"
           className={wide ? "w-full" : undefined}
           aria-disabled={disabled}
+          aria-label={label}
           onClick={(event) => {
             if (disabled) event.preventDefault();
           }}

@@ -29,6 +29,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from zeitmaschine.core.config import Config
+from zeitmaschine.core.scenes import trash
 from zeitmaschine.core.scenes.catalog import Catalog
 from zeitmaschine.web import (
     camera,
@@ -40,7 +41,7 @@ from zeitmaschine.web import (
     status,
 )
 from zeitmaschine.web import system as system_api
-from zeitmaschine.web import trash
+from zeitmaschine.web import trash as trash_api
 from zeitmaschine.web.buttons import BOOT_CONFIG
 from zeitmaschine.web.events import STATUS_PERIOD_S, EventHub
 from zeitmaschine.web.status import StatusReader
@@ -83,6 +84,10 @@ def create_app(  # pylint: disable=too-many-arguments
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        # Purges cut short take space that no list shows.
+        sweeping = asyncio.create_task(
+            asyncio.to_thread(trash.sweep, config.data_dir)
+        )
         try:
             await hub.poll()
         except Exception:  # pylint: disable=broad-exception-caught
@@ -95,6 +100,7 @@ def create_app(  # pylint: disable=too-many-arguments
             poller.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await poller
+            await sweeping
 
     app = FastAPI(
         title="Zeitmaschine",
@@ -119,7 +125,7 @@ def create_app(  # pylint: disable=too-many-arguments
     app.include_router(events.router)
     app.include_router(recording.router)
     app.include_router(scenes.router)
-    app.include_router(trash.router)
+    app.include_router(trash_api.router)
     app.include_router(camera.router)
     app.include_router(system_api.router)
     app.include_router(player.router)

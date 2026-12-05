@@ -111,6 +111,15 @@ class TrashList:  # pylint: disable=too-few-public-methods
             key=lambda scene: (-scene.deleted_at, scene.id),
         )
 
+    async def scene(self, trash_id: str) -> TrashedScene | None:
+        """A trashed scene as the list last read it; reads the list only
+        if it does not know the id, so a page of thumbnails does not
+        restat the trash for each."""
+        if trash_id not in self._known:
+            await self.scenes()
+        known = self._known.get(trash_id)
+        return None if known is None else known[1]
+
     def _read(
         self, known: dict[str, tuple[_Key, TrashedScene]]
     ) -> dict[str, tuple[_Key, TrashedScene]]:
@@ -210,11 +219,22 @@ async def purge_scene(trash_id: str, request: Request) -> None:
     await request.app.state.hub.refresh_status()
 
 
+class TrashIds(BaseModel):
+    """The trashed scenes the person confirmed to remove."""
+
+    ids: list[str]
+
+
 @router.delete("/trash", status_code=204)
-async def empty_trash(request: Request) -> None:
-    """Remove every scene in the trash for good."""
+async def empty_trash(body: TrashIds, request: Request) -> None:
+    """Remove these scenes from the trash for good; ids no longer in the
+    trash are skipped. Only those confirmed: a scene deleted meanwhile on
+    another phone stays."""
     await on_disk(
-        "Leeren", trash.empty_trash, request.app.state.config.data_dir
+        "Leeren",
+        trash.empty_trash,
+        request.app.state.config.data_dir,
+        set(body.ids),
     )
     await request.app.state.hub.refresh_status()
 
@@ -233,8 +253,7 @@ async def get_trash_thumb(
 ) -> Response:
     """A trashed scene's newest frame, as `GET /api/scenes/{id}/frames/
     {index}/thumb` gives a scene's; only that frame."""
-    scenes = await request.app.state.trash.scenes()
-    scene = next((s for s in scenes if s.id == trash_id), None)
+    scene = await request.app.state.trash.scene(trash_id)
     if scene is None or scene.last is None or scene.last.index != index:
         raise HTTPException(404, detail="Dieses Bild gibt es nicht.")
     return await thumb_response(

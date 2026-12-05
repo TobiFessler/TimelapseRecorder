@@ -189,6 +189,28 @@ def test_trashing_an_id_the_trash_holds_keeps_both(data_dir):
     assert [path.name for path in trashed(data_dir)] == ["a", "a-2"]
 
 
+def test_an_unreadable_scene_stays_in_the_trash(data_dir):
+    trash_scene(data_dir, "a")
+    (trash_dir(data_dir) / "a" / SCENE_FILE).write_text("kaputt = [")
+    with pytest.raises(SceneError):
+        restore_scene(data_dir, "a")
+    assert [path.name for path in trashed(data_dir)] == ["a"]
+
+
+def test_two_restores_in_a_row_leave_every_number_once(data_dir):
+    make_scene(data_dir, "d", replace(META, title="D", order=4), [timed(0)])
+    trash_scene(data_dir, "a")
+    trash_scene(data_dir, "c")
+    restore_scene(data_dir, "a")
+    restore_scene(data_dir, "c")
+    assert ids(data_dir) == ["live", "a", "b", "c", "d"]
+    orders = [
+        read_scene_meta(data_dir / SCENES_DIR / slug / SCENE_FILE).order
+        for slug in "abcd"
+    ]
+    assert len(set(orders)) == 4
+
+
 def test_a_scene_flagged_live_in_the_trash_comes_back_not_live(data_dir):
     trash_scene(data_dir, "a")
     folder = trash_dir(data_dir) / "a"
@@ -224,13 +246,22 @@ def test_purge_refuses_a_scene_that_is_not_in_the_trash(data_dir):
     assert (data_dir / SCENES_DIR / "a").is_dir()
 
 
-def test_empty_trash_removes_every_trashed_scene(data_dir):
-    assert not empty_trash(data_dir)  # no trash folder yet
+def test_empty_trash_removes_the_scenes_confirmed_and_no_other(data_dir):
+    assert not empty_trash(data_dir, {"a"})  # no trash folder yet
     trash_scene(data_dir, "a")
     trash_scene(data_dir, "b")
-    assert empty_trash(data_dir) == ["a", "b"]
+    trash_scene(data_dir, "c")  # deleted after the list was shown
+    assert empty_trash(data_dir, {"a", "b", "gone"}) == ["a", "b"]
+    assert os.listdir(trash_dir(data_dir)) == ["c"]
+    assert ids(data_dir) == ["live"]
+
+
+def test_sweep_finishes_a_purge_cut_short(data_dir):
+    trash_scene(data_dir, "a")
+    (trash_dir(data_dir) / "a").rename(trash_dir(data_dir) / ".weg-x")
+    trash.sweep(data_dir)
     assert os.listdir(trash_dir(data_dir)) == []
-    assert ids(data_dir) == ["live", "c"]
+    trash.sweep(data_dir / "nowhere")  # no trash: nothing to do
 
 
 def test_describe_counts_frames_and_bytes(data_dir):
@@ -305,3 +336,20 @@ def test_a_scene_trashed_while_a_frame_is_written_is_not_recreated(
     assert rec.status["state"] == "no_live_scene"
     assert not (data_dir / SCENES_DIR / "live").exists()
     assert (trash_dir(data_dir) / "live" / SCENE_FILE).is_file()
+
+
+def test_a_new_scene_under_a_deleted_slug_is_taken_up_afresh(data_dir):
+    """The slug comes free on delete; a new scene may take it before the
+    recorder's next tick, and must not continue the old one's count."""
+    rec = Recorder(data_dir, FakeCamera())
+    for _ in range(3):
+        rec._due = float("-inf")  # pylint: disable=protected-access
+        rec.tick()
+    stop_live(data_dir)
+    trash_scene(data_dir, "live")
+    assert new_scene(data_dir, "Live") == "live"
+    rec.tick()
+    names = sorted(
+        p.name for p in (data_dir / SCENES_DIR / "live").glob("*.jpg")
+    )
+    assert names == ["000000.jpg"]

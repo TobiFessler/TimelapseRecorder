@@ -122,18 +122,48 @@ def test_purge_removes_the_scene_for_good(tmp_path):
     assert os.listdir(tmp_path / SCENES_DIR / TRASH_DIR) == ["b"]
 
 
-def test_empty_removes_every_trashed_scene(tmp_path):
+def test_empty_removes_the_scenes_confirmed(tmp_path):
     setup_scenes(tmp_path)
     with web(tmp_path) as client:
-        assert client.delete("/api/trash").status_code == 204  # no trash yet
+        empty = {"method": "DELETE", "url": "/api/trash"}
+        assert client.request(**empty, json={"ids": ["a"]}).status_code == 204
         client.delete("/api/scenes/a")
         client.delete("/api/scenes/b")
-        assert client.delete("/api/trash").status_code == 204
+        response = client.request(**empty, json={"ids": ["a"]})
+        assert response.status_code == 204
+        assert scenes_of(client) == [("b", "B", 1, True)]
+        assert client.request(**empty).status_code == 422  # no ids
+        client.request(**empty, json={"ids": ["b"]})
         assert client.get("/api/trash").json() == {
             "scenes": [],
             "size_bytes": 0,
         }
         assert [s[0] for s in listed(client)] == ["live"]
+
+
+def test_the_service_start_finishes_a_purge_cut_short(tmp_path):
+    leftover = tmp_path / SCENES_DIR / TRASH_DIR / ".weg-cut-short"
+    leftover.mkdir(parents=True)
+    (leftover / "000000.jpg").write_bytes(b"jpeg")
+    with web(tmp_path):
+        pass
+    assert not leftover.exists()
+
+
+def test_an_unreadable_scene_is_not_restored(tmp_path):
+    setup_scenes(tmp_path)
+    with web(tmp_path) as client:
+        client.delete("/api/scenes/a")
+        folder = tmp_path / SCENES_DIR / TRASH_DIR / "a"
+        (folder / SCENE_FILE).write_text("kaputt = [")
+        response = client.post("/api/trash/a/restore")
+        assert response.status_code == 500
+        assert response.json() == {
+            "detail": "Wiederherstellen fehlgeschlagen: eine Szenendatei ist"
+            " nicht lesbar."
+        }
+        [scene] = client.get("/api/trash").json()["scenes"]
+    assert (scene["id"], scene["readable"]) == ("a", False)
 
 
 def test_the_trash_lists_sizes_newest_first_and_their_total(tmp_path):

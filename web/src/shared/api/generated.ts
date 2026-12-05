@@ -73,7 +73,11 @@ const injectedRtkApi = api.injectEndpoints({
       query: () => ({ url: `/api/trash` }),
     }),
     emptyTrash: build.mutation<EmptyTrashApiResponse, EmptyTrashApiArg>({
-      query: () => ({ url: `/api/trash`, method: "DELETE" }),
+      query: (queryArg) => ({
+        url: `/api/trash`,
+        method: "DELETE",
+        body: queryArg.trashIds,
+      }),
     }),
     restoreScene: build.mutation<RestoreSceneApiResponse, RestoreSceneApiArg>({
       query: (queryArg) => ({
@@ -178,7 +182,9 @@ export type DeleteSceneApiArg = {
 export type ListTrashApiResponse = /** status 200 Successful Response */ Trash;
 export type ListTrashApiArg = void;
 export type EmptyTrashApiResponse = unknown;
-export type EmptyTrashApiArg = void;
+export type EmptyTrashApiArg = {
+  trashIds: TrashIds;
+};
 export type RestoreSceneApiResponse =
   /** status 200 Successful Response */ TrashedId;
 export type RestoreSceneApiArg = {
@@ -352,6 +358,9 @@ export type Trash = {
   scenes: TrashedSceneSummary[];
   /** Bytes all of them take on disk */
   size_bytes: number;
+};
+export type TrashIds = {
+  ids: string[];
 };
 export type Preview = {
   /** preview.jpg exists */

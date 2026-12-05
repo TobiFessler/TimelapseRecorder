@@ -247,7 +247,10 @@ only code that moves folders in and out.
   same lock, makes a scene live. The recorder picks its scene from the
   flags each tick without the lock; a scene ended and trashed between that
   pick and the write loses that one frame (the write fails, the next tick
-  goes on), and its folder is never created again.
+  goes on), and its folder is never created again. A delete frees the
+  slug: a new scene may take it before the recorder's next tick, so the
+  recorder tells scenes apart by slug and folder inode, and takes the new
+  one up from frame 0.
 - The folder keeps its name, or gets `-2`, `-3`, … if the trash holds one
   by that name. Its mtime is set to the time of the delete; the trash list
   shows the scene deleted last first. `scene.toml` stays as it is, `order`
@@ -261,11 +264,14 @@ only code that moves folders in and out.
   numbered 1, 2, … as a reorder numbers them; otherwise it keeps its old
   `order`, and a scene holding that number moves down with every later
   one. A trashed scene flagged live by hand comes back with `live =
-  false`.
+  false`. One whose `scene.toml` is unusable stays in the trash: the
+  catalog would skip it (S10), so it would be in no list.
 - Purge renames the folder to `.weg-<random>` in the trash, under the
   lock, and then removes it without the lock. A purge cut short (power
-  cut) leaves a `.weg-*` folder that no list shows and the next purge or
-  emptying removes.
+  cut) leaves a `.weg-*` folder that no list shows; the web service
+  removes such folders when it starts, and so does the next purge.
+  Emptying the trash purges the ids the phone confirmed, not a scene
+  deleted meanwhile.
 - A trashed scene still takes its space on the SD card. Free space and the
   forecast on the status page count it as used until it is purged; the
   trash list shows each scene's size and the total.
