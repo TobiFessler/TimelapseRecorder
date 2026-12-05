@@ -604,3 +604,5 @@ def test_e7_play_with_gpio_keys_reads_buttons_there_and_esc_on_the_keyboard(
     }
     assert source.desktop_requested
     assert not device.grabbed
+    source.desktop_requested = False  # the player refused it (update)
+    assert not source.desktop_requested

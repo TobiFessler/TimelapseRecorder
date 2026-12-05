@@ -339,7 +339,7 @@ einem Neustart die Uhrzeit nicht.
   Statuszeile, mit dem neuen Commit oder dem Grund für einen Fehlschlag
   (z. B. kein Internet im Hotspot). Solange das Update läuft, schließt der
   Servicemodus erst nach 20 min ohne Eingabe, und Pi neu starten, Herunterfahren,
-  Desktop und ein zweites Update sagen nur „Update läuft“. Der neu
+  Desktop (auch Esc, E7) und ein zweites Update sagen nur „Update läuft“. Der neu
   gestartete Player öffnet den Servicemodus einmal von selbst, um das
   Ergebnis zu zeigen. Solange der
   Servicemodus offen ist, wirken die Tasten nicht auf die Wiedergabe. 30 s

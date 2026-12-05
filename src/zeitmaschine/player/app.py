@@ -81,7 +81,10 @@ _JOIN_TIMEOUT_S = 5.0
 
 
 class InputSource(Protocol):
-    """Key edges from a device; see the inputs package."""
+    """Key edges from a device; see the inputs package.
+
+    The player clears desktop_requested when it refuses the request.
+    """
 
     desktop_requested: bool
     quit_requested: bool
@@ -384,7 +387,10 @@ class Player:  # pylint: disable=too-many-instance-attributes
         if self._source.quit_requested:
             return lambda: logger.info("window closed")
         if self._source.desktop_requested:
-            return self._actions.switch_to_desktop  # E7: Esc
+            if not self._refused_while_updating(ServiceAction.DESKTOP):
+                return self._actions.switch_to_desktop  # E7: Esc
+            # Taken back, or the Esc would switch once the update is over.
+            self._source.desktop_requested = False
         for request in requests:
             if self._refused_while_updating(request):
                 continue

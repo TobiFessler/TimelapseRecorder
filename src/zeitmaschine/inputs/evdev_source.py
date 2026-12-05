@@ -1,8 +1,9 @@
 """The buttons on the Pi: the kernel's gpio-keys devices through evdev.
 
 A source has poll(now) for the raw events since the last call, and two
-flags that stay set once raised: desktop_requested (Esc, E7) and
-quit_requested (the window was closed). initially_down() names the
+flags that stay set once raised: desktop_requested (Esc, E7; the player
+clears it when it refuses the request) and quit_requested (the window was
+closed). initially_down() names the
 buttons already held at start, which the gate ignores until released (E4).
 close() releases the device once the player has closed.
 

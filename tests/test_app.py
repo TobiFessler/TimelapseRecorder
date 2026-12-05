@@ -796,6 +796,23 @@ def test_another_action_of_this_session_comes_before_the_update(
     )
 
 
+@pytest.mark.usefixtures("fast_upkeep")
+def test_e7_esc_does_not_cut_off_a_running_update(make_player, calls):
+    source = ScriptedSource(open_service_script())
+    player = make_player(source, update_running=lambda: True)
+    service_lines(player)
+    source.desktop_requested = True
+
+    lines = service_lines(player, last_action)
+    play_on(player, 30)
+
+    assert last_action(lines) == (
+        "Letzte Aktion: Update läuft, „Desktop“ erst danach"
+    )
+    assert "desktop" not in calls
+    assert not (player.done or source.desktop_requested)
+
+
 def confirm_later(entry):
     """confirm_script(entry), with presses that change nothing first,
     so the service status, update included, is read before Ja."""

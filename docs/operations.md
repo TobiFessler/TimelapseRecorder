@@ -414,7 +414,8 @@ The service status shows the progress as „Letzte Aktion: Update: …“:
 <commit>“, „prüft <commit>“, then „jetzt auf <commit>“ (with „./zm install
 nötig“, see above) or „schon auf dem neuesten Stand“. While the update
 runs the service mode closes only 20 min after the last press, not
-after 30 s. The player restarts on
+after 30 s, and Esc does not switch to the desktop, just like „Desktop“,
+„Pi neu starten“ and „Herunterfahren“. The player restarts on
 the way; the new one opens the service mode once by itself to show the
 outcome (only for an update from the service mode, at most 15 min after
 it ended), and the line stays for an hour.

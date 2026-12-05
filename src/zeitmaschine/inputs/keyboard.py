@@ -95,6 +95,11 @@ class ButtonsAndKeyboard:
         """Esc on the keyboard."""
         return self._keyboard.desktop_requested
 
+    @desktop_requested.setter
+    def desktop_requested(self, requested: bool) -> None:
+        """The player clears a refused request."""
+        self._keyboard.desktop_requested = requested
+
     @property
     def quit_requested(self) -> bool:
         """The window was closed."""
