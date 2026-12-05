@@ -40,7 +40,12 @@ from zeitmaschine.core.scenes.format import (
     capture_interval,
 )
 from zeitmaschine.inputs.input_gate import InputGate
-from zeitmaschine.pi.network import NetworkMode, NetworkState, local_name
+from zeitmaschine.pi.network import (
+    JoinOutcome,
+    NetworkMode,
+    NetworkState,
+    local_name,
+)
 from zeitmaschine.pi.power import Throttled
 from zeitmaschine.pi.system import Actions
 from zeitmaschine.player.director import Director
@@ -55,6 +60,7 @@ from zeitmaschine.player.service import (
     boot_id,
     clock_line,
     gigabytes,
+    join_line,
     live_title,
     network_line,
     power_line,
@@ -152,7 +158,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
     clock and sleep are injected for tests; step() runs one refresh.
     """
 
-    def __init__(  # pylint: disable=too-many-arguments
+    def __init__(  # pylint: disable=too-many-arguments,too-many-statements
         self,
         config: Config,
         catalog: SceneCatalog,
@@ -246,6 +252,8 @@ class Player:  # pylint: disable=too-many-instance-attributes
         # Background thread only.
         self._aim = Aim(config.data_dir, decode)
         self._network: NetworkState | None = None
+        # The last join of a new WLAN from the web interface (E8).
+        self._join: JoinOutcome | None = None
         self._end: Callable[[], None] | None = None
         self.lost_frames = LostFrames(config.params.grund_fps, self._period)
         # Passes of step(); the heartbeat only beats while they go on.
@@ -564,6 +572,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         session = self._session
         self._update_running = self._actions.update_running()
         network = self._actions.network_state()
+        self._join = self._actions.join_outcome()
         if network != self._network:
             self._network = network
             self._wlan_page = wlan_page(network, local_name())
@@ -712,9 +721,14 @@ class Player:  # pylint: disable=too-many-instance-attributes
     def _action_line(self, session: int) -> str:
         """The outcome of this session's last action; zm update's state
         instead once the update this session started wrote one, or when
-        the session has none (after the restart an update makes)."""
-        last, update = self._last_action, self._update
+        the session has none (after the restart an update makes). Without
+        one, the web interface's join of a new WLAN, if it is newer."""
+        last, update, join = self._last_action, self._update, self._join
         line = update_line(update, uptime_s())
+        if join is not None and (
+            not line or update is None or join.at > update.mtime
+        ):
+            line = join_line(join) or line
         if last is None or last[0] != session:
             return line
         _, outcome, since = last

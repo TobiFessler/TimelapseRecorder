@@ -29,7 +29,13 @@ from zeitmaschine.core.scenes.format import (
     SceneError,
     read_scene_meta,
 )
-from zeitmaschine.pi.network import NetworkMode, NetworkState
+from zeitmaschine.pi.network import (
+    JoinOutcome,
+    JoinReason,
+    JoinState,
+    NetworkMode,
+    NetworkState,
+)
 from zeitmaschine.pi.power import Throttled
 from zeitmaschine.player.frames import Decoder, Frame
 from zeitmaschine.player.view import ago_text
@@ -624,3 +630,19 @@ def clock_line(now: datetime, confirmed: bool) -> str:
 def gigabytes(size: int) -> str:
     """A byte count in German, as "1,5 GB"."""
     return f"{size / 1e9:.1f} GB".replace(".", ",")
+
+
+def join_line(join: JoinOutcome | None, now: float | None = None) -> str:
+    """The last join of a new WLAN from the web interface (E8) for the
+    "Letzte Aktion" line, in German; empty without one, or for one older
+    than UPDATE_SHOWN_S, as an update's."""
+    now = time.time() if now is None else now
+    if join is None or now - join.at > UPDATE_SHOWN_S:
+        return ""
+    name = f"WLAN „{join.ssid}“" if join.ssid else "WLAN"
+    if join.state is JoinState.JOINING:
+        return f"Wechsel ins {name} läuft …"
+    if join.state is JoinState.CONNECTED:
+        return f"{name} verbunden"
+    reason = (join.reason or JoinReason.FAILED).value
+    return f"{name}: {reason}, Hotspot wieder an"
