@@ -490,10 +490,12 @@ nichts auf; was Bilder braucht, steht in Teil B.
       zoomt Safari nicht hinein. Mit offener Tastatur bleiben das Feld
       „Beschreibung“ und die Knöpfe unten erreichbar (scrollen genügt),
       nichts liegt unter der Tastatur fest. Dasselbe auf Android: _offen_
-- [ ] Umsortieren per Finger: Szene am Griff rechts ziehen, loslassen. Die
+- [ ] Umsortieren per Finger: „Reihenfolge ändern“ antippen, aus den
+      Pfeilen werden Griffe. Szene am Griff rechts ziehen, loslassen. Die
       Liste bleibt so, das Display zeigt die neue Reihenfolge. Wischen
       außerhalb des Griffs scrollt die Liste und zieht nichts. Die
-      Live-Szene oben lässt sich nicht verschieben. iPhone: _offen_,
+      Live-Szene oben lässt sich nicht verschieben. „Fertig“: wieder
+      Pfeile, ein Tipp öffnet die Szene. iPhone: _offen_,
       Android: _offen_
 - [ ] Anleitung (System → Anleitung): Die Pins in der Tabelle stimmen mit
       den Tasten überein, die dieser Pi tatsächlich nutzt (`./zm install`,

@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Provider } from "react-redux";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
@@ -44,6 +45,13 @@ function renderPage(scenes: SceneSummary[] = SCENES, frameRotation = 0) {
   );
 }
 
+/** Turns the arrows into handles. */
+async function startSorting() {
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Reihenfolge ändern" }),
+  );
+}
+
 function card(title: string) {
   return screen.getByText(title).closest("li") as HTMLElement;
 }
@@ -73,8 +81,26 @@ describe("scenes page", () => {
     expect(within(list).queryByText("Bühne")).toBeNull();
   });
 
-  it("gives every scene a drag handle named after it, hidden ones too", async () => {
+  it("links every scene to its page, with no handle", async () => {
     renderPage();
+
+    await screen.findByText("Bühne");
+    for (const [id, title] of [
+      ["a", "A"],
+      ["b", "B"],
+      ["c", "C"],
+    ]) {
+      const link = within(card(title)).getByRole("link");
+      expect(link.getAttribute("href")).toBe(`/szenen/${id}`);
+    }
+    expect(screen.queryAllByRole("button", { name: /verschieben$/ })).toEqual(
+      [],
+    );
+  });
+
+  it("gives every scene a drag handle named after it, hidden ones too, while sorting", async () => {
+    renderPage();
+    await startSorting();
 
     await screen.findByText("Bühne");
     for (const title of ["A", "B", "C"]) {
@@ -87,6 +113,7 @@ describe("scenes page", () => {
 
   it("L1: the live scene has no handle", async () => {
     renderPage();
+    await startSorting();
 
     await screen.findByText("Bühne");
     expect(
@@ -97,12 +124,22 @@ describe("scenes page", () => {
     ).toHaveLength(3);
   });
 
-  it("keeps the handle out of the link to the scene", async () => {
+  it("opens no scene while sorting, and links again once done", async () => {
     renderPage();
+    await startSorting();
 
-    const link = (await screen.findByText("A")).closest("a")!;
-    expect(link.getAttribute("href")).toBe("/szenen/a");
-    expect(within(link).queryAllByRole("button")).toEqual([]);
+    expect(within(card("A")).queryByRole("link")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Fertig" }));
+    expect(within(card("A")).getByRole("link")).toBeTruthy();
+  });
+
+  it("offers no sorting for a single scene after the live one", async () => {
+    renderPage(SCENES.slice(0, 2));
+
+    await screen.findByText("A");
+    expect(
+      screen.queryByRole("button", { name: "Reihenfolge ändern" }),
+    ).toBeNull();
   });
 
   it("S11: marks a hidden scene and only that one", async () => {

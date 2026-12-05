@@ -333,9 +333,11 @@ The four pages (bar at the bottom):
   title, live since or „Pausiert“, pictures and interval; if the recorder
   is not recording right now, a red label says so. Tapping it leads to
   „Recorder“. If no recording is running, „Neue Aufnahme“ leads there.
-  Below are the other scenes in the order of the display. Drag them by the
-  handle on the right; the live scene always stays first and cannot be
-  moved. Hidden scenes are marked „ausgeblendet“. At the very end, shut
+  Below are the other scenes in the order of the display; tapping one
+  opens it, the arrow on the right says so. To reorder, tap „Reihenfolge
+  ändern“ above the list: the arrows turn into handles to drag them by,
+  and „Fertig“ makes them links again. The live scene always stays first
+  and cannot be moved. Hidden scenes are marked „ausgeblendet“. At the very end, shut
   until tapped and only while it holds scenes, the **Papierkorb** (trash)
   with how many scenes and how much space they take: each with
   „Wiederherstellen“ (restore) and „Endgültig löschen“ (delete for good),

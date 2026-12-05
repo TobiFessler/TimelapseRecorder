@@ -2,8 +2,8 @@ import type { DragEndEvent } from "@dnd-kit/react";
 import { DragDropProvider, useDragDropManager } from "@dnd-kit/react";
 import { isSortable, useSortable } from "@dnd-kit/react/sortable";
 import { cn } from "cn";
-import { GripVertical } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import { ArrowUpDown, Check, ChevronRight, GripVertical } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -63,16 +63,21 @@ function SceneList() {
 }
 
 /**
- * The scenes after the live slot in the order the display shows them,
- * reordered by dragging a card's handle. A drop sends the whole list, live
- * and hidden scenes included; the list shows the new order at once and the
- * event stream confirms it.
+ * The scenes after the live slot in the order the display shows them.
+ * Each card links to its scene, with an arrow as the recording card has;
+ * „Reihenfolge ändern“ turns the arrows into handles, and the cards are
+ * then reordered by dragging a handle, not opened. A drop sends the whole
+ * list, live and hidden scenes included; the list shows the new order at
+ * once and the event stream confirms it.
  */
 function SortableScenes({ scenes }: { scenes: SceneSummary[] }) {
   const { move, moving } = useMoveScene(scenes);
+  const [sorting, setSorting] = useState(false);
   // L1: the live scene is first and not sortable; the recording card shows
   // it, and the sortables count from the scene after it.
   const first = scenes[0].live ? 1 : 0;
+  // One scene alone has no order to change.
+  const sortable = scenes.length - first > 1;
 
   function drop({ canceled, operation: { source } }: DragEndEvent) {
     if (canceled || !isSortable(source)) return;
@@ -83,9 +88,23 @@ function SortableScenes({ scenes }: { scenes: SceneSummary[] }) {
   return (
     <DragDropProvider sensors={SENSORS} plugins={PLUGINS} onDragEnd={drop}>
       <CancelOnChange signature={listSignature(scenes)} />
+      {sortable && (
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant={sorting ? "default" : "ghost"}
+            size="sm"
+            aria-pressed={sorting}
+            onClick={() => setSorting(!sorting)}
+          >
+            {sorting ? <Check aria-hidden /> : <ArrowUpDown aria-hidden />}
+            {sorting ? "Fertig" : "Reihenfolge ändern"}
+          </Button>
+        </div>
+      )}
       <ul className="space-y-2">
         {scenes.map((scene, index) =>
-          scene.live ? null : (
+          scene.live ? null : sorting && sortable ? (
             <SortableScene
               key={scene.id}
               scene={scene}
@@ -93,6 +112,14 @@ function SortableScenes({ scenes }: { scenes: SceneSummary[] }) {
               first={first}
               disabled={moving}
             />
+          ) : (
+            // Not sortable while the cards are links: dnd-kit would make
+            // each item a button and drag the whole card.
+            <li key={scene.id}>
+              <Appear index={index - first + 1}>
+                <SceneCard scene={scene} handle={null} />
+              </Appear>
+            </li>
           ),
         )}
       </ul>
@@ -161,7 +188,13 @@ function SortableScene({
   );
 }
 
-/** A link to the scene's page; the drag handle sits beside it, not in it. */
+const CARD = "rounded-xl bg-card p-2 ring-1 ring-foreground/10";
+const ROW = "flex min-h-11 items-center gap-3";
+
+/**
+ * A link to the scene's page with an arrow, as the recording card is; while
+ * the order is changed, the card with the drag handle instead, no link.
+ */
 function SceneCard({
   scene,
   handle,
@@ -169,26 +202,44 @@ function SceneCard({
   scene: SceneSummary;
   handle: ReactNode;
 }) {
-  return (
-    <div className="flex items-center gap-2 rounded-xl bg-card p-2 ring-1 ring-foreground/10">
-      <Link
-        to={`/szenen/${encodeURIComponent(scene.id)}`}
-        className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        <Thumb scene={scene} />
-        <span className="min-w-0 space-y-1">
-          <span className="block truncate font-heading">{scene.title}</span>
-          <span className="block font-mono text-xs text-muted-foreground">
-            {sceneFacts(scene)}
-          </span>
-          {scene.hidden && (
-            <span className="flex gap-1">
-              <Badge variant="secondary">ausgeblendet</Badge>
-            </span>
-          )}
+  const body = (
+    <>
+      <Thumb scene={scene} />
+      <span className="min-w-0 flex-1 space-y-1">
+        <span className="block truncate font-heading">{scene.title}</span>
+        <span className="block font-mono text-xs text-muted-foreground">
+          {sceneFacts(scene)}
         </span>
-      </Link>
-      {handle}
-    </div>
+        {scene.hidden && (
+          <span className="flex gap-1">
+            <Badge variant="secondary">ausgeblendet</Badge>
+          </span>
+        )}
+      </span>
+    </>
+  );
+  if (handle) {
+    return (
+      <div className={cn(CARD, ROW)}>
+        {body}
+        {handle}
+      </div>
+    );
+  }
+  return (
+    <Link
+      to={`/szenen/${encodeURIComponent(scene.id)}`}
+      className={cn(
+        CARD,
+        ROW,
+        "outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+      )}
+    >
+      {body}
+      <ChevronRight
+        aria-hidden
+        className="size-5 shrink-0 text-muted-foreground"
+      />
+    </Link>
   );
 }
