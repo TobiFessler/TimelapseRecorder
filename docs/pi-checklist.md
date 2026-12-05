@@ -168,7 +168,7 @@ allem: [README](../README.md) und [operations.md](operations.md).
       Locale) läuft durch. Ergebnis: _offen_
 - [ ] Zweites `./zm install` behält Passwort und Modus
       (`md5sum /etc/zeitmaschine/wlan-password` vorher und nachher).
-- [ ] Hotspot an (Servicemodus „Hotspot einschalten“ → „Ja“): Das WLAN
+- [ ] Hotspot an (Servicemodus „Zum Hotspot wechseln“ → „Ja“): Das WLAN
       „Zeitmaschine“ erscheint auf dem Handy; die Aktion meldet
       „erledigt“ ohne Passwortabfrage. Dauer bis dahin: _offen_
 - [ ] Die Wiedergabe läuft beim Umschalten in beide Richtungen ohne
@@ -212,7 +212,7 @@ allem: [README](../README.md) und [operations.md](operations.md).
       einer Zeile ab und nennt raspi-config und `nmcli radio wifi on`;
       nichts geändert. Danach `sudo nmcli radio wifi on`.
 - [ ] Hotspot an mit WLAN aus (`sudo nmcli radio wifi off`, oder ohne
-      WLAN-Land): „Hotspot einschalten“ → „fehlgeschlagen“; `./zm logs -n 30`
+      WLAN-Land): „Zum Hotspot wechseln“ → „fehlgeschlagen“; `./zm logs -n 30`
       sagt warum; `./zm wlan status` zeigt `client at boot`. Nach
       `sudo nmcli radio wifi on` ist der Pi wieder im Heim-WLAN, und nach
       einem Neustart gleich im Heim-WLAN, ohne Hotspot-Versuch
@@ -262,7 +262,7 @@ allem: [README](../README.md) und [operations.md](operations.md).
       richtig): Neustart → Heim-WLAN von selbst, kein Hotspot, keine Datei
       `/run/zeitmaschine/wlan-auto`, `./zm wlan status` wie vorher
       `client now (…), client at boot`.
-- [ ] Im automatischen Hotspot „Hotspot ausschalten“ (oder `./zm wlan
+- [ ] Im automatischen Hotspot „Zum bekannten WLAN wechseln“ (oder `./zm wlan
       client`): Heim-WLAN, falls in Reichweite; `/run/zeitmaschine/wlan-auto`
       ist weg. `./zm wlan hotspot` stattdessen: `hotspot now (…), hotspot
       at boot` ohne „automatic“.

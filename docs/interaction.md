@@ -321,12 +321,14 @@ einem Neustart die Uhrzeit nicht.
   ohne Unterspannung gerade gedrosselt (meist Hitze), steht dort eine
   gewöhnliche Zeile „Jetzt gedrosselt“; Drosselung oder Hitze, die nur seit
   dem Start einmal war, zeigt der Servicemodus nicht. Darunter ein Menü: Kamera ausrichten
-  · WLAN & Weboberfläche · Hotspot einschalten · Hotspot-WLAN-Passwort neu · Tastentest
+  · WLAN & Weboberfläche · Zum Hotspot wechseln · Hotspot-WLAN-Passwort neu · Tastentest
   · Neue Live-Szene · Update · Pi neu starten · Herunterfahren · Desktop. Läuft der Hotspot,
-  heißt der Eintrag „Hotspot ausschalten“, sonst (auch wenn der WLAN-Modus
-  unbekannt ist) „Hotspot einschalten“: Er sagt, was „Ja“ tut. ◀◀/▶▶ wählen,
-  Play öffnet, |◀ oder ▶| schließt den Servicemodus. Aktionen (Hotspot
-  einschalten/ausschalten, Hotspot-WLAN-Passwort neu, Neue Live-Szene, Update, Pi neu
+  heißt der Eintrag „Zum bekannten WLAN wechseln“, sonst (auch wenn der
+  WLAN-Modus unbekannt ist) „Zum Hotspot wechseln“: Er sagt, was „Ja“ tut,
+  und „wechseln“, weil das eine das andere ersetzt. Der Dialog erklärt es
+  ausführlicher: was getrennt wird und was danach gilt. ◀◀/▶▶ wählen,
+  Play öffnet, |◀ oder ▶| schließt den Servicemodus. Aktionen (Zum Hotspot
+  wechseln/Zum bekannten WLAN wechseln, Hotspot-WLAN-Passwort neu, Neue Live-Szene, Update, Pi neu
   starten, Herunterfahren, Desktop) öffnen einen Bestätigungsdialog, z. B. „Wirklich
   herunterfahren?“, mit „Abbrechen“ und „Ja“; „Abbrechen“ ist vorausgewählt,
   ◀◀/▶▶ wechseln, Play bestätigt, |◀ oder ▶| bricht ab. Ansichten schließt
@@ -390,7 +392,7 @@ einem Neustart die Uhrzeit nicht.
   nichts in Fenster. Es gibt keinen automatischen Rücksprung.
 - **E8** WLAN. Zwei Modi: Hotspot (eigenes WLAN „Zeitmaschine“) oder Client
   (sucht wie gewohnt bekannte Netze). Gewechselt wird nur von Hand über
-  „Hotspot einschalten“/„Hotspot ausschalten“; nach einem Neustart gilt der
+  „Zum Hotspot wechseln“/„Zum bekannten WLAN wechseln“; nach einem Neustart gilt der
   zuletzt gewählte Modus. Das
   Hotspot-Passwort wird bei der Installation zufällig erzeugt und bleibt
   gleich; nur „Hotspot-WLAN-Passwort neu“ ändert es. Sichtbar ist es nur im

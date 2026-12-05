@@ -673,7 +673,7 @@ def test_e6_e8_a_blocking_network_action_leaves_the_heartbeat_beating(
     ("entry", "keyword", "name", "event"),
     [
         pytest.param(
-            HOTSPOT, "set_hotspot", "Hotspot einschalten", "HOTSPOT_ON"
+            HOTSPOT, "set_hotspot", "Zum Hotspot wechseln", "HOTSPOT_ON"
         ),
         pytest.param(
             PASSWORD,
@@ -715,7 +715,7 @@ def test_e6_the_last_action_is_gone_when_the_service_mode_opens_again(
     player = make_player(source)
     service_lines(
         player,
-        lambda lines: "Letzte Aktion: Hotspot einschalten erledigt" in lines,
+        lambda lines: "Letzte Aktion: Zum Hotspot wechseln erledigt" in lines,
     )
 
     source.script |= hold(Button.PREV, source.polls, 1)  # closes (E6)
@@ -855,7 +855,7 @@ def test_another_action_of_this_session_comes_before_the_update(
     service_lines(
         player,
         lambda lines: last_action(lines)
-        == "Letzte Aktion: Hotspot einschalten erledigt",
+        == "Letzte Aktion: Zum Hotspot wechseln erledigt",
     )
 
 
@@ -1029,9 +1029,11 @@ def test_e8_an_action_confirmed_again_while_it_runs_is_not_queued_again(
 @pytest.mark.parametrize(
     ("mode", "label", "call"),
     [
-        pytest.param(NetworkMode.CLIENT, "Hotspot einschalten", "hotspot on"),
-        pytest.param(NetworkMode.HOTSPOT, "Hotspot ausschalten", "hotspot off"),
-        pytest.param(NetworkMode.UNKNOWN, "Hotspot einschalten", "hotspot on"),
+        pytest.param(NetworkMode.CLIENT, "Zum Hotspot wechseln", "hotspot on"),
+        pytest.param(
+            NetworkMode.HOTSPOT, "Zum bekannten WLAN wechseln", "hotspot off"
+        ),
+        pytest.param(NetworkMode.UNKNOWN, "Zum Hotspot wechseln", "hotspot on"),
     ],
 )
 @pytest.mark.usefixtures("fast_upkeep")

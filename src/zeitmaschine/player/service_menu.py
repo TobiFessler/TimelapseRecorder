@@ -1,8 +1,10 @@
 """The service mode's menu and texts (E6, E8): data only, no logic.
 
 The director walks this menu; the app names an action's outcome by its
-entry's label. The hotspot entry says what Ja does: on or off, as the WLAN
-is now.
+entry's label. The hotspot entry says what Ja does: to the hotspot or to a
+known WLAN, as the WLAN is now. It says "wechseln", not "einschalten": the
+one replaces the other. The menu label must fit a row on a portrait
+screen; the question says the rest.
 """
 
 import enum
@@ -43,14 +45,23 @@ class Entry:
 
 
 HOTSPOT_ON = Entry(
-    "Hotspot einschalten",
+    "Zum Hotspot wechseln",
     action=ServiceAction.HOTSPOT_ON,
-    question="Wirklich Hotspot einschalten?",
+    question=(
+        "Wirklich zum Hotspot wechseln?\n"
+        "Die Verbindung zum WLAN wird getrennt, die Zeitmaschine macht ihr "
+        "eigenes WLAN auf. Das bleibt auch nach einem Neustart so."
+    ),
 )
 HOTSPOT_OFF = Entry(
-    "Hotspot ausschalten",
+    "Zum bekannten WLAN wechseln",
     action=ServiceAction.HOTSPOT_OFF,
-    question="Wirklich Hotspot ausschalten?",
+    question=(
+        "Wirklich zum bekannten WLAN wechseln?\n"
+        "Der Hotspot geht aus, verbundene Handys verlieren die Verbindung. "
+        "Die Zeitmaschine verbindet sich mit einem bekannten WLAN in "
+        "Reichweite."
+    ),
 )
 # The texts of the service mode (E6, E8), the menu in the spec's order;
 # HOTSPOT_ON stands for the hotspot entry, see menu().

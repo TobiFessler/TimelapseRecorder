@@ -37,7 +37,12 @@ from zeitmaschine.player.director import (
     UPDATE_SERVICE_TIMEOUT,
     Director,
 )
-from zeitmaschine.player.service_menu import KEY_TEST_IDLE, ServiceAction
+from zeitmaschine.player.service_menu import (
+    HOTSPOT_OFF,
+    HOTSPOT_ON,
+    KEY_TEST_IDLE,
+    ServiceAction,
+)
 from zeitmaschine.player.transport import Direction
 from zeitmaschine.player.view import (
     Edge,
@@ -87,7 +92,7 @@ SHORT = 2 * FPS
 MENU = (
     "Kamera ausrichten",
     "WLAN & Weboberfläche",
-    "Hotspot einschalten",
+    "Zum Hotspot wechseln",
     "Hotspot-WLAN-Passwort neu",
     "Tastentest",
     "Neue Live-Szene",
@@ -98,8 +103,8 @@ MENU = (
 )
 # The entries that ask first: their question and what Ja requests.
 ACTION_ENTRIES = {
-    "Hotspot einschalten": (
-        "Wirklich Hotspot einschalten?",
+    "Zum Hotspot wechseln": (
+        HOTSPOT_ON.question,
         ServiceAction.HOTSPOT_ON,
     ),
     "Hotspot-WLAN-Passwort neu": (
@@ -1213,28 +1218,28 @@ def test_e8_with_the_hotspot_on_the_entry_turns_it_off():
     director, _ = make(scene("a"))
     director.set_hotspot_on(True)
     start = open_service(director, 10.0)
-    t = taps(director, start, *select("Hotspot einschalten"), PLAY)
+    t = taps(director, start, *select("Zum Hotspot wechseln"), PLAY)
 
     service = director.view(t).service
     t = taps(director, t, FORWARD, PLAY)
 
-    assert service.entries[MENU.index("Hotspot einschalten")] == (
-        "Hotspot ausschalten"
+    assert service.entries[MENU.index("Zum Hotspot wechseln")] == (
+        "Zum bekannten WLAN wechseln"
     )
-    assert service.dialog.question == "Wirklich Hotspot ausschalten?"
+    assert service.dialog.question == HOTSPOT_OFF.question
     assert director.take_actions() == [ServiceAction.HOTSPOT_OFF]
 
 
 def test_e8_ja_does_what_the_dialog_asked_though_the_wlan_changed_since():
     director, _ = make(scene("a"))
     start = open_service(director, 10.0)
-    t = taps(director, start, *select("Hotspot einschalten"), PLAY)
+    t = taps(director, start, *select("Zum Hotspot wechseln"), PLAY)
     director.set_hotspot_on(True)  # e.g. switched by zm wlan meanwhile
 
     question = director.view(t).service.dialog.question
     taps(director, t, FORWARD, PLAY)
 
-    assert question == "Wirklich Hotspot einschalten?"
+    assert question == HOTSPOT_ON.question
     assert director.take_actions() == [ServiceAction.HOTSPOT_ON]
 
 

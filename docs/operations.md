@@ -139,7 +139,7 @@ The web interface has no protection of its own: in client mode, anyone on
 the same Wi-Fi can control the Zeitmaschine; on the hotspot, anyone with
 the hotspot password.
 
-Switching happens by hand, in the service mode with „Hotspot einschalten“ or „Hotspot ausschalten“
+Switching happens by hand, in the service mode with „Zum Hotspot wechseln“ or „Zum bekannten WLAN wechseln“
 or over SSH, with one exception at boot (below):
 
 ```bash
@@ -183,7 +183,7 @@ WLAN gefunden)“ or „Hotspot (automatisch, WLAN nicht erreichbar)“, and
 wlan:    hotspot now (Zeitmaschine, 10.42.0.1; automatic: no known Wi-Fi found), client at boot
 ```
 
-A switch by hand („Hotspot einschalten“ or „Hotspot ausschalten“, `./zm wlan hotspot|client`) ends the
+A switch by hand („Zum Hotspot wechseln“ or „Zum bekannten WLAN wechseln“, `./zm wlan hotspot|client`) ends the
 „automatisch“; `./zm wlan hotspot` then also makes the hotspot the mode
 at boot. A Pi stored in hotspot mode is left alone.
 
