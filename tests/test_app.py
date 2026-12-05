@@ -412,7 +412,26 @@ def test_e6_no_power_line_off_a_pi(make_player):
     lines = service_lines(player)
 
     assert lines[0].startswith("Szenen:")
-    assert not any(line.startswith(("Strom:", "Gedrosselt")) for line in lines)
+    assert not any(line.startswith(("Strom:", "Jetzt")) for line in lines)
+
+
+def test_e6_heat_alone_is_a_plain_line_after_the_count_and_no_warning(
+    make_player, caplog
+):
+    player = make_player(
+        ScriptedSource(open_service_script()), throttled=lambda: 0x80008
+    )
+
+    with caplog.at_level(logging.WARNING, logger=app.__name__):
+        lines = service_lines(
+            player,
+            lambda lines: has_status(lines)
+            and len(lines) > 1
+            and lines[1] == "Jetzt gedrosselt",
+        )
+
+    assert lines[0].startswith("Szenen:")
+    assert not [r for r in caplog.records if "power" in r.message]
 
 
 def _escape(source, player):

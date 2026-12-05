@@ -863,14 +863,16 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         """At most room status parts: whole lines are dropped in the order
         of STATUS_DROPS, so the camera lines stay longest; a line it does
         not name only if all those are gone. The power line stays even
-        beyond room: it is first, and STATUS_DROPS does not name it."""
+        beyond room: it is first, and STATUS_DROPS does not name it. On a
+        screen of 640×360 or smaller it may push the WLAN view's QR codes
+        below _QR_MIN_MODULE_PX per module; under-voltage matters more."""
         room = max(room, self._power_parts(lines, wrapped))
         return self._kept_status(lines, wrapped, room)[:room]
 
     @staticmethod
     def _power_parts(lines: tuple[str, ...], wrapped: list[list[str]]) -> int:
-        """How many parts the power line has, 0 without one; it is always
-        the first line (E6)."""
+        """How many parts the power line of an under-voltage has, 0
+        without one; it is always the first line (E6)."""
         if lines and lines[0].startswith(POWER_STATUS):
             return len(wrapped[0])
         return 0

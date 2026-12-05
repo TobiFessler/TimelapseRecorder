@@ -201,9 +201,9 @@ class Player:  # pylint: disable=too-many-instance-attributes
         self._session = 0
         # Swapped whole by the background thread, read by the render loop.
         self._status_lines: tuple[int, tuple[str, ...]] = (0, ())
-        # The status's power line (None for none) and the since-boot bits
-        # last logged; background thread only.
-        self._power: tuple[str | None, int] = (None, 0)
+        # The status's power line (None for none) and whether its
+        # under-voltage was logged; background thread only.
+        self._power: tuple[str | None, bool] = (None, False)
         self._aim_picture: AimPicture | None = None
         self._wlan_page: WlanPage | None = None
         # Aim requests the background thread runs; _wake hurries it.
@@ -493,15 +493,16 @@ class Player:  # pylint: disable=too-many-instance-attributes
 
     def _read_power(self) -> None:
         """The power line from the firmware's bits; a warning in the log
-        when the since-boot bits first show or change, which they do at
-        most four times a boot, not at every read."""
+        when under-voltage first shows, which the firmware then keeps set
+        until the next boot: once, not at every read. Heat alone is no
+        warning (power_line)."""
         bits = self._actions.throttled()
-        line = power_line(None if bits is None else Throttled.of(bits))
+        flags = None if bits is None else Throttled.of(bits)
+        line = power_line(flags)
         logged = self._power[1]
-        since_boot = 0 if bits is None else bits >> 16
-        if since_boot and since_boot != logged:
+        if flags is not None and flags.under_voltage_occurred and not logged:
             logger.warning("power: %s (get_throttled=%#x)", line, bits)
-            logged = since_boot
+            logged = True
         self._power = (line, logged)
 
     def _run_jobs(self) -> None:

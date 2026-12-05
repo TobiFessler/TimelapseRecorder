@@ -1037,3 +1037,49 @@ def test_e6_without_a_power_line_no_status_is_amber(make_renderer, coloured):
     make_renderer().draw(view, None, None)
 
     assert coloured and all(colour == OFF_WHITE for _, colour in coloured)
+
+
+POWER_SINCE_BOOT = "Strom: Unterspannung seit dem Start, jetzt gedrosselt"
+
+
+@pytest.mark.parametrize(
+    "size", [(1080, 1920), (540, 960), (480, 800)], ids=str
+)
+@pytest.mark.parametrize("page", [None, ServicePage.WLAN], ids=["menu", "wlan"])
+def test_e6_a_power_line_on_two_lines_is_amber_on_both(
+    make_renderer, coloured, size, page
+):
+    view = View(
+        service=ServiceView(
+            lines=(POWER_SINCE_BOOT, *MAX_STATUS), entries=MENU, page=page
+        )
+    )
+
+    make_renderer(size=size).draw(view, None, None, wlan=LONGEST_PAGE)
+
+    first, second, *rest = coloured
+    assert first[1] == second[1] == AMBER
+    assert f"{first[0]} {second[0]}" == POWER_SINCE_BOOT
+    assert all(colour == OFF_WHITE for _, colour in rest)
+
+
+def test_e6_throttling_by_heat_is_a_plain_line(make_renderer, coloured):
+    view = View(service=ServiceView(lines=("Jetzt gedrosselt", *MAX_STATUS)))
+
+    make_renderer().draw(view, None, None)
+
+    assert ("Jetzt gedrosselt", OFF_WHITE) in coloured
+    assert all(colour == OFF_WHITE for _, colour in coloured)
+
+
+def test_e6_throttling_by_heat_is_dropped_for_room_like_other_status(
+    make_renderer, choices, coloured
+):
+    lines = (MAX_STATUS[0], "Jetzt gedrosselt", *MAX_STATUS[1:] * 2)
+
+    draw_menu(make_renderer(size=(320, 240)), choices, lines, 0)
+
+    # Like the other status lines, long before the camera lines.
+    shown = [text for text, _ in coloured]
+    assert not any(text.startswith(("Jetzt", "Frei:")) for text in shown)
+    assert any(text.startswith("Letzte Aufnahme:") for text in shown)
