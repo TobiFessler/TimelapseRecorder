@@ -493,6 +493,22 @@ def test_install_enables_the_web_unit_once(new_pi):
     assert WEB in new_pi.state["enabled"]
 
 
+def test_install_syncs_what_it_wrote_before_the_reboot(new_pi):
+    """An undervolted Pi 3 cut off right after zm install kept the new
+    unit and helper as empty files; a second run writes nothing, so it
+    does not sync."""
+    first_run = new_pi.zm("install")
+
+    run = new_pi.zm("install")
+
+    assert first_run.code == run.code == 0, run.err
+    sync = ["sudo", "sync"]
+    assert first_run.calls.index(sync) < first(
+        first_run.calls, "sudo", "systemctl", "daemon-reload"
+    )
+    assert sync not in run.calls
+
+
 def test_install_installs_and_enables_avahi_for_the_local_name(new_pi):
     run = new_pi.zm("install")
 

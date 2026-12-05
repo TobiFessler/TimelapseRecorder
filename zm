@@ -583,6 +583,12 @@ install_system_files() {
     # The hotspot password (once), profile and DNS drop-in; the WLAN mode
     # stays as it is.
     run_root "$WLAN_HELPER" setup
+    if ((WROTE)); then
+        # On the card before anything else: a power cut soon after (an
+        # undervolted Pi, the advised reboot as a pull of the plug) left
+        # new files empty, and an empty unit counts as masked.
+        run_root sync
+    fi
     if ((NO_SYSTEMD)); then
         return 0
     fi
