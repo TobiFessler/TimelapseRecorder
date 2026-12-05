@@ -393,7 +393,13 @@ einem Neustart die Uhrzeit nicht.
 - **E8** WLAN. Zwei Modi: Hotspot (eigenes WLAN „Zeitmaschine“) oder Client
   (sucht wie gewohnt bekannte Netze). Gewechselt wird nur von Hand über
   „Zum Hotspot wechseln“/„Zum bekannten WLAN wechseln“; nach einem Neustart gilt der
-  zuletzt gewählte Modus. Das
+  zuletzt gewählte Modus. Ein neues WLAN verbindet das Webinterface
+  („WLAN wechseln“ auf der System-Seite): Name und Passwort tippt das
+  Handy, der Dialog sagt vorher, wie es weitergeht. Der Hotspot geht dafür
+  aus; klappt die Verbindung nicht binnen 45 s (falsches Passwort, WLAN
+  nicht da), ist er nach etwa einer Minute wieder an, und Webinterface und
+  „Letzte Aktion“ im Servicemodus sagen warum. Klappt sie, bleibt der Pi im
+  Client-Modus, auch nach einem Neustart. Das
   Hotspot-Passwort wird bei der Installation zufällig erzeugt und bleibt
   gleich; nur „Hotspot-WLAN-Passwort neu“ ändert es. Sichtbar ist es nur im
   Servicemodus, als Text und als QR-Code. Die Ansicht „WLAN &

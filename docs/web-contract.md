@@ -129,8 +129,26 @@ note has it).
 ## Network mode
 
 Hotspot/client switching, the hotspot password and the DNS wildcard belong
-to zm/5-service (`zm wlan …`, service menu). The web interface shows
-nothing of it unless agreed later.
+to zm/5-service (`zm wlan …`, service menu). The web interface shows the
+mode (`GET /api/system`, `wlan`) and joins a new WLAN (E8):
+
+- `GET /api/system/wlan/networks`: NetworkManager's last scan, strongest
+  first, each name once (`ssid`, `signal` in percent or `null`,
+  `secure`). No new scan: while the hotspot runs the list is often empty
+  or old, so the page always lets the name be typed.
+- `POST /api/system/wlan/join` with `{"ssid", "password"}`: name 1–32
+  bytes without control characters, password empty (open network) or
+  8–63 printable ASCII characters; else 422 at the field. 202 once
+  `zeitmaschine-wlan-join.service` has taken the request, a few seconds
+  before the hotspot goes down; 409 while a join runs; 503 if the unit
+  does not take it (the WLAN stays as it is). The password goes to root
+  in a mode-600 file of the web service's own runtime folder, never onto
+  a command line, into a log or back in an answer.
+- `GET /api/system`, `wlan.join`: the last join this boot, or `null`:
+  `ssid`, `state` (`joining`, `connected`, `failed`) and for `failed` the
+  `reason` (`wrong_password`, `not_found`, `timeout`, `invalid`,
+  `failed`). A failed join brings the hotspot back, so a phone that joins
+  it again reads why.
 
 ## Worktrees
 

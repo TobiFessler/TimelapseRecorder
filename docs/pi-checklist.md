@@ -277,6 +277,48 @@ allem: [README](../README.md) und [operations.md](operations.md).
 - [ ] `time nmcli -t -f GENERAL.CON-UUID,IP4.ADDRESS device show wlan0`
       auf dem Pi 3 (der Player bricht nach 2 s ab). Ergebnis: _offen_
 
+### Neues WLAN über das Webinterface (E8)
+
+Erst nach `./zm install` (neue Unit `zeitmaschine-wlan-join`, polkit-Regel,
+`RuntimeDirectory` des Webdiensts). Ein Test-WLAN, das der Pi noch nicht
+kennt, z. B. der persönliche Hotspot eines zweiten Handys.
+
+- [ ] Scan im Hotspot: Pi im Hotspot-Modus,
+      `nmcli -t -f SIGNAL,SECURITY,SSID device wifi list --rescan no` als
+      `xstage`. Leer, alt oder aktuell? Ergebnis: _offen_. Die Liste auf
+      der System-Seite zeigt dasselbe; der Name lässt sich immer tippen.
+- [ ] Falsches Passwort: Handy im Hotspot, System-Seite „WLAN wechseln“,
+      Test-WLAN mit falschem Passwort → Dialog → „Jetzt wechseln“. Die
+      Seite zeigt „Wechsel … gestartet“, dann ist der Hotspot weg und nach
+      etwa einer Minute wieder da (Dauer: _offen_). Handy wieder in den
+      Hotspot: Die Seite sagt „… hat nicht geklappt. Das Passwort stimmt
+      wohl nicht. Der Hotspot ist wieder an.“, der Servicemodus „Letzte
+      Aktion: WLAN „…“: Passwort falsch, Hotspot wieder an“.
+      `cat /run/zeitmaschine/wlan-join` zeigt `failed`,
+      `wrong-password`; `sudo ls /etc/NetworkManager/system-connections/`
+      zeigt kein `zeitmaschine-join-*`; `./zm wlan status`
+      `hotspot now (…), hotspot at boot`. Welchen Grund nennt nmcli
+      wirklich (`./zm logs -n 30`, Zeile `nmcli: …`)? Ergebnis: _offen_
+- [ ] WLAN nicht da: ein erfundener Name → derselbe Ablauf, Grund „Das
+      WLAN war nicht zu finden.“ (oder „In 45 Sekunden …“). Ergebnis:
+      _offen_
+- [ ] Richtiges Passwort: Der Pi ist im Test-WLAN, das Handy dort öffnet
+      `http://<Rechnername>.local/`; die System-Seite zeigt „Im WLAN „…“
+      verbunden.“, `./zm wlan status` `client now (<Test-WLAN>, …), client
+      at boot`. Dauer vom Tippen bis verbunden: _offen_
+- [ ] Neustart danach: wieder im Test-WLAN, kein Hotspot.
+- [ ] Dasselbe WLAN noch einmal (neues Passwort am Handy-Hotspot): danach
+      gibt es genau ein `zeitmaschine-join-*`-Profil dafür.
+- [ ] Name und Passwort mit Leerzeichen am Rand, Umlaut im Namen und
+      Backslash im Passwort (am zweiten Handy so einstellen): verbindet.
+- [ ] Das Passwort steht nirgends: `sudo journalctl -b | grep -c
+      '<Passwort>'` gibt `0`; `ls -l /run/zeitmaschine-web/` ist leer
+      oder nur `xstage` lesbar; `/run/zeitmaschine/wlan-join` nennt es
+      nicht.
+- [ ] polkit: als `xstage` ohne sudo startet `systemctl start
+      zeitmaschine-wlan-join.service` ohne Passwortabfrage (ohne Anfrage
+      endet es mit „no request from the web interface“, nichts ändert sich).
+
 ### Update und Rollback
 
 - [ ] `./zm update --dry-run` ändert nichts.
