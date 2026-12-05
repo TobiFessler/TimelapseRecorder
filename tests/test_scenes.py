@@ -15,12 +15,18 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from zeitmaschine.core.scenes import catalog as catalog_module
 from zeitmaschine.core.scenes import edit
 from zeitmaschine.core.scenes.catalog import (
     Catalog,
     FrameTime,
     Scene,
     load_scene,
+)
+from zeitmaschine.core.scenes.clock_file import (
+    CLOCK_FILE,
+    append_confirmed,
+    append_run,
 )
 from zeitmaschine.core.scenes.edit import (
     catalog_order,
@@ -727,6 +733,160 @@ def test_o6_without_a_start_a_day_is_24_h_since_the_start(
     make_scene(data_dir, "a", frames=[entry(0, elapsed, wall, True)])
 
     assert Catalog(data_dir).frame_time("a", 0).day == day
+
+
+# --- Back-filled times (L9) -------------------------------------------------
+
+# The wall time an unconfirmed clock wrote: wrong, never shown.
+RAW = datetime(2026, 1, 1, tzinfo=CET)
+
+
+def unconfirmed(index, elapsed):
+    """A frame taken on an unconfirmed clock."""
+    return entry(index, elapsed, RAW + timedelta(seconds=elapsed))
+
+
+@pytest.mark.usefixtures("berlin")
+def test_l9_a_confirmed_line_appended_later_fills_its_boot_on_refresh(
+    data_dir,
+):
+    start = datetime(2026, 7, 1, 22, 0, tzinfo=CEST)
+    scene_dir = make_scene(data_dir, "a", replace(META, start_wall=start))
+    add_frame(scene_dir, entry(0, 0.0, start, confirmed=True))
+    # A day without power: after the reboot elapsed_s went on from 0.0.
+    append_run(scene_dir, "b2", mono_s=50.0, index=1, elapsed_s=10.0)
+    add_frame(scene_dir, unconfirmed(1, 10.0))
+    add_frame(scene_dir, unconfirmed(2, 3610.0))
+    catalog = Catalog(data_dir)
+    assert catalog.frame_time("a", 1) == FrameTime(
+        1, 10.0, RAW + timedelta(seconds=10), False
+    )
+
+    confirmed = datetime(2026, 7, 3, 9, 0, 5, tzinfo=CEST)
+    append_confirmed(scene_dir, "b2", mono_s=3655.0, wall=confirmed)
+    catalog.refresh()
+
+    assert [catalog.frame_time("a", i) for i in (1, 2)] == [
+        FrameTime(
+            3, 34 * 3600.0, datetime(2026, 7, 3, 8, 0, tzinfo=CEST), True
+        ),
+        FrameTime(
+            3, 35 * 3600.0, datetime(2026, 7, 3, 9, 0, tzinfo=CEST), True
+        ),
+    ]
+
+
+def test_l9_frames_appended_to_a_confirmed_boot_are_filled_incrementally(
+    data_dir,
+):
+    scene_dir = make_scene(data_dir, "a")
+    append_run(scene_dir, "b1", mono_s=100.0, index=0, elapsed_s=0.0)
+    append_confirmed(scene_dir, "b1", mono_s=100.0, wall=START)
+    add_frame(scene_dir, unconfirmed(0, 0.0))
+    scene = load_scene(scene_dir)
+    generation = scene.generation
+
+    add_frame(scene_dir, unconfirmed(1, 10.0))
+
+    assert scene.reload_if_changed()
+    assert scene.frames == [timed(0), timed(1)]
+    assert scene.generation == generation
+
+
+def test_l9_a_clock_file_replaced_by_a_shorter_one_unfills_the_frames(
+    data_dir,
+):
+    scene_dir = make_scene(data_dir, "a")
+    append_run(scene_dir, "b1", mono_s=100.0, index=0, elapsed_s=0.0)
+    append_confirmed(scene_dir, "b1", mono_s=100.0, wall=START)
+    add_frame(scene_dir, unconfirmed(0, 0.0))
+    scene = load_scene(scene_dir)
+    assert scene.frames == [timed(0)]
+    generation = scene.generation
+
+    (scene_dir / CLOCK_FILE).unlink()
+    append_run(scene_dir, "b1", mono_s=100.0, index=0, elapsed_s=0.0)
+
+    assert scene.reload_if_changed()
+    assert scene.frames == [unconfirmed(0, 0.0)]
+    assert scene.generation == generation
+
+
+def test_l9_a_run_line_written_while_frames_csv_is_read_counts_next_refresh(
+    data_dir, monkeypatch
+):
+    scene_dir = make_scene(data_dir, "a")
+    append_run(scene_dir, "b1", mono_s=100.0, index=0, elapsed_s=0.0)
+    append_confirmed(scene_dir, "b1", mono_s=100.0, wall=START)
+    add_frame(scene_dir, unconfirmed(0, 0.0))
+    scene = load_scene(scene_dir)
+    stat = catalog_module.signature
+
+    def recorder_restarts_after_the_clock_stat(path):
+        sig = stat(path)
+        if path.name == CLOCK_FILE:
+            monkeypatch.setattr(catalog_module, "signature", stat)
+            # A reboot: boot b2 is not confirmed yet.
+            append_run(scene_dir, "b2", mono_s=30.0, index=1, elapsed_s=10.0)
+            add_frame(scene_dir, unconfirmed(1, 10.0))
+        return sig
+
+    monkeypatch.setattr(
+        catalog_module, "signature", recorder_restarts_after_the_clock_stat
+    )
+    scene.reload_if_changed()
+    # Filled from the run of boot b1, read without the run line of b2.
+    assert scene.frames[1].wall_confirmed
+
+    assert scene.reload_if_changed()
+    assert scene.frames == [timed(0), unconfirmed(1, 10.0)]
+
+
+@pytest.mark.usefixtures("berlin")
+def test_l8_frames_appended_after_a_filled_boot_keep_its_lag(data_dir):
+    start = datetime(2026, 7, 1, 22, 0, tzinfo=CEST)
+    scene_dir = make_scene(data_dir, "a", replace(META, start_wall=start))
+    add_frame(scene_dir, entry(0, 0.0, start, confirmed=True))
+    # A day without power; boot b2 is confirmed later, so it is filled.
+    append_run(scene_dir, "b2", mono_s=50.0, index=1, elapsed_s=10.0)
+    add_frame(scene_dir, unconfirmed(1, 10.0))
+    add_frame(scene_dir, unconfirmed(2, 3610.0))
+    confirmed = datetime(2026, 7, 3, 9, 0, 5, tzinfo=CEST)
+    append_confirmed(scene_dir, "b2", mono_s=3655.0, wall=confirmed)
+    catalog = Catalog(data_dir)
+    # Boot b3 is never confirmed; its frames are read incrementally.
+    append_run(scene_dir, "b3", mono_s=20.0, index=3, elapsed_s=3620.0)
+    add_frame(scene_dir, unconfirmed(3, 3620.0))
+    catalog.refresh()
+
+    # elapsed_s alone would put frame 3 on day 1.
+    assert [catalog.frame_time("a", i).day for i in (1, 2, 3)] == [3, 3, 3]
+    assert not catalog.frame_time("a", 3).wall_confirmed
+
+
+def test_s10_an_unreadable_clock_file_leaves_the_frames_as_written(
+    data_dir, caplog
+):
+    scene_dir = make_scene(data_dir, "a", frames=[unconfirmed(0, 0.0)])
+    (scene_dir / CLOCK_FILE).mkdir()
+
+    catalog = Catalog(data_dir)
+    catalog.refresh()
+
+    assert catalog.scene("a").frames == [unconfirmed(0, 0.0)]
+    assert caplog.text.count(f"{CLOCK_FILE} not read") == 1
+
+
+def test_s10_a_clock_file_that_cannot_be_statted_still_lists_the_scene(
+    data_dir,
+):
+    make_scene(data_dir, "a", frames=[timed(0)])
+    scene_dir = make_scene(data_dir, "b", frames=[timed(0, START + HOUR)])
+    # A symlink to itself: stat raises ELOOP, not FileNotFoundError.
+    os.symlink(CLOCK_FILE, scene_dir / CLOCK_FILE)
+
+    assert ids(Catalog(data_dir)) == ["a", "b"]
+    assert catalog_order(data_dir) == ["a", "b"]
 
 
 @pytest.mark.parametrize(
@@ -1437,6 +1597,10 @@ def test_catalog_order_is_the_catalogs_without_reading_every_frame(
     append_raw(first, b"kaputt\n")
     add_frame(first, timed(1, START - HOUR))
     make_scene(data_dir, "ohne-uhr", frames=[entry(0, 0.0)])
+    # Back-filled (L9): placed after "spaet", not by its raw wall time.
+    filled = make_scene(data_dir, "nachgetragen", frames=[unconfirmed(0, 0.0)])
+    append_run(filled, "b1", mono_s=100.0, index=0, elapsed_s=0.0)
+    append_confirmed(filled, "b1", mono_s=100.0, wall=late + HOUR)
     make_scene(data_dir, "leer")
     make_scene(data_dir, "halb", frames=[])
     append_raw(data_dir / SCENES_DIR / "halb", b"0,000000.jpg")

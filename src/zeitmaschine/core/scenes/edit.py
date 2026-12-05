@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from zeitmaschine.core.scenes.catalog import order_key, pick_live
+from zeitmaschine.core.scenes.clock_file import backfill, read_clock
 from zeitmaschine.core.scenes.format import (
     DEFAULT_INTERVAL_S,
     FRAMES_FILE,
@@ -24,6 +25,7 @@ from zeitmaschine.core.scenes.format import (
     SCENE_FILE,
     SCENES_DIR,
     VERSION_FILE,
+    FrameEntry,
     SceneError,
     SceneMeta,
     create_frames_file,
@@ -224,7 +226,7 @@ def _unlisted(
             continue
         try:
             meta = read_scene_meta(folder / SCENE_FILE)
-            first = first_frame(folder)
+            first = _first_shown(folder)
         except (SceneError, OSError):
             continue
         if first is not None:
@@ -233,12 +235,30 @@ def _unlisted(
     return sorted(keys, key=keys.__getitem__)
 
 
+def _first_shown(folder: Path) -> FrameEntry | None:
+    """The first frame as the catalog shows it, back-filled (L9).
+
+    Its wall can place the scene (L1), so an order from the raw line
+    would differ from the one shown. An unreadable clock.csv leaves it
+    raw, as the catalog does (S10).
+    """
+    first = first_frame(folder)
+    if first is None:
+        return None
+    try:
+        lines = read_clock(folder)
+    except OSError:
+        return first
+    return backfill([first], lines)[0]
+
+
 def catalog_order(data_dir: Path) -> list[str]:
     """The ids a new catalog lists, hidden ones included, in its order.
 
     Without building one: the order needs only each scene.toml and the
     first frame (L1: a scene without start_wall starts at it, one without
-    frames is not listed unless live), so frames.csv is read up to that.
+    frames is not listed unless live), so frames.csv is read up to that,
+    and clock.csv to back-fill it.
     Call it before taking the meta lock all the same.
     """
     try:
@@ -254,7 +274,7 @@ def catalog_order(data_dir: Path) -> list[str]:
         try:  # what the catalog skips (S10)
             meta = read_scene_meta(folder / SCENE_FILE)
             sig = signature(folder / FRAMES_FILE)
-            first = None if sig is None else first_frame(folder)
+            first = None if sig is None else _first_shown(folder)
         except (SceneError, OSError):
             continue
         mtime = 0.0 if sig is None else sig.mtime_ns / 1e9
