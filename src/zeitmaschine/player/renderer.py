@@ -28,6 +28,7 @@ from zeitmaschine.player.service import (
     KEY_TEST_EMPTY,
     KEY_TEST_TITLE,
     OPENING_HINT,
+    OPENING_HINT_HEAD,
     OPENING_TEXT,
     POWER_STATUS,
     STATUS_DROPS,
@@ -1217,22 +1218,26 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
 
     def _draw_opening(self, progress: float) -> None:
         """E6: a ring fills while the scene buttons are held on, with a
-        large hint below that it can be turned off for a festival. Ring,
-        text and hint stand centred as one block."""
+        large hint below, its headline in amber, that it can be turned off
+        for a festival. Ring, text and hint stand centred as one block."""
         width, height = self._logical
         margin = width * _MARGIN
         self._fill((0, 0, width, height), BLACK, _SCREEN_DIM)
         radius = width * _RING_RADIUS
         text = self._text_texture("time", OPENING_TEXT)
+        head = self._text_texture("hint", OPENING_HINT_HEAD, AMBER)
         hint = self._text_texture("hint", OPENING_HINT)
-        block = 2 * radius + 2 * margin + text.height + hint.height
+        block = (
+            2 * radius + 2 * margin + text.height + head.height + hint.height
+        )
         centre = (width / 2, (height - block) / 2 + radius)
         self._ring(centre, radius, 1.0, _RING_TRACK_ALPHA)
         self._ring(centre, radius, min(max(progress, 0.0), 1.0), 1.0)
         below = self._blit(
             text, 1.0, midtop=(width / 2, centre[1] + radius + margin)
         )
-        self._blit(hint, 1.0, midtop=(width / 2, below.bottom + margin))
+        below = self._blit(head, 1.0, midtop=(width / 2, below.bottom + margin))
+        self._blit(hint, 1.0, midtop=(width / 2, below.bottom))
 
     def _ring(
         self,

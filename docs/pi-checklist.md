@@ -106,7 +106,7 @@ allem: [README](../README.md) und [operations.md](operations.md).
 ### Servicemodus und Herunterfahren
 
 - [ ] Beim Halten erscheint sofort der Ring „Servicemodus – weiter halten“,
-      darunter groß der Hinweis „Für den Festivalbetrieb den Ring
+      darunter groß der Hinweis „Für den Festivalbetrieb (orange) den Ring
       ausschalten: Weboberfläche → System → Player“; wer vor 5 s loslässt,
       öffnet nichts.
 - [ ] Ring aus (System → Player, „Ring beim Öffnen des Service-Modus
