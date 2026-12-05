@@ -1844,6 +1844,28 @@ def test_e6_f1_again_after_closing_opens_the_menu_anew(at):
     assert director.view(t).service.selected == 0
 
 
+def test_e6_f1_during_the_hold_opens_at_once_and_ends_the_hold():
+    director, feed = gated(scene("a"))
+    feed(PREV, True, 10.0)
+    feed(NEXT, True, 10.0)
+    holding = director.view(11.5)
+    director.handle_key(KeyEvent(F1, 11.5))
+    opened = director.view(11.5)
+    director.handle_key(KeyEvent(DOWN, 12.0))
+    # The hold's own time passes: nothing opens anew.
+    later = director.view(10.0 + HALTEN + 1.0)
+    let_go = feed(PREV, False, 10.0 + HALTEN + 1.5)
+    let_go += feed(NEXT, False, 10.0 + HALTEN + 1.5)
+
+    view = director.view(10.0 + HALTEN + 2.0)
+
+    assert holding.service_holding and holding.service is None
+    assert opened.service is not None and not opened.service_holding
+    assert later.service.selected == 1
+    assert not let_go
+    assert view.service.selected == 1
+
+
 def test_e6_f1_ends_a_ride_held_as_the_service_mode_opens():
     director, feed = gated(scene("a"))
     feed(FORWARD, True, V + 5.0)
