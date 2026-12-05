@@ -311,12 +311,15 @@ einem Neustart die Uhrzeit nicht.
   halten“, wer vorher loslässt, sieht nichts weiter. Der Ring lässt sich in
   der Weboberfläche (System → Player) ausschalten, für Festivals, damit
   Besucher den Weg nicht entdecken: Dann zeigt das Halten nichts, bis nach
-  derselben Zeit das Menü öffnet. Standard: an. Oben steht immer eine
-  Statuszeile: Version, Szenenanzahl, freier Speicher, verlorene Frames,
-  Uhrzeit (bestätigt/unbestätigt), WLAN-Modus und Adresse, Kamera (Zeit seit
-  der letzten Aufnahme, letzter Fehler). Meldet die Firmware des Pi
+  derselben Zeit das Menü öffnet. Standard: an. Über dem Menü stehen
+  Statuszeilen, nur was beim Einrichten oder bei einem Fehler hilft:
+  Version (für das Update), freier Speicher, die Uhrzeit nur, solange sie
+  unbestätigt ist, WLAN-Modus und Adresse, Recorder, Zeit seit der letzten
+  Aufnahme, letzter Fehler und letzte Aktion. Szenen, Live-Szene und den
+  Speicher laut Recorder zeigt die Weboberfläche, die verlorenen Frames das
+  Log des Players (`./zm logs`). Meldet die Firmware des Pi
   Unterspannung, jetzt oder seit dem Start, steht davor, ganz oben und in
-  Bernstein, „Strom: Unterspannung jetzt!“ oder „Strom: Unterspannung seit
+  Bernstein, auch in den Ansichten, „Strom: Unterspannung jetzt!“ oder „Strom: Unterspannung seit
   dem Start“, mit „gedrosselt“, wenn der Pi gerade gedrosselt ist. Ist er
   ohne Unterspannung gerade gedrosselt (meist Hitze), steht dort eine
   gewöhnliche Zeile „Jetzt gedrosselt“; Drosselung oder Hitze, die nur seit
@@ -333,9 +336,11 @@ einem Neustart die Uhrzeit nicht.
   herunterfahren?“, mit „Abbrechen“ und „Ja“; „Abbrechen“ ist vorausgewählt,
   ◀◀/▶▶ wechseln, Play bestätigt, |◀ oder ▶| bricht ab. Ansichten schließt
   jede Taste (zurück ins Menü), außer im Tastentest: Kamera ausrichten zeigt
-  das Kamerabild im Vollbild, etwa einmal pro Sekunde neu; diese Bilder werden
-  nicht gespeichert, die normale Aufnahme läuft weiter. „WLAN & Weboberfläche“ zeigt Modus,
-  Netzname, Adresse und QR-Codes (E8). Tastentest zeigt jede gedrückte Taste
+  das Kamerabild im Vollbild, etwa einmal pro Sekunde neu; darüber stehen
+  nur die Zeilen des Recorders (Zustand, letzte Aufnahme, letzter Fehler).
+  Diese Bilder werden nicht gespeichert, die normale Aufnahme läuft weiter.
+  „WLAN & Weboberfläche“ zeigt Modus, Netzname, Adresse und QR-Codes, ohne
+  die Statuszeilen (E8). Tastentest zeigt jede gedrückte Taste
   mit Namen; die Ansicht schließt erst nach 5 s ohne Tastendruck. Neue
   Live-Szene startet sofort mit dem Titel „Live“ und Datum, wenn die Uhrzeit
   bestätigt ist, sonst „Live“ mit fortlaufender Nummer. Update („Wirklich auf
@@ -364,11 +369,9 @@ einem Neustart die Uhrzeit nicht.
   diese Taste, auch auf dem Pi: im Tastentest wie in der Wiedergabe. Esc
   wechselt weiterhin zum Desktop (E7).
   Das Menü geht den Statuszeilen vor: Passt es nicht ganz darunter, fallen
-  Statuszeilen in derselben Reihenfolge weg wie in der WLAN-Ansicht, bis es
-  passt, nur die Kamerazeilen, die letzte Aktion und die Zeile zur
-  Unterspannung nicht; diese bleibt auch über den QR-Codes und dem
-  Kamerabild, auf Bildschirmen von 640×360 und kleiner auch auf Kosten der
-  Mindestgröße der QR-Codes. Reicht das nicht
+  Statuszeilen weg, bis es passt: zuerst WLAN, dann freier Speicher,
+  Version, „Jetzt gedrosselt“ und Uhrzeit; die Zeilen des Recorders, die
+  letzte Aktion und die Zeile zur Unterspannung nicht. Reicht das nicht
   (kleiner Bildschirm), rollt das Menü mit der Auswahl, mit mindestens drei
   sichtbaren Zeilen, und ein Pfeil am Rand zeigt, dass darüber oder
   darunter Einträge verborgen sind.
@@ -378,8 +381,8 @@ einem Neustart die Uhrzeit nicht.
   Wählen · ▶/❚❚ Bestätigen · |◀ ▶| Abbrechen. In Kamera ausrichten und
   WLAN & Weboberfläche alle fünf Tasten: Zurück. Im Tastentest alle fünf:
   Anzeigen, dazu „5 s nichts drücken: zurück“. Menü, Dialog und Ansichten
-  enden über der Legende; die WLAN-Ansicht lässt dafür eher Statuszeilen weg, als die QR-Codes kleiner
-  als lesbar zu machen. Passt die Legende nicht in eine Zeile, bricht sie
+  enden über der Legende; die QR-Codes der WLAN-Ansicht nehmen den Platz
+  bis dahin. Passt die Legende nicht in eine Zeile, bricht sie
   zwischen den Teilen um; ist ein Teil allein zu breit, fällt sein Text
   weg, die Knöpfe bleiben.
 - **E7** Desktop für Wartung. Hin: Esc auf einer angeschlossenen Tastatur,
@@ -397,8 +400,11 @@ einem Neustart die Uhrzeit nicht.
   Hotspot-Passwort wird bei der Installation zufällig erzeugt und bleibt
   gleich; nur „Hotspot-WLAN-Passwort neu“ ändert es. Sichtbar ist es nur im
   Servicemodus, als Text und als QR-Code. Die Ansicht „WLAN &
-  Weboberfläche“ zeigt im Hotspot zwei QR-Codes (Verbinden; Adresse des
-  Webinterface), sonst nur die Adresse, sobald der Pi eine hat, auch wenn
+  Weboberfläche“ zeigt nur das WLAN: Modus, Netzname, im Hotspot das
+  Passwort, die Adresse mit der IP-Adresse darunter und die QR-Codes, so
+  groß der Platz erlaubt; darüber höchstens die Zeile zur Unterspannung
+  (E6). Im Hotspot sind es zwei QR-Codes (Verbinden; Adresse des
+  Webinterface), sonst nur der zur Adresse, sobald der Pi eine hat, auch wenn
   der Modus unbekannt ist (kein NetworkManager, wie auf dem Mac). Im Hotspot öffnet sich nach dem Verbinden das Webinterface
   von selbst (Captive Portal; das Webinterface hat eine eigene Spec). Ein
   WLAN-Wechsel unterbricht die Wiedergabe nie. Das Webinterface hat keinen
