@@ -138,6 +138,14 @@ class Machine:
 # --- Frames on disk ----------------------------------------------------------
 
 
+def _inode(folder: Path) -> int | None:
+    """The folder's inode, None if it cannot be read."""
+    try:
+        return folder.stat().st_ino
+    except OSError:
+        return None
+
+
 def write_frame(scene_dir: Path, index: int, jpeg: bytes, stamp: Stamp) -> None:
     """Store a frame so that a power cut at any point leaves it loadable.
 
@@ -255,6 +263,9 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         # Per scene: taken up anew whenever the live scene changes. "" is
         # no slug, so the first tick takes up the live scene or its lack.
         self._scene_id: str | None = ""
+        # The live folder's inode: a scene deleted in the web interface
+        # frees its slug, and a new scene may take it before the next tick.
+        self._scene_ino: int | None = None
         self._scene_dir: Path | None = None
         self._due = -math.inf
         self._index: int | None = None
@@ -578,8 +589,11 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
             )
         self._several_live = several
         scene = live[0] if live else None
-        if (scene[0].name if scene else None) != self._scene_id:
+        name = scene[0].name if scene else None
+        ino = _inode(scene[0]) if scene else None
+        if (name, ino) != (self._scene_id, self._scene_ino):
             self._take_up(scene)
+            self._scene_ino = ino
         return scene
 
     def _take_up(self, scene: tuple[Path, SceneMeta] | None) -> None:
