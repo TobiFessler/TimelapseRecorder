@@ -104,17 +104,23 @@ class LoaderStats:  # pylint: disable=too-many-instance-attributes
     lag_p99: float
 
 
-def jpeg_decoder(max_width: int, max_height: int) -> Decoder:
-    """Decode to RGB, shrinking frames larger than max_width x max_height.
+class JpegDecoder:  # pylint: disable=too-few-public-methods
+    """Decode to RGB, shrinking frames larger than size, (width, height).
 
     libjpeg-turbo scales by n/8 inside the DCT, which is faster than a full
-    decode. It picks the smallest size still covering max_width x
-    max_height, so a frame never ends up smaller than the display needs.
-    Sizes are in the frame's own orientation. Returns the pixels and the
-    scale, decoded pixels per recorded pixel.
+    decode. It picks the smallest size still covering size, so a frame
+    never ends up smaller than the display needs. size is in the frame's
+    own orientation; set it anew when the screen or frames turn, decodes
+    from then on use it. Returns the pixels and the scale, decoded pixels
+    per recorded pixel.
     """
 
-    def decode(data: bytes) -> tuple[np.ndarray, float]:
+    def __init__(self, max_width: int, max_height: int) -> None:
+        # One tuple, replaced whole: worker threads read it.
+        self.size = (max_width, max_height)
+
+    def __call__(self, data: bytes) -> tuple[np.ndarray, float]:
+        max_width, max_height = self.size
         recorded_width = simplejpeg.decode_jpeg_header(data)[1]
         pixels = simplejpeg.decode_jpeg(
             data, colorspace="RGB", min_width=max_width, min_height=max_height
@@ -123,7 +129,10 @@ def jpeg_decoder(max_width: int, max_height: int) -> Decoder:
         # above the n/8 it scaled by.
         return pixels, round(8 * pixels.shape[1] / recorded_width) / 8
 
-    return decode
+
+def jpeg_decoder(max_width: int, max_height: int) -> JpegDecoder:
+    """A JpegDecoder for frames covering max_width x max_height."""
+    return JpegDecoder(max_width, max_height)
 
 
 class FrameLoader:  # pylint: disable=too-many-instance-attributes
@@ -257,8 +266,16 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
         with self._cond:
             frame = self._at_or_before(scene_id, index)
             last = self._last
-            if frame is None and last is not None and last.scene_id == scene_id:
-                frame = last
+            if last is not None and last.scene_id == scene_id:
+                # Normally cached and pinned; after redecode() it is not,
+                # and an older frame decoded first must not step back.
+                sign = -1 if self._backward else 1
+                if frame is None or (
+                    0
+                    <= (index - last.index) * sign
+                    < (index - frame.index) * sign
+                ):
+                    frame = last
             if frame is None:
                 self._counts["misses"] += 1
                 return None
@@ -287,6 +304,18 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
             self._failed = {key for key in self._failed if key[0] != scene_id}
             if self._last is not None and self._last.scene_id == scene_id:
                 self._last = None
+
+    def redecode(self) -> None:
+        """Drop every frame and request, for frames decoded anew at
+        another size; the frame shown last stays until a new one
+        replaces it, so turning the screen shows no black picture."""
+        with self._cond:
+            self._cache.clear()
+            self._cache_bytes = 0
+            self._counts["dropped"] += len(self._pending)
+            self._pending = deque()
+            self._forgotten |= self._in_flight
+            self._failed = set()
 
     def stats(self) -> LoaderStats:
         """A snapshot of the counters and the cache."""

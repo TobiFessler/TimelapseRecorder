@@ -13,7 +13,7 @@ import math
 import textwrap
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -217,20 +217,26 @@ class DisplayConfig:
     mono_font: str = "IBMPlexMono-Regular.ttf"
 
 
+def _check_rotations(config: DisplayConfig) -> None:
+    if config.rotation % 90 or config.frame_rotation % 90:
+        raise ValueError("rotations must be multiples of 90 degrees")
+
+
+def _logical_size(config: DisplayConfig) -> tuple[int, int]:
+    """The picture's size before it is turned onto the panel."""
+    width, height = config.size
+    return (height, width) if config.rotation % 180 else (width, height)
+
+
 class Renderer:  # pylint: disable=too-many-instance-attributes
     """Owns the window; draw() then present() once per displayed frame."""
 
     def __init__(self, config: DisplayConfig) -> None:
-        if config.rotation % 90 or config.frame_rotation % 90:
-            raise ValueError("rotations must be multiples of 90 degrees")
+        _check_rotations(config)
         self._config = config
         width, height = config.size
-        self._logical = (
-            (height, width) if config.rotation % 180 else (width, height)
-        )
         pygame.display.init()
         pygame.font.init()
-        self._fonts = self._load_fonts()
         self._window = pygame.Window(
             TITLE, size=config.size, fullscreen=config.fullscreen
         )
@@ -238,12 +244,10 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             self._window, vsync=True, target_texture=True
         )
         self._renderer.draw_blend_mode = pygame.BLENDMODE_BLEND
-        self._canvas = video.Texture(
-            self._renderer,
-            self._logical,
-            target=True,
-            scale_quality=video.SCALEQUALITY_LINEAR,
-        )
+        # The picture before it is turned onto the screen.
+        self._logical = _logical_size(config)
+        self._fonts = self._load_fonts()
+        self._canvas = self._new_canvas()
         self._backdrop = self._gradient()
         self._edge_glow = self._glow()
         self._frame: Frame | None = None
@@ -278,6 +282,32 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             config.rotation,
             config.frame_rotation,
             config.fullscreen,
+        )
+
+    def turn(self, rotation: int, frame_rotation: int) -> None:
+        """Turn the picture onto the screen and the frames anew, from the
+        next draw on; as DisplayConfig, which keeps the rest."""
+        config = replace(
+            self._config, rotation=rotation, frame_rotation=frame_rotation
+        )
+        _check_rotations(config)
+        if config == self._config:
+            return
+        self._config = config
+        logical = _logical_size(config)
+        if logical != self._logical:
+            # Fonts are sized by the picture's height, wrapping by its
+            # width: everything laid out goes.
+            self._logical = logical
+            self._fonts = self._load_fonts()
+            self._canvas = self._new_canvas()
+            self._texts.clear()
+            self._title_lines = None
+            self._wrapped = ((), [])
+            self._legend_lines = ((), [])
+            self._wlan_wrapped = (None, [], [])
+        logger.info(
+            "turned: rotation %d, frame rotation %d", rotation, frame_rotation
         )
 
     def draw(
@@ -350,6 +380,15 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         # Textures before their renderer, the renderer before its window.
         del self._canvas, self._backdrop, self._edge_glow, self._renderer
         self._window.destroy()
+
+    def _new_canvas(self) -> video.Texture:
+        """The render target the picture is drawn into, then turned."""
+        return video.Texture(
+            self._renderer,
+            self._logical,
+            target=True,
+            scale_quality=video.SCALEQUALITY_LINEAR,
+        )
 
     def _load_fonts(self) -> dict[str, pygame.font.Font]:
         config = self._config
@@ -641,8 +680,8 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self._draw_legend(service.legend)
 
     def _status_parts(self, lines: tuple[str, ...]) -> list[list[str]]:
-        """Each status line wrapped; the width never changes, so the
-        lines alone decide."""
+        """Each status line wrapped; turn() forgets them when the width
+        changes, so otherwise the lines alone decide."""
         if self._wrapped[0] != lines:
             self._wrapped = (
                 lines,

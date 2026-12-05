@@ -165,13 +165,19 @@ def test_o1_picture_fills_the_screen_without_the_cut_parts(
         (270, "bottom left"),
     ],
 )
+@pytest.mark.parametrize("live", [False, True], ids=["at start", "live"])
 def test_o1_frame_rotation_turns_recorded_frames_into_the_picture(
-    make_renderer, frame_rotation, corner
+    make_renderer, frame_rotation, corner, live
 ):
     turned = frame_rotation % 180
     pixels = grey(0, HEIGHT, WIDTH) if turned else grey(0)
     pixels[:20, :20] = (255, 0, 0)
-    renderer = make_renderer(frame_rotation=frame_rotation)
+    if live:
+        renderer = make_renderer()
+        shot(renderer, View(scene_id="s"), make_frame(pixels))
+        renderer.turn(0, frame_rotation)
+    else:
+        renderer = make_renderer(frame_rotation=frame_rotation)
     red = is_red(shot(renderer, View(scene_id="s"), make_frame(pixels)))
     rows = slice(0, 30) if corner.startswith("top") else slice(-30, None)
     columns = slice(0, 30) if corner.endswith("left") else slice(-30, None)
@@ -219,11 +225,20 @@ def test_o5_overlay_darkens_the_bottom_band_only(make_renderer):
         (270, (HEIGHT, WIDTH), "right"),
     ],
 )
+@pytest.mark.parametrize("live", [False, True], ids=["at start", "live"])
 def test_o5_progress_bar_sits_on_the_physical_side_of_the_buttons(
-    make_renderer, rotation, size, side
+    make_renderer, rotation, size, side, live
 ):
-    renderer = make_renderer(size=size, rotation=rotation)
-    screen = shot(renderer, View(scene_id="s", overlay=overlay(progress=1.0)))
+    view = View(scene_id="s", overlay=overlay(progress=1.0))
+    if live:
+        # Laid out for the other way round first: fonts, texts and canvas
+        # must follow the turn.
+        renderer = make_renderer(size=size, rotation=(rotation + 90) % 360)
+        shot(renderer, view)
+        renderer.turn(rotation, 0)
+    else:
+        renderer = make_renderer(size=size, rotation=rotation)
+    screen = shot(renderer, view)
     brightness = screen.mean(axis=-1)
     # The bar is the only line lit across the whole screen.
     across = 0 if side in ("left", "right") else 1

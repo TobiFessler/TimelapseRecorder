@@ -37,6 +37,18 @@ that shows while |◀ and ▶| are held to open the service mode: turn it off
 at a festival, so visitors watching don't learn the way in; the menu
 still opens after the same 5 s.
 
+**Turning screen and camera picture:** a screen mounted upright or upside
+down is set under System → Player, „Bild auf dem Bildschirm drehen“; a
+camera mounted turned on the Recorder page, „Kamerabild drehen“ below the
+camera image. Four choices each, 0°, 90°, 180° and 270° clockwise; the
+camera's choices show the live picture so turned, so pick the one that
+stands upright. The player turns within a few seconds, without a
+restart. The pictures are saved as the camera delivers them; the player,
+the camera image and the scene pictures in the web interface turn them
+alike. „Auf Standard zurücksetzen“ keeps both. `[display] rotation` and
+`frame_rotation` in `config.toml` are only the defaults until the phone
+sets them.
+
 After changing `config.toml`:
 
 ```bash
@@ -290,7 +302,8 @@ The four pages (bar at the bottom):
 - **Recorder:** at the top, large, the camera image, refreshed about once
   a second, for aiming; like „Kamera ausrichten“ in the service mode. It
   also comes without a live scene and during a pause; none of it is saved.
-  Below, the running recording: live since or „Pausiert“, pictures,
+  Below it „Kamerabild drehen“ (see „Turning screen and camera picture“
+  above). Below, the running recording: live since or „Pausiert“, pictures,
   interval, last picture, the last error, „Pausieren“ or „Fortsetzen“ and
   „Beenden“. Then the settings of the live scene: title, description,
   interval and „In der Wiedergabe zeigen“, saved with one button; a new

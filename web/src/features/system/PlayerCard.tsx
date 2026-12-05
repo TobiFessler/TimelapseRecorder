@@ -27,6 +27,7 @@ import {
   type Visibility,
   useGetPlayerQuery,
 } from "@/shared/api/generated";
+import { RotationChoice } from "@/shared/RotationChoice";
 import {
   type Element,
   PREVIEW_MAX_S,
@@ -92,7 +93,8 @@ export function PlayerCard() {
             <span className="grid gap-1">
               <CardTitle>Player</CardTitle>
               <CardDescription>
-                Was der Player zeigt und wie er Szenen startet.
+                Wie das Bild steht, was der Player zeigt und wie er Szenen
+                startet.
               </CardDescription>
             </span>
             <ChevronDown
@@ -105,10 +107,24 @@ export function PlayerCard() {
           <CardContent className="space-y-4 pt-4">
             {data ? (
               <>
-                <TitleCard
-                  seconds={data.preview_s}
-                  onChange={(preview_s) => store({ ...data, preview_s })}
-                />
+                <div className="space-y-1.5">
+                  <RotationChoice
+                    legend="Bild auf dem Bildschirm drehen"
+                    value={data.rotation}
+                    onChoose={(rotation) => store({ ...data, rotation })}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Für einen hochkant oder kopfüber eingebauten Bildschirm. Der
+                    Player dreht das Bild nach wenigen Sekunden; wähle, bis es
+                    aufrecht steht. Zurücksetzen lässt die Drehung, wie sie ist.
+                  </p>
+                </div>
+                <div className="border-t border-foreground/10 pt-4">
+                  <TitleCard
+                    seconds={data.preview_s}
+                    onChange={(preview_s) => store({ ...data, preview_s })}
+                  />
+                </div>
                 <h3 className="border-t border-foreground/10 pt-4 text-sm font-medium">
                   Über dem Bild
                 </h3>

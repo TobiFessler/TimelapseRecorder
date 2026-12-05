@@ -44,7 +44,8 @@ export function sceneFacts(scene: SceneSummary): string {
 }
 
 /**
- * Frame `index` of a scene scaled down by the server to at least `width`
+ * Frame `index` of a scene turned clockwise by `turn` degrees, as the
+ * player turns frames, and scaled down by the server to at least `width`
  * pixels. The phone keeps it for good, so `v` tells a scene recreated
  * under the same id from the old one: its first frame was taken later.
  */
@@ -52,8 +53,10 @@ export function thumbUrl(
   scene: SceneSummary,
   index: number,
   width: 160 | 320,
+  turn = 0,
 ): string {
-  const url = `/api/scenes/${encodeURIComponent(scene.id)}/frames/${index}/thumb?w=${width}`;
+  const turned = turn ? `&turn=${turn}` : "";
+  const url = `/api/scenes/${encodeURIComponent(scene.id)}/frames/${index}/thumb?w=${width}${turned}`;
   return scene.first_wall === null
     ? url
     : `${url}&v=${Date.parse(scene.first_wall)}`;

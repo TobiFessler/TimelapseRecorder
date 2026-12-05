@@ -442,6 +442,52 @@ def test_forget_drops_a_frame_decoded_meanwhile(new_loader):
     assert loader.get("a", 0) is None
 
 
+def test_redecode_decodes_anew_but_holds_the_frame_on_screen(new_loader):
+    loader = new_loader(FakeDecoder())
+    loader.want("a", 0, FWD, 0, 1)
+    wait_for_decodes(loader, 1)
+    shown = loader.get("a", 0)
+
+    loader.redecode()
+
+    # No black picture while the new decode runs.
+    assert loader.get("a", 0) is shown
+    assert loader.stats().cached_frames == 0
+    loader.want("a", 0, FWD, 0, 1)
+    wait_for_decodes(loader, 2)
+    assert loader.get("a", 0) not in (None, shown)
+
+
+def test_after_redecode_an_earlier_frame_does_not_step_back(new_loader):
+    blocked = set()
+    decoder = FakeDecoder(block=lambda key: key in blocked)
+    loader = new_loader(decoder)
+    loader.want("a", 5, FWD, 0, FRAMES)
+    wait_until(lambda: loader.get("a", 5) is not None)
+    shown = loader.get("a", 5)
+    blocked.add(("a", 5))
+    loader.redecode()
+
+    # 4 is decoded anew while 5 still decodes.
+    loader.want("a", 4, FWD, 0, FRAMES)
+    wait_until(lambda: loader.stats().cached_frames > 0)
+    assert loader.stats().cached_frames == 1
+
+    assert loader.get("a", 5) is shown
+    decoder.release.set()
+
+
+def test_redecode_drops_a_frame_decoded_meanwhile(new_loader):
+    decoder = FakeDecoder(block=lambda key: key == ("a", 0))
+    loader = new_loader(decoder)
+    loader.want("a", 0, FWD, 0, 1)
+    assert decoder.wait_blocked() == ("a", 0)
+    loader.redecode()
+    decoder.release.set()
+    wait_until(lambda: loader.stats().dropped == 1)
+    assert loader.get("a", 0) is None
+
+
 def _delete(path):
     path.unlink()
 

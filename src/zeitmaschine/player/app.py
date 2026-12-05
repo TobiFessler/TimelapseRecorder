@@ -6,6 +6,7 @@ heartbeat, status lines, the camera preview) runs in a background thread;
 the service actions, which may block for seconds, in one of their own.
 """
 
+import dataclasses
 import json
 import logging
 import os
@@ -152,7 +153,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
     clock and sleep are injected for tests; step() runs one refresh.
     """
 
-    def __init__(  # pylint: disable=too-many-arguments
+    def __init__(  # pylint: disable=too-many-arguments,too-many-statements
         self,
         config: Config,
         catalog: SceneCatalog,
@@ -169,28 +170,34 @@ class Player:  # pylint: disable=too-many-instance-attributes
         self._actions = actions
         self._clock = clock
         self._sleep = sleep
-        self._renderer = Renderer(display)
+        # display's rotations are the defaults; player.json may turn both.
+        self._default_settings = default_settings(
+            config.display.progress_bar,
+            config.params.vorschau_dauer,
+            rotation=display.rotation,
+            frame_rotation=display.frame_rotation,
+        )
+        self._settings_error: str | None = None
+        # Swapped whole by the background thread, read by the render loop.
+        self._settings = self._read_settings()
+        self._display = _turned(display, self._settings)
+        self._renderer = Renderer(self._display)
         pygame.mouse.set_visible(False)  # O1, in every mode
         hz = pygame.display.get_desktop_refresh_rates()[0] or DEFAULT_HZ
         self._period = 1.0 / hz
         self._due = clock()
         # The decode size ignores the crop on purpose: its insets only cut
         # a stamp border, so the cut frame still about covers the screen.
-        decode = jpeg_decoder(*frame_oriented_size(display))
+        # _turn sets its size anew.
+        self._decode = jpeg_decoder(*frame_oriented_size(self._display))
         self._loader = FrameLoader(
             self._frame_path,
-            decode,
+            self._decode,
             config.workers,
             config.cache_mb * 2**20,
             display_hz=hz,
         )
         self._gate = InputGate(config.params, source.initially_down())
-        self._default_settings = default_settings(
-            config.display.progress_bar, config.params.vorschau_dauer
-        )
-        self._settings_error: str | None = None
-        # Swapped whole by the background thread, read by the render loop.
-        self._settings = self._read_settings()
         self._director = Director(
             catalog, config.params, self._gate, settings=self._settings
         )
@@ -244,7 +251,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         # upkeep thread; the render loop clears it once it opened.
         self._update_to_open: str | None = None
         # Background thread only.
-        self._aim = Aim(config.data_dir, decode)
+        self._aim = Aim(config.data_dir, self._decode)
         self._network: NetworkState | None = None
         self._end: Callable[[], None] | None = None
         self.lost_frames = LostFrames(config.params.grund_fps, self._period)
@@ -289,6 +296,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         for event in self._gate.tick(t):
             self._director.handle(event)
         self._director.set_settings(self._settings)
+        self._turn(self._settings)
         session, lines = self._status_lines
         self._director.set_status_lines(
             lines if session == self._session else ()
@@ -653,6 +661,21 @@ class Player:  # pylint: disable=too-many-instance-attributes
         )
         return title
 
+    def _turn(self, settings: PlayerSettings) -> None:
+        """Turn screen and frames as settings say, if they changed; render
+        loop only."""
+        display = _turned(self._display, settings)
+        if display == self._display:
+            return
+        size = frame_oriented_size(display)
+        self._renderer.turn(display.rotation, display.frame_rotation)
+        if size != frame_oriented_size(self._display):
+            # Frames decoded for the other orientation may be too small;
+            # the one on screen stays until its successor is decoded.
+            self._decode.size = size
+            self._loader.redecode()
+        self._display = display
+
     def _read_settings(self) -> PlayerSettings:
         """player.json, which the web service writes (S6, O10); a bad
         one means the defaults."""
@@ -754,6 +777,15 @@ def write_heartbeat(
     # No fsync: after a power cut a stale or missing heartbeat is right.
     tmp.write_text(json.dumps(data) + "\n", encoding="utf-8")
     tmp.replace(path)
+
+
+def _turned(display: DisplayConfig, settings: PlayerSettings) -> DisplayConfig:
+    """display, turned as settings say."""
+    return dataclasses.replace(
+        display,
+        rotation=settings.rotation,
+        frame_rotation=settings.frame_rotation,
+    )
 
 
 def frame_oriented_size(display: DisplayConfig) -> tuple[int, int]:

@@ -20,8 +20,8 @@ EVENT_WAIT_S = 5.0
 
 
 @contextlib.contextmanager
-def web(data_dir, *, system=None, static_dir=None, **options):
-    """A running app over data_dir; options go to create_app.
+def web(data_dir, *, system=None, static_dir=None, config=None, **options):
+    """A running app over data_dir, or config's; options go to create_app.
 
     Unless options set status_period_s, the poller never ticks by itself:
     a change seen after a request was published by the request. Unless
@@ -33,7 +33,7 @@ def web(data_dir, *, system=None, static_dir=None, **options):
         "boot_config": data_dir / "no-config.txt",
     }
     app = create_app(
-        Config(data_dir),
+        config or Config(data_dir),
         system or FakeSystem(),
         static_dir=static_dir or data_dir / "no-static",
         **defaults | options,

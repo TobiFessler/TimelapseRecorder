@@ -326,6 +326,24 @@ def test_o10_the_player_takes_up_new_settings_as_it_runs(
     assert player.step().view.overlay.title == "a"
 
 
+def test_screen_and_frames_turn_as_player_json_says_without_a_restart(
+    make_player, data_dir, fast_upkeep
+):  # pylint: disable=unused-argument,protected-access
+    write_settings(data_dir, PlayerSettings(frame_rotation=90))
+    player = make_player(ScriptedSource())
+    # Read before the window opens: the start shows it turned already.
+    assert player._display.frame_rotation == 90
+    assert player._decode.size == (160, 90)
+    player.step()
+
+    write_settings(data_dir, PlayerSettings(rotation=90, frame_rotation=90))
+
+    wait_until(lambda: player.step() and player._display.rotation == 90)
+    # Screen and frames both turned: the frame's own way is the screen's.
+    assert player._decode.size == (90, 160)
+    assert player.step().frame is not None
+
+
 def test_o10_a_broken_settings_file_means_the_defaults_logged_once(
     make_player, data_dir, fast_upkeep, caplog
 ):  # pylint: disable=unused-argument

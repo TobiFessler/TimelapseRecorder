@@ -20,6 +20,7 @@ from zeitmaschine.core.scenes.format import (
 )
 from zeitmaschine.web.recording import written
 from zeitmaschine.web.status import STALE_STATUS_S
+from zeitmaschine.web.thumbs import Turn, turn_jpeg
 
 
 class Preview(BaseModel):
@@ -70,14 +71,23 @@ async def request_preview(request: Request) -> Preview:
     response_class=Response,
     responses={200: {"content": {"image/jpeg": {}}}},
 )
-async def get_preview_image(request: Request) -> Response:
-    """The latest preview picture; 404 before the first."""
+async def get_preview_image(
+    request: Request, turn: Turn = Turn.NONE
+) -> Response:
+    """The latest preview picture turned clockwise by turn degrees; 404
+    before the first."""
     path = request.app.state.config.data_dir / PREVIEW_FILE
     try:
         # Read whole: the recorder replaces the file, never writes into it.
         jpeg = await asyncio.to_thread(path.read_bytes)
     except FileNotFoundError:
         raise HTTPException(404, detail="Noch kein Kamerabild.") from None
+    try:
+        jpeg = await asyncio.to_thread(turn_jpeg, jpeg, turn)
+    except ValueError:
+        raise HTTPException(
+            404, detail="Das Kamerabild ist nicht lesbar."
+        ) from None
     return Response(
         jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"}
     )

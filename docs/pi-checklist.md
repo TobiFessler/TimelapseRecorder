@@ -430,6 +430,13 @@ nichts auf; was Bilder braucht, steht in Teil B.
       den Tasten überein, die dieser Pi tatsächlich nutzt (`./zm install`,
       Block in `/boot/firmware/config.txt`); ▶| zeigt den Pin, an dem die
       Taste wirklich hängt (siehe „GPIO 18 oder 27“). Ergebnis: _offen_
+- [ ] Bildschirm drehen (System → Player, „Bild auf dem Bildschirm
+      drehen“): 90°, 180°, 270° und zurück auf 0°. Das Display dreht binnen
+      etwa 2 s, ohne Neustart und ohne Flackern oder schwarzes Bild; Titel,
+      Overlay und Servicemodus stehen danach gedreht, die Schrift passt in
+      die neue Breite. „Auf Standard zurücksetzen“ lässt die Drehung,
+      wie sie ist. `sudo systemctl restart zeitmaschine-player`: Der Player
+      startet gleich gedreht. Ergebnis: _offen_
 - [ ] System → „Neu starten“ → „Jetzt neu starten“: Das Handy meldet
       „Neustart gesendet“, dann „Verbinde …“; nach dem Neustart ohne
       Zutun wieder „Verbunden“ (im Hotspot erst, wenn das Handy wieder im
@@ -515,6 +522,13 @@ Am Handy wie in Teil A, „Webinterface am Handy“, jetzt mit Kamera.
       das rote Schild; Recorder gestoppt
       (`sudo systemctl stop zeitmaschine-recorder`): „Der Recorder läuft
       nicht …“. Danach Recorder wieder starten.
+- [ ] Kamerabild drehen (Recorder-Seite, unter dem Bild): Die vier
+      Kacheln zeigen das Kamerabild so gedreht, wie die Wahl es dreht. Die
+      aufrechte wählen: Kamerabild, Vorschaubilder unter „Szenen“ und das
+      Display (laufende Szene, „Kamera ausrichten“ im Servicemodus) stehen
+      binnen weniger Sekunden gleich aufrecht; die neuen Bilder der Szene
+      (`~/zeitmaschine-data/scenes/<slug>/`) bleiben, wie die Kamera sie
+      liefert. Ergebnis: _offen_
 - [ ] Nach dem Verlassen der Recorder-Seite endet die Vorschau binnen 10 s
       (`preview_active` in `~/zeitmaschine-data/recorder-status.json`), die
       Aufnahme läuft im Takt weiter.
