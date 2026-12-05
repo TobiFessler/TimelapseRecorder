@@ -3,8 +3,10 @@ ring (S6, O10, E6)."""
 
 import json
 
+import pytest
 from web_helpers import web
 
+from zeitmaschine.core.config import Config, DisplaySettings
 from zeitmaschine.core.player_settings import PLAYER_FILE
 
 OVERLAY = {
@@ -15,7 +17,13 @@ OVERLAY = {
     "hours": "on_press",
     "minutes": "on_press",
 }
-DEFAULTS = {"preview_s": 3.0, "overlay": OVERLAY, "service_ring": True}
+DEFAULTS = {
+    "preview_s": 3.0,
+    "overlay": OVERLAY,
+    "service_ring": True,
+    "rotation": 0,
+    "frame_rotation": 0,
+}
 
 
 def test_without_stored_settings_the_defaults_are_answered(tmp_path):
@@ -31,6 +39,8 @@ def test_settings_are_stored_for_the_player(tmp_path):
         "preview_s": 0.0,
         "overlay": OVERLAY | {"title": "always", "progress_bar": "never"},
         "service_ring": False,
+        "rotation": 270,
+        "frame_rotation": 90,
     }
 
     with web(tmp_path) as client:
@@ -111,7 +121,9 @@ def test_reset_goes_back_to_the_defaults(tmp_path):
         answered = client.get("/api/player").json()
 
     assert response.json() == answered == DEFAULTS
-    assert not (tmp_path / PLAYER_FILE).exists()
+    # Only how screen and camera are turned stays, as it was.
+    file = json.loads((tmp_path / PLAYER_FILE).read_text(encoding="utf-8"))
+    assert file == {"rotation": 0, "frame_rotation": 0}
 
 
 def test_a_broken_file_answers_the_defaults(tmp_path):
@@ -121,3 +133,39 @@ def test_a_broken_file_answers_the_defaults(tmp_path):
         response = client.get("/api/player")
 
     assert response.json() == DEFAULTS
+
+
+def test_rotations_default_to_config_toml(tmp_path):
+    display = DisplaySettings(rotation=90, frame_rotation=180)
+
+    with web(tmp_path, config=Config(tmp_path, display=display)) as client:
+        answered = client.get("/api/player").json()
+
+    assert (answered["rotation"], answered["frame_rotation"]) == (90, 180)
+
+
+@pytest.mark.parametrize("value", [45, "90", None])
+def test_a_bad_rotation_is_refused_in_german(tmp_path, value):
+    with web(tmp_path) as client:
+        response = client.put(
+            "/api/player", json=DEFAULTS | {"frame_rotation": value}
+        )
+
+    assert response.status_code == 422
+    (error,) = response.json()["detail"]
+    assert error["loc"] == ["body", "frame_rotation"]
+    assert error["msg"] == "Gedreht wird um 0, 90, 180 oder 270 Grad."
+    assert not (tmp_path / PLAYER_FILE).exists()
+
+
+def test_reset_keeps_how_screen_and_camera_are_turned(tmp_path):
+    turned = {"rotation": 180, "frame_rotation": 270}
+
+    with web(tmp_path) as client:
+        client.put(
+            "/api/player", json=DEFAULTS | turned | {"service_ring": False}
+        )
+        reset = client.delete("/api/player").json()
+        answered = client.get("/api/player").json()
+
+    assert reset == answered == DEFAULTS | turned

@@ -1,4 +1,7 @@
-"""player.json: title card and overlay of the player (S6, O10)."""
+"""player.json: title card and overlay of the player (S6, O10), service
+ring (E6) and how screen and camera picture are turned."""
+
+import json
 
 import pytest
 
@@ -9,7 +12,8 @@ from zeitmaschine.core.player_settings import (
     Visibility,
     default_settings,
     read_settings,
-    remove_settings,
+    reset_settings,
+    settings_from_mapping,
     write_settings,
 )
 
@@ -109,9 +113,47 @@ def test_o10_minutes_never_show_more_than_hours(hours, minutes, shown):
     assert OverlaySettings(hours=hours, minutes=minutes).minutes is shown
 
 
-def test_removing_the_file_goes_back_to_the_default(tmp_path):
-    write_settings(tmp_path, PlayerSettings(preview_s=0.0))
-    remove_settings(tmp_path)
-    remove_settings(tmp_path)  # gone already: no error
+def test_a_reset_without_rotations_removes_the_file(tmp_path):
+    (tmp_path / PLAYER_FILE).write_text('{"preview_s": 0}', encoding="utf-8")
+    reset_settings(tmp_path)
+    reset_settings(tmp_path)  # gone already: no error
 
     assert not (tmp_path / PLAYER_FILE).exists()
+
+
+def test_a_reset_keeps_how_screen_and_camera_are_turned(tmp_path):
+    write_settings(
+        tmp_path,
+        PlayerSettings(preview_s=0.0, rotation=90, frame_rotation=180),
+    )
+    reset_settings(tmp_path)
+
+    table = json.loads((tmp_path / PLAYER_FILE).read_text(encoding="utf-8"))
+    assert table == {"rotation": 90, "frame_rotation": 180}
+    default = PlayerSettings(rotation=270)
+    assert read_settings(tmp_path, default) == PlayerSettings(
+        rotation=90, frame_rotation=180
+    )
+
+
+def test_a_reset_removes_an_unreadable_file(tmp_path):
+    (tmp_path / PLAYER_FILE).write_text("{", encoding="utf-8")
+    reset_settings(tmp_path)
+
+    assert not (tmp_path / PLAYER_FILE).exists()
+
+
+def test_rotations_default_to_config_toml_and_are_stored(tmp_path):
+    default = default_settings(rotation=180, frame_rotation=90)
+    assert read_settings(tmp_path, default).rotation == 180
+
+    write_settings(tmp_path, PlayerSettings(rotation=270))
+
+    stored = read_settings(tmp_path, default)
+    assert (stored.rotation, stored.frame_rotation) == (270, 0)
+
+
+@pytest.mark.parametrize("value", [45, -90, 360, True, "90", None])
+def test_a_bad_rotation_is_refused(value):
+    with pytest.raises(ValueError, match="frame_rotation: expected one of"):
+        settings_from_mapping({"frame_rotation": value}, PlayerSettings())

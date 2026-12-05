@@ -1,6 +1,7 @@
 """Player settings set on the phone: how long the title card shows (S6),
-when each overlay element shows (O10) and whether the hold that opens
-the service mode shows its ring (E6).
+when each overlay element shows (O10), whether the hold that opens the
+service mode shows its ring (E6) and how screen and camera picture are
+turned.
 
 The web service writes player.json in the data dir, the player rereads it
 while it runs (docs/data-format.md). Here, not in the player package, so
@@ -21,6 +22,11 @@ from zeitmaschine.core.scenes.format import fsync_dir, write_atomic
 PLAYER_FILE = "player.json"
 # Longest title card the phone can set, in seconds.
 MAX_PREVIEW_S = 10.0
+# Clockwise degrees screen and camera picture can be turned by.
+ROTATIONS = (0, 90, 180, 270)
+# Kept by reset_settings: how the device is built, not what it shows.
+ORIENTATION_KEYS = ("rotation", "frame_rotation")
+_KEYS = ("preview_s", "overlay", "service_ring", *ORIENTATION_KEYS)
 
 
 class Visibility(enum.Enum):
@@ -76,11 +82,15 @@ class PlayerSettings:
     for none, None until a time button is pressed (S6); overlay: when each
     overlay element shows (O10); service_ring: whether holding both scene
     buttons shows a ring until the service mode opens (E6), off so
-    visitors watching staff do not learn the way in."""
+    visitors watching staff do not learn the way in; rotation turns the
+    picture onto the screen and frame_rotation the camera's frames
+    upright, both clockwise in degrees (renderer.DisplayConfig)."""
 
     preview_s: float | None = 3.0
     overlay: OverlaySettings = field(default_factory=OverlaySettings)
     service_ring: bool = True
+    rotation: int = 0
+    frame_rotation: int = 0
 
     def to_mapping(self) -> dict[str, Any]:
         """As player.json holds it."""
@@ -88,23 +98,35 @@ class PlayerSettings:
             "preview_s": self.preview_s,
             "overlay": self.overlay.to_mapping(),
             "service_ring": self.service_ring,
+            "rotation": self.rotation,
+            "frame_rotation": self.frame_rotation,
         }
 
 
 def default_settings(
-    progress_bar: bool = True, vorschau_dauer: float = 3.0
+    progress_bar: bool = True,
+    vorschau_dauer: float = 3.0,
+    *,
+    rotation: int = 0,
+    frame_rotation: int = 0,
 ) -> PlayerSettings:
     """The settings without player.json.
 
-    progress_bar is [display] progress_bar and vorschau_dauer is [params]
-    vorschau_dauer of config.toml, from before both were set here; the
-    title card is bounded to what the phone can set.
+    progress_bar, rotation and frame_rotation are of [display] and
+    vorschau_dauer is [params] vorschau_dauer of config.toml, from before
+    they were set here; the title card is bounded to what the phone can
+    set.
     """
     overlay = OverlaySettings()
     if not progress_bar:
         overlay = OverlaySettings(progress_bar=Visibility.NEVER)
     preview_s = min(max(vorschau_dauer, 0.0), MAX_PREVIEW_S)
-    return PlayerSettings(preview_s=preview_s, overlay=overlay)
+    return PlayerSettings(
+        preview_s=preview_s,
+        overlay=overlay,
+        rotation=rotation,
+        frame_rotation=frame_rotation,
+    )
 
 
 def settings_from_mapping(
@@ -115,7 +137,7 @@ def settings_from_mapping(
     An unknown key or a bad value raises ValueError naming it.
     """
     for key in table:
-        if key not in ("preview_s", "overlay", "service_ring"):
+        if key not in _KEYS:
             raise ValueError(f"{key}: unknown key")
     preview_s = table.get("preview_s", default.preview_s)
     if preview_s is not None and (
@@ -140,12 +162,22 @@ def settings_from_mapping(
         raise ValueError(
             f"service_ring: expected true or false, got {service_ring!r}"
         )
+    rotations = {}
+    for key in ORIENTATION_KEYS:
+        value = table.get(key, getattr(default, key))
+        if isinstance(value, bool) or value not in ROTATIONS:
+            raise ValueError(
+                f"{key}: expected one of {', '.join(map(str, ROTATIONS))},"
+                f" got {value!r}"
+            )
+        rotations[key] = int(value)
     if preview_s is not None:
         preview_s = float(preview_s)
     return PlayerSettings(
         preview_s=preview_s,
         overlay=overlay_settings,
         service_ring=service_ring,
+        **rotations,
     )
 
 
@@ -192,7 +224,22 @@ def write_settings(data_dir: Path, settings: PlayerSettings) -> None:
     write_atomic(data_dir / PLAYER_FILE, text)
 
 
-def remove_settings(data_dir: Path) -> None:
-    """Delete player.json in data_dir, back to the defaults."""
-    (data_dir / PLAYER_FILE).unlink(missing_ok=True)
+def reset_settings(data_dir: Path) -> None:
+    """Back to the defaults, but for how screen and camera are turned.
+
+    player.json keeps only the ORIENTATION_KEYS it holds, or goes if it
+    holds none or cannot be read.
+    """
+    path = data_dir / PLAYER_FILE
+    try:
+        table = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        table = None
+    kept = {}
+    if isinstance(table, dict):
+        kept = {key: table[key] for key in ORIENTATION_KEYS if key in table}
+    if kept:
+        write_atomic(path, json.dumps(kept, indent=2) + "\n")
+        return
+    path.unlink(missing_ok=True)
     fsync_dir(data_dir)
