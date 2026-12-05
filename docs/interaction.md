@@ -353,10 +353,10 @@ einem Neustart die Uhrzeit nicht.
   darunter Einträge verborgen sind.
   Ganz unten steht eine Legende, was die Tasten gerade tun; jede Taste ist
   als runder Knopf mit ihrem Symbol gezeichnet, wie an der Maschine. Im
-  Menü: ◀◀ ▶▶ Auswahl · ▶/❚❚ Öffnen · |◀ ▶| Schließen. Im Dialog: ◀◀
-  Abbrechen · ▶▶ Ja · ▶/❚❚ Bestätigen. In Kamera ausrichten und WLAN alle
-  fünf Tasten: Zurück. Im Tastentest alle fünf: Anzeigen, dazu „5 s nichts
-  drücken: zurück“. Menü, Dialog und Ansichten enden über der Legende; die
+  Menü: ◀◀ ▶▶ Auswahl · ▶/❚❚ Öffnen · |◀ ▶| Schließen. Im Dialog: ◀◀ ▶▶
+  Wählen · ▶/❚❚ Bestätigen · |◀ ▶| Abbrechen. In Kamera ausrichten und
+  WLAN alle fünf Tasten: Zurück. Im Tastentest alle fünf: Anzeigen, dazu
+  „5 s nichts drücken: zurück“. Menü, Dialog und Ansichten enden über der Legende; die
   WLAN-Ansicht lässt dafür eher Statuszeilen weg, als die QR-Codes kleiner
   als lesbar zu machen. Passt die Legende nicht in eine Zeile, bricht sie
   zwischen den Teilen um; ist ein Teil allein zu breit, fällt sein Text

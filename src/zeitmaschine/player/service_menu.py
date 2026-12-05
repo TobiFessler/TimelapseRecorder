@@ -128,12 +128,12 @@ MENU_LEGEND = (
     LegendItem((Button.PLAY,), "Öffnen"),
     LegendItem((Button.PREV, Button.NEXT), "Schließen"),
 )
-# ◀◀ and ▶▶ only choose a button; Play does what the chosen one says.
-# |◀ and ▶| cancel too, but the legend keeps to the buttons on screen.
+# ◀◀ and ▶▶ only move the highlight; Play does what the chosen button
+# says; |◀ and ▶| cancel at once.
 DIALOG_LEGEND = (
-    LegendItem((Button.BACK,), "Abbrechen"),
-    LegendItem((Button.FORWARD,), "Ja"),
+    LegendItem((Button.BACK, Button.FORWARD), "Wählen"),
     LegendItem((Button.PLAY,), "Bestätigen"),
+    LegendItem((Button.PREV, Button.NEXT), "Abbrechen"),
 )
 # Kamera ausrichten and WLAN: any button goes back to the menu.
 PAGE_LEGEND = (LegendItem(_ALL, "Zurück"),)

@@ -1377,9 +1377,9 @@ ALL_BUTTONS = (BACK, PLAY, FORWARD, PREV, NEXT)
         pytest.param(
             [*select("Herunterfahren"), PLAY, FORWARD],
             (
-                LegendItem((BACK,), "Abbrechen"),
-                LegendItem((FORWARD,), "Ja"),
+                LegendItem((BACK, FORWARD), "Wählen"),
                 LegendItem((PLAY,), "Bestätigen"),
+                LegendItem((PREV, NEXT), "Abbrechen"),
             ),
             id="dialog",
         ),
