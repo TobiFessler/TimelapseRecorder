@@ -15,13 +15,14 @@ from pydantic import BaseModel, Field
 from zeitmaschine.core.scenes.catalog import Catalog, Scene
 from zeitmaschine.core.scenes.edit import set_scene_order, update_scene_meta
 from zeitmaschine.web.recording import Description, Title, written
+from zeitmaschine.web.thumbs import Turn
 
 UNKNOWN_SCENE = "Diese Szene gibt es nicht."
 ORDER_OUTDATED = (
     "Die Reihenfolge passt nicht mehr zur Sammlung. Bitte neu laden."
 )
 # A frame file never changes once written (decision 14), and the URL names
-# it by its own index, which no reload shifts.
+# it by its own index, which no reload shifts, and the turn.
 THUMB_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 
@@ -154,9 +155,14 @@ async def change_scene(
     responses={200: {"content": {"image/jpeg": {}}}},
 )
 async def get_thumb(
-    scene_id: str, index: int, w: ThumbWidth, request: Request
+    scene_id: str,
+    index: int,
+    w: ThumbWidth,
+    request: Request,
+    turn: Turn = Turn.NONE,
 ) -> Response:
-    """Frame index (its index column) scaled to at least w px, as JPEG."""
+    """Frame index (its index column) turned clockwise by turn degrees and
+    scaled to at least w px wide, as JPEG."""
     scene = _listed(request, scene_id)
     # Newest first: the thumbnail the list asks for is the last frame.
     # reversed() keeps the list it started on; a reload may replace it.
@@ -164,7 +170,7 @@ async def get_thumb(
     if frame is None:
         raise HTTPException(404, detail="Dieses Bild gibt es nicht.")
     path = scene.path / frame.file
-    jpeg = await request.app.state.thumbs.get(path, w)
+    jpeg = await request.app.state.thumbs.get(path, w, turn)
     if jpeg is None:
         raise HTTPException(404, detail="Dieses Bild ist nicht lesbar.")
     return Response(

@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pytest
 from web_helpers import web
 
@@ -194,3 +195,30 @@ def test_preview_request_without_the_data_folder_says_so(tmp_path):
         "Vorschau nicht möglich: der Datenordner fehlt."
         " Ist die SD-Karte eingebunden?"
     )
+
+
+def test_preview_picture_is_turned_as_the_player_turns_frames(tmp_path):
+    ok, encoded = cv2.imencode(".jpg", np.zeros((90, 160, 3), np.uint8))
+    assert ok
+    write(tmp_path / PREVIEW_FILE, encoded.tobytes(), 1.0)
+
+    with web(tmp_path) as client:
+        plain = client.get("/api/camera/preview.jpg?turn=0")
+        turned = client.get("/api/camera/preview.jpg?turn=270")
+
+    assert plain.content == encoded.tobytes()
+    assert turned.status_code == 200
+    assert turned.headers["cache-control"] == "no-store"
+    assert cv2.imdecode(
+        np.frombuffer(turned.content, np.uint8), cv2.IMREAD_COLOR
+    ).shape[:2] == (160, 90)
+
+
+def test_an_unreadable_preview_picture_turned_is_404(tmp_path):
+    write(tmp_path / PREVIEW_FILE, JPEG, 1.0)
+
+    with web(tmp_path) as client:
+        response = client.get("/api/camera/preview.jpg?turn=90")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Das Kamerabild ist nicht lesbar."}

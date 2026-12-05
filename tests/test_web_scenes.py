@@ -483,3 +483,62 @@ def test_thumb_of_a_replaced_frame_file_shows_the_new_file(tmp_path):
 def test_thumb_cache_of_the_app_stays_under_32_mb(tmp_path):
     with web(tmp_path) as client:
         assert client.app.state.thumbs.max_bytes < 32_000_000
+
+
+@pytest.mark.parametrize(
+    ("turn", "size"),
+    # 1280 x 720 at 1/8 is 160 x 90; turned, 160 wide needs 1/4.
+    [(0, (160, 90)), (90, (180, 320)), (180, (160, 90)), (270, (180, 320))],
+)
+def test_thumb_is_turned_as_the_player_turns_frames(tmp_path, turn, size):
+    make_scene(tmp_path, "garten")
+
+    with web(tmp_path) as client:
+        response = client.get(
+            f"/api/scenes/garten/frames/0/thumb?w=160&turn={turn}"
+        )
+
+    assert response.status_code == 200
+    height, width, _, _ = simplejpeg.decode_jpeg_header(response.content)
+    assert (width, height) == size
+
+
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_a_turned_thumb_puts_the_top_left_corner_where_the_player_does(turn):
+    pixels = np.full((180, 320, 3), 40, np.uint8)
+    pixels[:40, :40] = (250, 20, 20)
+    encoded = simplejpeg.encode_jpeg(pixels, quality=95)
+
+    thumb = simplejpeg.decode_jpeg(make_thumb(encoded, 320, turn))
+
+    red = thumb[..., 0] > 150
+    rows, columns = np.nonzero(red)
+    top = rows.mean() < thumb.shape[0] / 2
+    left = columns.mean() < thumb.shape[1] / 2
+    # Clockwise: top left goes top right, bottom right, bottom left.
+    assert (top, left) == {
+        90: (True, False),
+        180: (False, False),
+        270: (False, True),
+    }[turn]
+
+
+def test_turned_thumbs_are_cached_apart(tmp_path):
+    path = tmp_path / "000000.jpg"
+    path.write_bytes(jpeg(0))
+    thumbs = Thumbs()
+
+    plain = asyncio.run(thumbs.get(path, 320))
+    turned = asyncio.run(thumbs.get(path, 320, 90))
+
+    assert plain == make_thumb(jpeg(0), 320)
+    assert turned == make_thumb(jpeg(0), 320, 90)
+
+
+def test_a_thumb_turned_by_another_angle_is_refused(tmp_path):
+    make_scene(tmp_path, "garten")
+
+    with web(tmp_path) as client:
+        response = client.get("/api/scenes/garten/frames/0/thumb?w=160&turn=45")
+
+    assert response.status_code == 422
