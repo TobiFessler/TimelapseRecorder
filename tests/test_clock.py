@@ -3,6 +3,7 @@
 import errno
 import json
 import subprocess
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -14,6 +15,7 @@ from zeitmaschine.core.clock import (
     boot_id,
     clock_confirmed,
     read_marker,
+    set_system_clock,
     write_marker,
 )
 
@@ -163,3 +165,40 @@ def test_l9_a_marker_that_cannot_be_written_still_confirms_the_clock(
 
     assert result is True
     assert [error.errno for error in errors] == [errno.ENOSPC]
+
+
+def _too_large_for_time_t(_clock_id, _unix_s):
+    raise OverflowError("timestamp out of range for platform time_t")
+
+
+@pytest.mark.parametrize(
+    "settime, code",
+    [(None, errno.ENOTSUP), (_too_large_for_time_t, errno.EINVAL)],
+    ids=["no clock_settime", "beyond time_t"],
+)
+def test_a_clock_that_cannot_be_set_raises_oserror(monkeypatch, settime, code):
+    """The web's set_clock catches OSError only."""
+    if settime is None:
+        monkeypatch.delattr(time, "clock_settime", raising=False)
+    else:
+        monkeypatch.setattr(time, "clock_settime", settime)
+
+    with pytest.raises(OSError) as raised:
+        set_system_clock(1_780_000_000.0)
+
+    assert raised.value.errno == code
+
+
+def test_the_clock_is_set_in_seconds_on_clock_realtime(monkeypatch):
+    calls = []
+    monkeypatch.setattr(time, "CLOCK_REALTIME", 0, raising=False)
+    monkeypatch.setattr(
+        time,
+        "clock_settime",
+        lambda clock_id, unix_s: calls.append((clock_id, unix_s)),
+        raising=False,
+    )
+
+    set_system_clock(1_780_000_000.5)
+
+    assert calls == [(time.CLOCK_REALTIME, 1_780_000_000.5)]

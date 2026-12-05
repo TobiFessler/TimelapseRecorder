@@ -23,6 +23,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
 
+from zeitmaschine.core import clock
 from zeitmaschine.pi.network import (
     Fallback,
     JoinOutcome,
@@ -83,6 +84,16 @@ class System(Protocol):
     def join_wlan(self, ssid: str, password: str) -> bool:
         """Hand a new WLAN to zeitmaschine-wlan join (E8): the hotspot goes
         down a few seconds later. Whether it took the request."""
+
+    def boot_id(self) -> str | None:
+        """The id of this boot; None where there is none (macOS)."""
+
+    def clock_confirmed(self, data_dir: Path, boot: str) -> bool:
+        """Whether the system clock is confirmed in boot (L9); may ask
+        timedatectl."""
+
+    def set_clock(self, unix_s: float) -> None:
+        """Set the system clock; raises OSError."""
 
     def shutdown(self) -> None:
         """Power the machine off."""
@@ -155,6 +166,18 @@ class LinuxSystem:
         logger.warning("joining the WLAN %r", ssid)
         return request_join(ssid, password, _start_unit)
 
+    def boot_id(self) -> str | None:
+        """From /proc."""
+        return clock.boot_id()
+
+    def clock_confirmed(self, data_dir: Path, boot: str) -> bool:
+        """By the marker, else timedatectl, as the recorder asks."""
+        return clock.clock_confirmed(data_dir, boot, failed=_marker_failed)
+
+    def set_clock(self, unix_s: float) -> None:
+        """clock_settime; the unit grants CAP_SYS_TIME."""
+        clock.set_system_clock(unix_s)
+
     def shutdown(self) -> None:
         """systemctl poweroff; the polkit rule of step 5.8 allows it."""
         _power("poweroff")
@@ -181,6 +204,11 @@ class FakeSystem:  # pylint: disable=too-many-instance-attributes
     join_works: bool = True
     # The networks joined, with their passwords, for the tests to check.
     joins: list[tuple[str, str]] = field(default_factory=list)
+    boot: str | None = None
+    ntp_synchronized: bool = False
+    set_clock_error: OSError | None = None
+    # The times the clock was to be set to, failed ones included.
+    clock_sets: list[float] = field(default_factory=list)
     actions: list[str] = field(default_factory=list)
 
     def cpu_temperature_c(self) -> float | None:
@@ -224,6 +252,35 @@ class FakeSystem:  # pylint: disable=too-many-instance-attributes
             )
         return self.join_works
 
+    def boot_id(self) -> str | None:
+        """boot."""
+        return self.boot
+
+    def clock_confirmed(self, data_dir: Path, boot: str) -> bool:
+        """By the rule of Linux, timedatectl answering ntp_synchronized."""
+
+        def timedatectl(
+            command: list[str], **_kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            answer = "yes" if self.ntp_synchronized else "no"
+            return subprocess.CompletedProcess(
+                command, 0, f"NTPSynchronized={answer}\n", ""
+            )
+
+        return clock.clock_confirmed(
+            data_dir,
+            boot,
+            failed=_marker_failed,
+            platform="linux",
+            run=timedatectl,
+        )
+
+    def set_clock(self, unix_s: float) -> None:
+        """Recorded in clock_sets; raises set_clock_error if set."""
+        self.clock_sets.append(unix_s)
+        if self.set_clock_error is not None:
+            raise self.set_clock_error
+
     def shutdown(self) -> None:
         """Recorded in actions."""
         self.actions.append("shutdown")
@@ -246,6 +303,11 @@ def _run(command: list[str]) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip()
+
+
+def _marker_failed(error: OSError) -> None:
+    # The clock counts as confirmed anyway; the next check retries.
+    logger.error("%s not written: %s", clock.CLOCK_MARKER_FILE, error)
 
 
 @cache

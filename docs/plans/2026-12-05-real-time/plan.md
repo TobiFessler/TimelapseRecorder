@@ -93,7 +93,7 @@ was never confirmed.
 | 1 | Without a confirmed (or back-filled) time the label shows no clock part; with the day on „Nie“ it shows nothing (progress bar only) | One meaning for `14:32`; elapsed hours looked like a clock time | user |
 | 2 | The day counts calendar days in the Pi's local time zone from the date of `start_wall`; without `start_wall` it stays 24 h blocks from `since_start` | A visitor's "day 2" is a calendar day; without a known start there is no date to count from | user (from midnight), lead (fallback) |
 | 3 | With `start_wall` known, an unconfirmed frame's day uses the date of `start_wall + since_start` | One rule for every frame; `since_start` never runs ahead of real time and never backwards, so the day never jumps back | lead |
-| 4 | Phone time is sent automatically when the web interface opens; the Pi takes it only while its clock is not confirmed in this boot and only if it is not earlier than the Pi's clock minus 60 s | Nobody forgets it; a power cut leaves the Pi's clock behind, never ahead, so a phone earlier than that is wrong | user (automatic), lead (guard) |
+| 4 | Phone time is sent automatically when the web interface opens; the Pi takes it only while its clock is not confirmed in this boot; refuses times before 2026; no check against the Pi's clock, because one wrong phone ahead would lock out every later phone | Nobody forgets it; it heals itself: a wrong phone spoils one boot, a reboot and a right phone heal it | user (automatic), lead (floor, after review) |
 | 5 | A confirmation (NTP or phone) holds until the next reboot: a marker file with the boot id | NTPSynchronized can drop hours after the last sync without network although the clock stays good to seconds; a reboot loses the clock, so the boot id is the right lifetime | lead |
 | 6 | Back-filling is computed when reading, from a new append-only per-scene file `clock.csv`; `frames.csv` is not rewritten | Keeps the append-only rule, survives power cuts, a rolled-back player ignores the file | lead |
 | 7 | Back-filling covers every recorder run of the same boot, not only the current run | The recorder restarts within a boot (crash, mode switch); the monotonic clock is boot-wide, so those frames can be filled too | lead |
@@ -357,18 +357,19 @@ Review units: step 3.1 alone; steps 3.2 and 3.3 together.
   3.2 the endpoint.
 - Acceptance criteria:
   - Body `{ "unix_ms": <int> }`. Response says whether the clock was set
-    and why not: `already_confirmed`, `earlier_than_pi` (phone more than
-    60 s before the Pi's clock), `not_supported` (no boot id, e.g. macOS),
+    and why not: `already_confirmed`, `implausible` (phone time before
+    2026-01-01T00:00:00Z; no check against the Pi's clock),
+    `not_supported` (no boot id, e.g. macOS),
     `failed` (setter error, logged with the errno).
   - Set only while not confirmed in this boot; on success the marker is
     written with source `phone` and the next recorder clock check counts
     as confirmed.
   - A request with a non-integer or negative value → 422.
   - The setter is never called in tests; no test touches the real clock.
-  - web-contract describes the endpoint, the guard and that no login
+  - web-contract describes the endpoint, the floor and that no login
     protects it beyond the WLAN password.
-- Tests: one table over (marker of this boot?, phone vs Pi clock, setter
-  ok/fails, boot id present?) → response and side effects.
+- Tests: one table over (marker of this boot?, phone time vs the floor,
+  setter ok/fails, boot id present?) → response and side effects.
 - Mechanical: no
 
 ### Step 3.2: The frontend sends the phone's time

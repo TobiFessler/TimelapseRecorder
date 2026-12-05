@@ -7,9 +7,11 @@ file with the boot id holds the confirmation for that long
 (docs/data-format.md).
 """
 
+import errno
 import json
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -122,3 +124,19 @@ def clock_confirmed(  # pylint: disable=too-many-arguments
         except OSError as error:
             failed(error)
     return True
+
+
+def set_system_clock(unix_s: float) -> None:
+    """Set the system clock to unix_s; raises OSError, EPERM without
+    CAP_SYS_TIME."""
+    # Not every platform has clock_settime, and a time beyond the
+    # platform's time_t raises OverflowError: both are a refusal like
+    # the kernel's.
+    settime = getattr(time, "clock_settime", None)
+    realtime = getattr(time, "CLOCK_REALTIME", None)
+    if settime is None or realtime is None:
+        raise OSError(errno.ENOTSUP, "no clock_settime on this platform")
+    try:
+        settime(realtime, unix_s)
+    except OverflowError as error:
+        raise OSError(errno.EINVAL, str(error)) from error
