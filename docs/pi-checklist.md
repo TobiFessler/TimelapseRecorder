@@ -178,7 +178,8 @@ allem: [README](../README.md) und [operations.md](operations.md).
       Ruckeln weiter (bei 1× zusehen); `systemctl show -p NRestarts
       zeitmaschine-player` bleibt gleich.
 - [ ] Servicemodus „WLAN & Weboberfläche“: nur Modus, Netzname, Passwort,
-      Adresse und zwei QR-Codes, keine Statuszeilen. Handykamera auf
+      Adresse und zwei QR-Codes, keine Statuszeilen (außer „Strom:“, wenn
+      es sie gibt). Handykamera auf
       „WLAN verbinden“ → Handy im Hotspot (iPhone: _offen_, Android:
       _offen_).
 - [ ] DNS-Wildcard: Laptop im Hotspot, `nslookup example.com` und

@@ -914,16 +914,14 @@ def test_e8_wlan_lines_wrap_but_not_at_a_hyphen(make_renderer, rendered):
     assert not [text for text in rendered if text.endswith("-")]
 
 
-def test_e8_the_wlan_view_shows_its_own_lines_not_the_status(
+def test_e8_the_qr_codes_take_the_room_under_the_wlan_lines(
     make_renderer, rendered, drawn_codes
 ):
     renderer = make_renderer(size=(1920, 1080))
-    lines = page_status(ServicePage.WLAN, MAX_STATUS)
-    view = View(service=ServiceView(lines=lines, page=ServicePage.WLAN))
+    view = View(service=ServiceView(lines=(), page=ServicePage.WLAN))
 
     renderer.draw(view, None, None, wlan=LONGEST_PAGE)
 
-    assert not set(MAX_STATUS) & set(rendered)
     assert rendered[0].startswith("Modus: Hotspot")
     assert "Adresse: http://zeitmaschine-festival.local/" in rendered
     assert "oder http://192.168.100.100/" in rendered

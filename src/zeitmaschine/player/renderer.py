@@ -894,9 +894,8 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         self, lines: tuple[str, ...], wrapped: list[list[str]], room: int
     ) -> list[str]:
         """At most room status parts: whole lines are dropped in the order
-        of STATUS_DROPS, then KEPT_STATUS; a line neither names only if all
-        those are gone. The power line stays even beyond room: it is first,
-        and neither names it."""
+        of STATUS_DROPS, then KEPT_STATUS, then cut off at room. The power
+        line stays even beyond room: it is first, and neither names it."""
         room = max(room, self._power_parts(lines, wrapped))
         drops = (*STATUS_DROPS, *KEPT_STATUS)
         return self._kept_status(lines, wrapped, room, drops)[:room]

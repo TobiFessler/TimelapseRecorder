@@ -378,8 +378,7 @@ def recorder_lines(
     # A state of a newer recorder is shown as it is.
     state_text = (
         _RECORDER_STATES.get(state, state) if isinstance(state, str) else None
-    )
-    state_text = state_text or UNKNOWN
+    ) or UNKNOWN
     # A recorder that hangs or died leaves its last state in the file;
     # only a clean exit says so itself.
     if (

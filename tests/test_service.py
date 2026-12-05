@@ -281,7 +281,7 @@ def test_e6_e8_each_page_shows_its_status_lines(page, shown):
 @pytest.mark.parametrize(
     "page", [ServicePage.AIM, ServicePage.WLAN], ids=["aim", "wlan"]
 )
-def test_e6_e8_other_pages_show_under_voltage_but_not_heat(page):
+def test_e6_e8_other_pages_leave_out_heat_throttling(page):
     lines = ("Jetzt gedrosselt", "Recorder-Status fehlt")
 
     shown = page_status(page, lines)

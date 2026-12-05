@@ -319,8 +319,8 @@ einem Neustart die Uhrzeit nicht.
   Speicher laut Recorder zeigt die Weboberfläche, die verlorenen Frames das
   Log des Players (`./zm logs`). Meldet die Firmware des Pi
   Unterspannung, jetzt oder seit dem Start, steht davor, ganz oben und in
-  Bernstein, auch in den Ansichten, „Strom: Unterspannung jetzt!“ oder „Strom: Unterspannung seit
-  dem Start“, mit „gedrosselt“, wenn der Pi gerade gedrosselt ist. Ist er
+  Bernstein, auch in den Ansichten, „Strom: Unterspannung jetzt!“ oder
+  „Strom: Unterspannung seit dem Start“, mit „gedrosselt“, wenn der Pi gerade gedrosselt ist. Ist er
   ohne Unterspannung gerade gedrosselt (meist Hitze), steht dort eine
   gewöhnliche Zeile „Jetzt gedrosselt“; Drosselung oder Hitze, die nur seit
   dem Start einmal war, zeigt der Servicemodus nicht. Darunter ein Menü: Kamera ausrichten
@@ -339,8 +339,8 @@ einem Neustart die Uhrzeit nicht.
   das Kamerabild im Vollbild, etwa einmal pro Sekunde neu; darüber stehen
   nur die Zeilen des Recorders (Zustand, letzte Aufnahme, letzter Fehler).
   Diese Bilder werden nicht gespeichert, die normale Aufnahme läuft weiter.
-  „WLAN & Weboberfläche“ zeigt Modus, Netzname, Adresse und QR-Codes, ohne
-  die Statuszeilen (E8). Tastentest zeigt jede gedrückte Taste
+  „WLAN & Weboberfläche“ zeigt Modus, Netzname, Adresse und QR-Codes, von
+  den Statuszeilen nur die zur Unterspannung (E8). Tastentest zeigt jede gedrückte Taste
   mit Namen; die Ansicht schließt erst nach 5 s ohne Tastendruck. Neue
   Live-Szene startet sofort mit dem Titel „Live“ und Datum, wenn die Uhrzeit
   bestätigt ist, sonst „Live“ mit fortlaufender Nummer. Update („Wirklich auf

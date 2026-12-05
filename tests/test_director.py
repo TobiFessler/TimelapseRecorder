@@ -1140,7 +1140,7 @@ def test_e6_letting_go_before_service_halten_leaves_no_trace():
 
 
 def test_e6_service_screen_shows_the_status_lines():
-    director, _ = make(scene("a", 0), scene("b"), scene("c"))
+    director, _ = make(scene("a"))
     director.set_status_lines(["Version 1.0", "Frei: 12 GB"])
     t = open_service(director, 10.0)
 
