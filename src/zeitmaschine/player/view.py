@@ -9,6 +9,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 
+from zeitmaschine.core.events import Button
 from zeitmaschine.player.transport import Direction, Rewind
 
 TITLE = "ZEITMASCHINE"
@@ -127,6 +128,15 @@ class ServiceDialog:
 
 
 @dataclass(frozen=True)
+class LegendItem:
+    """One part of the service screen's legend (E6): what the buttons do
+    now, shown as their symbols, then text. No buttons: text only."""
+
+    buttons: tuple[Button, ...]
+    text: str
+
+
+@dataclass(frozen=True)
 class ServiceView:
     """Service screen (E6).
 
@@ -135,6 +145,7 @@ class ServiceView:
     dialog: a confirmation over the menu, or None.
     page: a view in place of the menu, or None.
     keys: names of the last keys pressed in the key test, newest last.
+    legend: what the buttons do now, at the bottom.
     """
 
     lines: tuple[str, ...]
@@ -143,6 +154,7 @@ class ServiceView:
     dialog: ServiceDialog | None = None
     page: ServicePage | None = None
     keys: tuple[str, ...] = ()
+    legend: tuple[LegendItem, ...] = ()
 
 
 @dataclass(frozen=True)

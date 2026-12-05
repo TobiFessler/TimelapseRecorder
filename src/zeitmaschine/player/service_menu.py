@@ -9,7 +9,7 @@ import enum
 from dataclasses import dataclass
 
 from zeitmaschine.core.events import Button
-from zeitmaschine.player.view import ServicePage
+from zeitmaschine.player.view import LegendItem, ServicePage
 
 # The key test closes after this long without a press (E6).
 KEY_TEST_IDLE = 5.0
@@ -118,3 +118,37 @@ KEY_NAMES = {
     Button.PREV: "|◀ Vorherige",
     Button.NEXT: "▶| Nächste",
 }
+
+
+# The legend at the bottom of the service screen (E6): what each button
+# does now, as the director's _service_press has it.
+_ALL = tuple(Button)
+MENU_LEGEND = (
+    LegendItem((Button.BACK, Button.FORWARD), "Auswahl"),
+    LegendItem((Button.PLAY,), "Öffnen"),
+    LegendItem((Button.PREV, Button.NEXT), "Schließen"),
+)
+# ◀◀ and ▶▶ only choose a button; Play does what the chosen one says.
+# |◀ and ▶| cancel too, but the legend keeps to the buttons on screen.
+DIALOG_LEGEND = (
+    LegendItem((Button.BACK,), "Abbrechen"),
+    LegendItem((Button.FORWARD,), "Ja"),
+    LegendItem((Button.PLAY,), "Bestätigen"),
+)
+# Kamera ausrichten and WLAN: any button goes back to the menu.
+PAGE_LEGEND = (LegendItem(_ALL, "Zurück"),)
+# The key test takes every button; only waiting closes it.
+KEY_TEST_LEGEND = (
+    LegendItem(_ALL, "Anzeigen"),
+    LegendItem((), f"{KEY_TEST_IDLE:g} s nichts drücken: zurück"),
+)
+
+
+def legend(page: ServicePage | None, dialog: bool) -> tuple[LegendItem, ...]:
+    """The legend for the menu, a dialog over it, or the page in its
+    place."""
+    if page is ServicePage.KEY_TEST:
+        return KEY_TEST_LEGEND
+    if page is not None:
+        return PAGE_LEGEND
+    return DIALOG_LEGEND if dialog else MENU_LEGEND
