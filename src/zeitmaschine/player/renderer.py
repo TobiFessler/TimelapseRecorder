@@ -26,7 +26,6 @@ from zeitmaschine.player.frames import Frame
 from zeitmaschine.player.service import (
     CAMERA_STATUS,
     KEY_TEST_EMPTY,
-    KEY_TEST_HINT,
     KEY_TEST_TITLE,
     OPENING_TEXT,
     STATUS_DROPS,
@@ -817,14 +816,11 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
     def _draw_key_test(
         self, keys: tuple[str, ...], top: float, bottom: float
     ) -> None:
-        """Title, hint and the last keys pressed, as many of the newest as
-        fit above bottom."""
+        """Title and the last keys pressed, as many of the newest as fit
+        above bottom; how it closes is the legend's to say."""
         width, _ = self._logical
         margin = width * _MARGIN
         rect = self._text("title", KEY_TEST_TITLE, 1.0, midtop=(width / 2, top))
-        rect = self._text(
-            "small", KEY_TEST_HINT, 1.0, midtop=(width / 2, rect.bottom)
-        )
         top = rect.bottom + margin
         row_h = self._row_height()
         if not keys:

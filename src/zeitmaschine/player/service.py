@@ -31,7 +31,6 @@ from zeitmaschine.core.scenes.format import (
 )
 from zeitmaschine.pi.network import NetworkMode, NetworkState
 from zeitmaschine.player.frames import Decoder, Frame
-from zeitmaschine.player.service_menu import KEY_TEST_IDLE
 from zeitmaschine.player.view import ago_text
 
 logger = logging.getLogger(__name__)
@@ -41,7 +40,6 @@ UNKNOWN = "—"
 
 OPENING_TEXT = "Servicemodus – weiter halten"
 KEY_TEST_TITLE = "Tastentest"
-KEY_TEST_HINT = f"Schließt nach {KEY_TEST_IDLE:g} s ohne Tastendruck"
 KEY_TEST_EMPTY = "Eine Taste drücken"
 
 # A preview older than this is marked stale, as on the web camera page.
