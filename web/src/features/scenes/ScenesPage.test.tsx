@@ -26,6 +26,7 @@ const SCENES = [
 function renderPage(scenes: SceneSummary[] = SCENES, frameRotation = 0) {
   fakeServer((request) => {
     const path = new URL(request.url).pathname;
+    if (path === "/api/trash") return json({ scenes: [], size_bytes: 0 });
     if (path === "/api/status")
       return json(
         makeStatus({ live_scene_id: "live", live_scene_title: "Bühne" }),

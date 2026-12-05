@@ -12,6 +12,7 @@ import { type SceneSummary, useListScenesQuery } from "@/shared/api/generated";
 import { Appear } from "@/shared/motion/Appear";
 import { PLUGINS, SENSORS } from "./dragging";
 import { Thumb } from "./Thumb";
+import { TrashSection } from "./TrashSection";
 import { dropMove, listSignature, sceneFacts } from "./format";
 import { useMoveScene } from "./useMoveScene";
 
@@ -39,12 +40,26 @@ function SceneList() {
       </p>
     );
   }
+  const trash = (
+    <TrashSection sceneIds={scenes.map((scene) => scene.id).join("/")} />
+  );
   if (scenes.length === 0) {
-    return <p className="py-4 text-muted-foreground">Noch keine Szenen.</p>;
+    return (
+      <>
+        <p className="py-4 text-muted-foreground">Noch keine Szenen.</p>
+        {trash}
+      </>
+    );
   }
-  // A live scene alone is all in the card above.
-  if (scenes.every((scene) => scene.live)) return null;
-  return <SortableScenes scenes={scenes} />;
+  return (
+    <>
+      {/* A live scene alone is all in the card above. */}
+      {!scenes.every((scene) => scene.live) && (
+        <SortableScenes scenes={scenes} />
+      )}
+      {trash}
+    </>
+  );
 }
 
 /**

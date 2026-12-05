@@ -42,7 +42,14 @@ function sameSet(a: string[], b: string[]): boolean {
  * here are imported from this module, so the enhancement is loaded first.
  */
 export const api = generated.enhanceEndpoints({
+  // The trash is in no event: what changes it refetches it.
+  addTagTypes: ["Trash"],
   endpoints: {
+    listTrash: { providesTags: ["Trash"] },
+    deleteScene: { invalidatesTags: ["Trash"] },
+    restoreScene: { invalidatesTags: ["Trash"] },
+    purgeScene: { invalidatesTags: ["Trash"] },
+    emptyTrash: { invalidatesTags: ["Trash"] },
     orderScenes: {
       // The list takes the new order at once: a dragged card must not jump
       // back until the event stream brings the order the server keeps.
@@ -117,6 +124,11 @@ export const {
   useOrderScenesMutation,
   useSetPlayerMutation,
   useResetPlayerMutation,
+  useListTrashQuery,
+  useDeleteSceneMutation,
+  useRestoreSceneMutation,
+  usePurgeSceneMutation,
+  useEmptyTrashMutation,
 } = api;
 
 /**
