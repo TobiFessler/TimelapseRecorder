@@ -324,22 +324,31 @@ einem Neustart die Uhrzeit nicht.
   ohne Unterspannung gerade gedrosselt (meist Hitze), steht dort eine
   gewöhnliche Zeile „Jetzt gedrosselt“; Drosselung oder Hitze, die nur seit
   dem Start einmal war, zeigt der Servicemodus nicht. Darunter ein Menü: Kamera ausrichten
-  · WLAN & Weboberfläche · Zum Hotspot wechseln · Hotspot-WLAN-Passwort neu · Tastentest
-  · Neue Live-Szene · Update · Pi neu starten · Herunterfahren · Desktop. Läuft der Hotspot,
-  heißt der Eintrag „Zum bekannten WLAN wechseln“, sonst (auch wenn der
-  WLAN-Modus unbekannt ist) „Zum Hotspot wechseln“: Er sagt, was „Ja“ tut,
-  und „wechseln“, weil das eine das andere ersetzt. Der Dialog erklärt es
-  ausführlicher: was getrennt wird und was danach gilt. ◀◀/▶▶ wählen,
-  Play öffnet, |◀ oder ▶| schließt den Servicemodus. Aktionen (Zum Hotspot
-  wechseln/Zum bekannten WLAN wechseln, Hotspot-WLAN-Passwort neu, Neue Live-Szene, Update, Pi neu
+  · WLAN & Weboberfläche · Tastentest · Neue Live-Szene · Update · Pi neu
+  starten · Herunterfahren · Desktop. ◀◀/▶▶ wählen, Play öffnet, |◀ oder
+  ▶| schließt den Servicemodus. „WLAN & Weboberfläche“ öffnet ein
+  Untermenü, mit dem Namen als Überschrift: Adresse & QR-Codes · Zum
+  Hotspot wechseln · Hotspot-WLAN-Passwort neu · Zurück. Läuft der
+  Hotspot, heißt der zweite Eintrag „Zum bekannten WLAN wechseln“, sonst
+  (auch wenn der WLAN-Modus unbekannt ist) „Zum Hotspot wechseln“: Er sagt,
+  was „Ja“ tut, und „wechseln“, weil das eine das andere ersetzt. Der Dialog
+  erklärt es ausführlicher: was getrennt wird und was danach gilt.
+  „Hotspot-WLAN-Passwort neu“ gibt es nur, solange der Hotspot läuft; sonst
+  fehlt der Eintrag ganz, statt grau dazustehen. Wechselt der Modus, während
+  das Untermenü offen ist, folgen die Einträge sofort; die Auswahl bleibt
+  auf ihrem Eintrag, und fällt er weg, steht sie auf dem, der an seine
+  Stelle rückt. Im Untermenü wählen ◀◀/▶▶ und öffnet Play wie im Menü;
+  |◀ oder ▶| und „Zurück“ führen eine Ebene zurück ins Menü, auf „WLAN &
+  Weboberfläche“. Aktionen (Zum Hotspot wechseln/Zum bekannten WLAN
+  wechseln, Hotspot-WLAN-Passwort neu, Neue Live-Szene, Update, Pi neu
   starten, Herunterfahren, Desktop) öffnen einen Bestätigungsdialog, z. B. „Wirklich
   herunterfahren?“, mit „Abbrechen“ und „Ja“; „Abbrechen“ ist vorausgewählt,
   ◀◀/▶▶ wechseln, Play bestätigt, |◀ oder ▶| bricht ab. Ansichten schließt
-  jede Taste (zurück ins Menü), außer im Tastentest: Kamera ausrichten zeigt
+  jede Taste (zurück in das Menü, aus dem sie kamen), außer im Tastentest: Kamera ausrichten zeigt
   das Kamerabild im Vollbild, etwa einmal pro Sekunde neu; darüber stehen
   nur die Zeilen des Recorders (Zustand, letzte Aufnahme, letzter Fehler).
   Diese Bilder werden nicht gespeichert, die normale Aufnahme läuft weiter.
-  „WLAN & Weboberfläche“ zeigt Modus, Netzname, Adresse und QR-Codes, von
+  „Adresse & QR-Codes“ zeigt Modus, Netzname, Adresse und QR-Codes, von
   den Statuszeilen nur die zur Unterspannung (E8). Tastentest zeigt jede gedrückte Taste
   mit Namen, darüber alle Statuszeilen wie im Menü; die Ansicht schließt erst nach 5 s ohne Tastendruck. Neue
   Live-Szene startet sofort mit dem Titel „Live“ und Datum, wenn die Uhrzeit
@@ -356,13 +365,15 @@ einem Neustart die Uhrzeit nicht.
   gestartete Player öffnet den Servicemodus einmal von selbst, um das
   Ergebnis zu zeigen. Solange der
   Servicemodus offen ist, wirken die Tasten nicht auf die Wiedergabe. 2 min
-  ohne Eingabe schließen ihn (während eines Updates 20 min); ein offener
-  Dialog gilt dann als abgebrochen.
+  ohne Eingabe schließen ihn (während eines Updates 20 min), auch aus dem
+  Untermenü; ein offener Dialog gilt dann als abgebrochen. Er öffnet immer
+  im Menü.
   Mit einer USB-Tastatur (ohne Maus) geht es auch: F1 öffnet den
   Servicemodus sofort, ohne Halten; wer eine Tastatur ansteckt, ist Personal.
   ↑ und ← wirken wie ◀◀, ↓ und → wie ▶▶, Enter (auch auf dem Ziffernblock)
   wie Play; Rücktaste schließt: im Dialog „Abbrechen“, in einer Ansicht
-  zurück ins Menü, im Menü den Servicemodus, wie |◀ oder ▶|. Pfeile, Enter
+  zurück ins Menü, im Untermenü zurück ins Menü, im Menü den Servicemodus,
+  wie |◀ oder ▶|. Pfeile, Enter
   und F1 zeigt der Tastentest nicht, nur die Rücktaste verlässt ihn. Ist der
   Servicemodus zu, tun diese Tasten nichts, außer F1. Eine Taste, die in
   `[keys]` einer Arcade-Taste zugeordnet ist (Standard a/s/d/q/e), bleibt
@@ -377,9 +388,10 @@ einem Neustart die Uhrzeit nicht.
   darunter Einträge verborgen sind.
   Ganz unten steht eine Legende, was die Tasten gerade tun; jede Taste ist
   als runder Knopf mit ihrem Symbol gezeichnet, wie an der Maschine. Im
-  Menü: ◀◀ ▶▶ Auswahl · ▶/❚❚ Öffnen · |◀ ▶| Schließen. Im Dialog: ◀◀ ▶▶
+  Menü: ◀◀ ▶▶ Auswahl · ▶/❚❚ Öffnen · |◀ ▶| Schließen; im Untermenü
+  ebenso, nur |◀ ▶| Zurück. Im Dialog: ◀◀ ▶▶
   Wählen · ▶/❚❚ Bestätigen · |◀ ▶| Abbrechen. In Kamera ausrichten und
-  WLAN & Weboberfläche alle fünf Tasten: Zurück. Im Tastentest alle fünf:
+  Adresse & QR-Codes alle fünf Tasten: Zurück. Im Tastentest alle fünf:
   Anzeigen, dazu „5 s nichts drücken: zurück“. Menü, Dialog und Ansichten
   enden über der Legende; die QR-Codes der WLAN-Ansicht nehmen den Platz
   bis dahin, höchstens 40 % der kürzeren Seite (E8). Passt die Legende nicht in eine Zeile, bricht sie
@@ -395,7 +407,8 @@ einem Neustart die Uhrzeit nicht.
   nichts in Fenster. Es gibt keinen automatischen Rücksprung.
 - **E8** WLAN. Zwei Modi: Hotspot (eigenes WLAN „Zeitmaschine“) oder Client
   (sucht wie gewohnt bekannte Netze). Gewechselt wird nur von Hand über
-  „Zum Hotspot wechseln“/„Zum bekannten WLAN wechseln“; nach einem Neustart gilt der
+  „Zum Hotspot wechseln“/„Zum bekannten WLAN wechseln“ (Servicemodus,
+  Untermenü „WLAN & Weboberfläche“); nach einem Neustart gilt der
   zuletzt gewählte Modus. Ein neues WLAN verbindet das Webinterface
   („WLAN wechseln“ auf der System-Seite): Name und Passwort tippt das
   Handy, der Dialog sagt vorher, wie es weitergeht. Der Hotspot geht dafür
@@ -404,9 +417,10 @@ einem Neustart die Uhrzeit nicht.
   „Letzte Aktion“ im Servicemodus sagen warum. Klappt sie, bleibt der Pi im
   Client-Modus, auch nach einem Neustart. Das
   Hotspot-Passwort wird bei der Installation zufällig erzeugt und bleibt
-  gleich; nur „Hotspot-WLAN-Passwort neu“ ändert es. Sichtbar ist es nur im
-  Servicemodus, als Text und als QR-Code. Die Ansicht „WLAN &
-  Weboberfläche“ zeigt nur das WLAN: Modus, Netzname, im Hotspot das
+  gleich; nur „Hotspot-WLAN-Passwort neu“ ändert es, ein Eintrag, den das
+  Untermenü nur bei laufendem Hotspot zeigt. Sichtbar ist es nur im
+  Servicemodus, als Text und als QR-Code. Die Ansicht „Adresse &
+  QR-Codes“ zeigt nur das WLAN: Modus, Netzname, im Hotspot das
   Passwort, die Adresse mit der IP-Adresse darunter und die QR-Codes, so
   groß der Platz erlaubt, aber höchstens 40 % der kürzeren Bildschirmseite,
   damit man sie aus der Nähe scannt; darüber höchstens die Zeile zur Unterspannung

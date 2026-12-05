@@ -204,7 +204,11 @@ const SERVICE: [string, string][] = [
   ],
   [
     "Einträge",
-    "Kamera ausrichten · WLAN & Weboberfläche · Zum Hotspot wechseln (läuft er, „Zum bekannten WLAN wechseln“) · Hotspot-WLAN-Passwort neu · Tastentest · Neue Live-Szene · Update · Pi neu starten · Herunterfahren · Desktop",
+    "Kamera ausrichten · WLAN & Weboberfläche · Tastentest · Neue Live-Szene · Update · Pi neu starten · Herunterfahren · Desktop",
+  ],
+  [
+    "WLAN & Weboberfläche",
+    "Ein Untermenü: Adresse & QR-Codes · Zum Hotspot wechseln (läuft er, „Zum bekannten WLAN wechseln“) · Hotspot-WLAN-Passwort neu (nur, solange der Hotspot läuft) · Zurück. |◀ oder ▶| führt hier zurück ins Menü.",
   ],
   [
     "Dialoge",
@@ -212,7 +216,7 @@ const SERVICE: [string, string][] = [
   ],
   [
     "Ansichten",
-    "Jede Taste schließt sie, zurück ins Menü. Der Tastentest schließt erst nach 5 s ohne Tastendruck.",
+    "Jede Taste schließt sie, zurück in das Menü, aus dem sie kamen. Der Tastentest schließt erst nach 5 s ohne Tastendruck.",
   ],
   ["Ohne Eingabe", "Nach 2 min schließt sich der Servicemodus."],
   [

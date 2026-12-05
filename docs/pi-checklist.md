@@ -135,6 +135,11 @@ allem: [README](../README.md) und [operations.md](operations.md).
       `recorder-status.json`). Recorder gestoppt → nach 5 s Hinweis und
       Bernstein-Rahmen.
 - [ ] Tastentest zeigt jede Taste mit Namen und schließt nach 5 s Ruhe.
+- [ ] „WLAN & Weboberfläche“ öffnet das Untermenü mit Überschrift: im
+      Client-Modus Adresse & QR-Codes · Zum Hotspot wechseln · Zurück, im
+      Hotspot dazu „Hotspot-WLAN-Passwort neu“. |◀, ▶| und „Zurück“ führen
+      zurück ins Menü, auf „WLAN & Weboberfläche“; die Legende sagt dort
+      „Zurück“. Aus „Adresse & QR-Codes“ führt jede Taste ins Untermenü.
 - [ ] Neue Live-Szene: startet sofort; Titel „Live“ mit Datum bei
       bestätigter Uhr, sonst „Live N“.
 - [ ] „Update“ → „Ja“ im Client-Modus mit Internet, ohne Passwortabfrage:
@@ -171,13 +176,13 @@ allem: [README](../README.md) und [operations.md](operations.md).
       Locale) läuft durch. Ergebnis: _offen_
 - [ ] Zweites `./zm install` behält Passwort und Modus
       (`md5sum /etc/zeitmaschine/wlan-password` vorher und nachher).
-- [ ] Hotspot an (Servicemodus „Zum Hotspot wechseln“ → „Ja“): Das WLAN
+- [ ] Hotspot an (Servicemodus „WLAN & Weboberfläche“ → „Zum Hotspot wechseln“ → „Ja“): Das WLAN
       „Zeitmaschine“ erscheint auf dem Handy; die Aktion meldet
       „erledigt“ ohne Passwortabfrage. Dauer bis dahin: _offen_
 - [ ] Die Wiedergabe läuft beim Umschalten in beide Richtungen ohne
       Ruckeln weiter (bei 1× zusehen); `systemctl show -p NRestarts
       zeitmaschine-player` bleibt gleich.
-- [ ] Servicemodus „WLAN & Weboberfläche“: nur Modus, Netzname, Passwort,
+- [ ] Servicemodus „WLAN & Weboberfläche“ → „Adresse & QR-Codes“: nur Modus, Netzname, Passwort,
       Adresse und zwei QR-Codes, keine Statuszeilen (außer „Strom:“, wenn
       es sie gibt). Handykamera auf
       „WLAN verbinden“ → Handy im Hotspot (iPhone: _offen_, Android:
@@ -254,7 +259,7 @@ allem: [README](../README.md) und [operations.md](operations.md).
       this boot`). Ergebnis: _offen_. `cat /run/zeitmaschine/wlan-auto`
       zeigt `no-network`; `./zm wlan status` `hotspot now (Zeitmaschine,
       10.42.0.1; automatic: no known Wi-Fi found), client at boot`;
-      Servicemodus „WLAN & Weboberfläche“ und Systemseite im Webinterface zeigen „Hotspot
+      Servicemodus „WLAN & Weboberfläche“ → „Adresse & QR-Codes“ und Systemseite im Webinterface zeigen „Hotspot
       (automatisch, kein bekanntes WLAN gefunden)“.
 - [ ] Falsches Heim-WLAN-Passwort (am Router ändern, oder das gespeicherte
       Profil: `sudo nmcli connection modify <Heim-WLAN> wifi-sec.psk
@@ -392,10 +397,10 @@ tun: [operations.md](operations.md), „Web interface“. Ohne Kamera am Pi 3 ni
 nichts auf; was Bilder braucht, steht in Teil B.
 
 - [ ] Client-Modus: Handy im selben WLAN wie der Pi, `http://<Pi-Adresse>/`
-      (Adresse aus Servicemodus „WLAN & Weboberfläche“ oder System-Seite) öffnet die
+      (Adresse aus Servicemodus „WLAN & Weboberfläche“ → „Adresse & QR-Codes“ oder System-Seite) öffnet die
       Statusseite, oben rechts „Verbunden“. iPhone: _offen_, Android:
       _offen_
-- [ ] Client-Modus, Servicemodus „WLAN & Weboberfläche“: ein QR-Code „Webinterface
+- [ ] Client-Modus, Servicemodus „WLAN & Weboberfläche“ → „Adresse & QR-Codes“: ein QR-Code „Webinterface
       öffnen“, darüber `Adresse: http://<Rechnername>.local/` und klein
       `oder http://<IP>/`. Handykamera auf den QR-Code öffnet die
       Statusseite. iPhone: _offen_, Android: _offen_. Ein Android, das
@@ -405,7 +410,7 @@ nichts auf; was Bilder braucht, steht in Teil B.
       QR-Code „Webinterface öffnen“ oder `http://10.42.0.1/`: Statusseite.
       iPhone: _offen_, Android: _offen_
 - [ ] Ein Link für beide Modi: `http://<Rechnername>.local/` (Name aus
-      Servicemodus „WLAN & Weboberfläche“, Zeile „Adresse“, oder System-Seite) öffnet die
+      Servicemodus „WLAN & Weboberfläche“ → „Adresse & QR-Codes“, Zeile „Adresse“, oder System-Seite) öffnet die
       Statusseite, im Hotspot und im Client-Modus. Vorher auf dem Pi
       `systemctl is-active avahi-daemon` (active); im Hotspot antwortet
       `ping -c1 <Rechnername>.local` vom Mac mit 10.42.0.1 (mDNS).
