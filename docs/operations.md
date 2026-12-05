@@ -91,8 +91,9 @@ A USB keyboard without a mouse can work the service mode:
 | Esc | switches to the desktop, as before |
 
 While the service mode is closed these keys do nothing, except F1 and Esc.
-The key test („Tastentest“) shows only the arcade buttons; Backspace leaves
-it. F1 works only while the Zeitmaschine runs, not on the desktop.
+The key test („Tastentest“) does not show these keys; Backspace leaves it.
+The keys mapped in `[keys]` (a/s/d/q/e by default) count as arcade buttons,
+also on the Pi: in the key test as in playback. F1 works only while the Zeitmaschine runs, not on the desktop.
 
 ### Why the Zeitmaschine runs without a desktop
 
