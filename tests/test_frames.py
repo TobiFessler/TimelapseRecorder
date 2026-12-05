@@ -550,6 +550,29 @@ def test_a_missing_frame_is_tried_again_after_a_while(
     assert loader.stats().errors == 2  # the corrupt one is not retried
 
 
+def test_a_missing_frame_retried_is_counted_and_warned_once(
+    frames_dir, monkeypatch, caplog
+):
+    monkeypatch.setattr(frames, "MISSING_RETRY_S", 0.0)
+    (frames_dir / "a" / "5.jpg").unlink()
+    tries = []
+
+    def path_of(scene, index):
+        if index == 5:
+            tries.append(index)
+        return frames_dir / scene / f"{index}.jpg"
+
+    loader = FrameLoader(path_of, FakeDecoder(), 1, 10**6, display_hz=10)
+    with caplog.at_level(logging.WARNING, logger="zeitmaschine.player.frames"):
+        for count in range(1, 4):
+            loader.want("a", 5, FWD, 1, FRAMES)
+            wait_until(lambda n=count: len(tries) >= n)
+            wait_until(lambda: loader.stats().errors >= 1)
+        loader.close()
+    assert loader.stats().errors == 1
+    assert len(caplog.records) == 1
+
+
 def test_no_decode_starts_after_close(new_loader):
     decoder = FakeDecoder(block=lambda key: key == ("a", 0))
     loader = new_loader(decoder)

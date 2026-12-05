@@ -591,6 +591,8 @@ class Recorder:  # pylint: disable=too-many-instance-attributes
         scene = live[0] if live else None
         name = scene[0].name if scene else None
         ino = _inode(scene[0]) if scene else None
+        if ino is None and name == self._scene_id:
+            ino = self._scene_ino  # unreadable for once: no change
         if (name, ino) != (self._scene_id, self._scene_ino):
             self._take_up(scene)
             self._scene_ino = ino

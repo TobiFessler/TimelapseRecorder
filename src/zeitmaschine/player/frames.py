@@ -460,6 +460,7 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
                 self._in_flight.discard(key)
                 forgotten = key in self._forgotten
                 self._forgotten.discard(key)
+                again = self._failed.pop(key, None) is not None
                 if frame is not None:
                     self._counts["decodes"] += 1
                     self._add_load_time(elapsed)
@@ -469,16 +470,23 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
                     else:
                         problem = self._store(frame)
                 if problem is not None and not forgotten:
-                    # Not tried again until the scene's frames change.
-                    self._counts["errors"] += 1
+                    # Not tried again until the scene's frames change; a
+                    # missing file after MISSING_RETRY_S. Counted and
+                    # logged once, not on every retry.
+                    if not again:
+                        self._counts["errors"] += 1
                     self._failed[key] = (
                         _monotonic() + MISSING_RETRY_S
                         if isinstance(problem, FileNotFoundError)
                         else math.inf
                     )
             if problem is not None:
-                logger.warning(
-                    "frame %d of %s not loaded: %s", key[1], key[0], problem
+                logger.log(
+                    logging.DEBUG if again else logging.WARNING,
+                    "frame %d of %s not loaded: %s",
+                    key[1],
+                    key[0],
+                    problem,
                 )
 
     def _add_load_time(self, elapsed: float) -> None:

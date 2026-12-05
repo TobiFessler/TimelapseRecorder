@@ -353,3 +353,41 @@ def test_a_new_scene_under_a_deleted_slug_is_taken_up_afresh(data_dir):
         p.name for p in (data_dir / SCENES_DIR / "live").glob("*.jpg")
     )
     assert names == ["000000.jpg"]
+
+
+def test_an_old_leftover_that_cannot_go_does_not_fail_a_purge(
+    data_dir, monkeypatch, caplog
+):
+    trash_scene(data_dir, "a")
+    trash_scene(data_dir, "b")
+    (trash_dir(data_dir) / "a").rename(trash_dir(data_dir) / ".weg-old")
+    real_rmtree = trash.shutil.rmtree
+
+    def refuse_old(path):
+        if path.name == ".weg-old":
+            raise OSError(5, "Input/output error")
+        real_rmtree(path)
+
+    monkeypatch.setattr(trash.shutil, "rmtree", refuse_old)
+    purge_scene(data_dir, "b")
+    assert os.listdir(trash_dir(data_dir)) == [".weg-old"]
+    assert ".weg-old not removed" in caplog.text
+
+
+def test_a_live_folder_unreadable_for_one_tick_is_not_taken_up_again(
+    data_dir, monkeypatch
+):
+    rec = Recorder(data_dir, FakeCamera())
+    rec.tick()
+    taken = []
+    real_take_up = rec._take_up  # pylint: disable=protected-access
+    monkeypatch.setattr(
+        rec,
+        "_take_up",
+        lambda scene: taken.append(scene) or real_take_up(scene),
+    )
+    monkeypatch.setattr(recorder, "_inode", lambda folder: None)
+    rec.tick()
+    monkeypatch.undo()
+    rec.tick()
+    assert not taken

@@ -120,9 +120,10 @@ def trash_scene(data_dir: Path, scene_id: str) -> str:
 def restore_scene(data_dir: Path, trash_id: str) -> str:
     """Move a scene out of the trash; returns its id as a scene.
 
-    Its old id if no scene took it meanwhile, else the next free one with
-    -2, -3, … Back at its old place where it can be: right after the scene
-    it followed when it was deleted, the scenes numbered anew as a
+    Its id in the trash, usually its old one, if no scene took it
+    meanwhile, else the next free one with -2, -3, … Back at its old
+    place where it can be: right after the scene it followed when it
+    was deleted, the scenes numbered anew as a
     reorder numbers them. If that one is gone, at its old order, and a
     scene holding that number now moves down with every later one. Hidden
     stays as it was. A scene flagged live by hand in the trash comes back
@@ -164,9 +165,9 @@ def purge_scene(data_dir: Path, trash_id: str) -> None:
         source = _child(trash_dir, trash_id)
         if source is None:
             raise NotFound(trash_id)
-        _set_aside(trash_dir, source)
+        aside = _set_aside(trash_dir, source)
     logger.info("scene %s purged from the trash", trash_id)
-    _remove_set_aside(trash_dir)
+    _remove_set_aside(trash_dir, {aside})
 
 
 def empty_trash(data_dir: Path, ids: Collection[str]) -> list[str]:
@@ -179,12 +180,11 @@ def empty_trash(data_dir: Path, ids: Collection[str]) -> list[str]:
     trash_dir = data_dir / SCENES_DIR / TRASH_DIR
     with lock_file(data_dir / META_LOCK):
         folders = [f for f in trashed(data_dir) if f.name in ids]
-        for folder in folders:
-            _set_aside(trash_dir, folder)
+        aside = {_set_aside(trash_dir, folder) for folder in folders}
     names = [folder.name for folder in folders]
     if names:
         logger.info("trash emptied: %s", ", ".join(names))
-    _remove_set_aside(trash_dir)
+    _remove_set_aside(trash_dir, aside)
     return names
 
 
@@ -357,10 +357,13 @@ def _make_room(scenes_dir: Path, order: int, restored: str) -> None:
             logger.warning("scene %s not moved down: %s", folder.name, error)
 
 
-def _set_aside(trash_dir: Path, folder: Path) -> None:
-    """Rename a trashed folder out of the list before it is removed."""
-    os.rename(folder, trash_dir / f"{_PURGING}{uuid.uuid4().hex}")
+def _set_aside(trash_dir: Path, folder: Path) -> str:
+    """Rename a trashed folder out of the list before it is removed;
+    returns its new name."""
+    name = f"{_PURGING}{uuid.uuid4().hex}"
+    os.rename(folder, trash_dir / name)
     fsync_dir(trash_dir)
+    return name
 
 
 def sweep(data_dir: Path) -> None:
@@ -368,17 +371,16 @@ def sweep(data_dir: Path) -> None:
 
     For the web service's start: such leftovers take space no list shows.
     """
-    try:
-        _remove_set_aside(data_dir / SCENES_DIR / TRASH_DIR)
-    except OSError:
-        pass  # logged per folder
+    _remove_set_aside(data_dir / SCENES_DIR / TRASH_DIR, set())
 
 
-def _remove_set_aside(trash_dir: Path) -> None:
-    """Remove every folder set aside for purging; raises the first error.
+def _remove_set_aside(trash_dir: Path, mine: Collection[str]) -> None:
+    """Remove every folder set aside for purging.
 
-    Without the lock: removing a big scene takes long, and nothing else
-    touches these folders.
+    Raises the first error with a folder of mine, the ones this purge set
+    aside; one left over from before is only logged, so it does not fail
+    every later purge. Without the lock: removing a big scene takes long,
+    and nothing else touches these folders.
     """
     try:
         entries = [
@@ -396,6 +398,7 @@ def _remove_set_aside(trash_dir: Path) -> None:
             continue  # another purge removed it meanwhile
         except OSError as error:
             logger.warning("%s not removed: %s", path, error)
-            failed = failed or error
+            if path.name in mine:
+                failed = failed or error
     if failed is not None:
         raise failed
