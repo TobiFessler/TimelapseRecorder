@@ -1454,6 +1454,24 @@ def test_the_zm_install_hint_stays_until_zm_install_ran(pi):
     assert pi.state["reports"][-1]["install"] == "no"
 
 
+def test_the_install_hint_reads_a_rules_folder_the_user_may_not_search(pi):
+    """polkit's rules.d is often mode 700: the user cannot even see
+    whether the rule is there, so zm reads it as root."""
+    pi.state["upstream"] = OLD_HEAD  # already current: only the check
+    rules = pi.root / "etc/polkit-1/rules.d"
+    rules.chmod(0o000)
+    try:
+        run = pi.zm("update")
+    finally:
+        rules.chmod(0o755)
+
+    assert ["sudo", "cat", "--", str(rules / "50-zeitmaschine.rules")] in (
+        run.calls
+    )
+    sudo_cats = [call for call in run.calls if call[:2] == ["sudo", "cat"]]
+    assert len(sudo_cats) == 1  # not for every file
+
+
 @pytest.mark.parametrize(
     "now, mode, target",
     [

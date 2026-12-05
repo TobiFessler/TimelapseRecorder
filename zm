@@ -753,12 +753,14 @@ go_back() {
     start_services "$web"
 }
 
-# installed FILE: what is in FILE now, read as root if the user may not
-# (polkit's rules folder); empty if it is missing.
+# installed FILE: what is in FILE now, read as root if the user may not;
+# empty if it is missing. Polkit's rules folder may be mode 700, which
+# hides even whether the file is there: as root then too. Not for a file
+# plainly missing from a folder the user can search (no sudo prompt).
 installed() {
     if [[ -r $1 ]]; then
         cat -- "$1"
-    elif [[ -e $1 ]]; then
+    elif [[ -e $1 || ! -x $(dirname -- "$1") ]]; then
         as_root cat -- "$1" 2>/dev/null || true
     fi
 }
