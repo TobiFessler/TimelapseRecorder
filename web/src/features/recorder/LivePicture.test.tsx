@@ -1,4 +1,5 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Provider } from "react-redux";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeStore } from "@/app/store";
@@ -211,5 +212,61 @@ describe("live picture", () => {
     expect(
       await screen.findByText(text, { exact: false }, { timeout: 2000 }),
     ).not.toBeNull();
+  });
+
+  it("shows the picture turned and each turn on it", async () => {
+    fakeServer(() => json(makePreview()));
+    const chosen: number[] = [];
+    render(
+      <Provider store={makeStore()}>
+        <LivePicture turn={90} onTurn={(turn) => chosen.push(turn)} />
+      </Provider>,
+    );
+
+    const picture = await screen.findByRole("img", { name: "Kamerabild" });
+    expect(picture.getAttribute("src")).toBe(
+      "/api/camera/preview.jpg?i=7&turn=90",
+    );
+    const choices = screen.getByRole("group", { name: "Kamerabild drehen" });
+    expect(
+      within(choices).getByRole("radio", { name: "90° im Uhrzeigersinn" }),
+    ).toHaveProperty("checked", true);
+    // Each choice shows the picture as turned already, turned on.
+    const turns = [...choices.querySelectorAll("img")].map(
+      (image) => image.style.transform,
+    );
+    expect(turns).toEqual([
+      "rotate(270deg)",
+      "rotate(0deg)",
+      "rotate(90deg)",
+      "rotate(180deg)",
+    ]);
+
+    await userEvent.click(
+      within(choices).getByRole("radio", {
+        name: "90° gegen den Uhrzeigersinn",
+      }),
+    );
+    expect(chosen).toEqual([270]);
+  });
+
+  it("without a picture shows a symbol for each turn", async () => {
+    renderPage(makePreview({ available: false }));
+    expect(
+      screen.queryByRole("group", { name: "Kamerabild drehen" }),
+    ).toBeNull();
+
+    fakeServer(() => json(makePreview({ available: false })));
+    render(
+      <Provider store={makeStore()}>
+        <LivePicture turn={0} onTurn={() => undefined} />
+      </Provider>,
+    );
+
+    const choices = await screen.findByRole("group", {
+      name: "Kamerabild drehen",
+    });
+    expect(choices.querySelectorAll("img")).toHaveLength(0);
+    expect(choices.querySelectorAll("svg")).toHaveLength(4);
   });
 });

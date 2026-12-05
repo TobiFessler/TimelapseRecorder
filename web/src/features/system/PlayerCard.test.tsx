@@ -15,7 +15,13 @@ const OVERLAY = {
   hours: "on_press",
   minutes: "on_press",
 };
-const DEFAULTS = { preview_s: 3, overlay: OVERLAY, service_ring: true };
+const DEFAULTS = {
+  preview_s: 3,
+  overlay: OVERLAY,
+  service_ring: true,
+  rotation: 0,
+  frame_rotation: 0,
+};
 
 /** save: how the server answers a PUT, given the body sent. */
 function renderCard(save: (body: unknown) => Response = (body) => json(body)) {
@@ -233,5 +239,27 @@ describe("player card", () => {
     await waitFor(() =>
       expect(requests.map((r) => r.method)).toContain("DELETE"),
     );
+  });
+
+  it("turns the screen at once, the stored turn chosen", async () => {
+    const { user, sent, open } = renderCard();
+    await open();
+    const turn = await screen.findByRole("group", {
+      name: "Bild auf dem Bildschirm drehen",
+    });
+    expect(
+      within(turn).getByRole("radio", { name: "Nicht gedreht" }),
+    ).toHaveProperty("checked", true);
+
+    await user.click(
+      within(turn).getByRole("radio", { name: "90° im Uhrzeigersinn" }),
+    );
+
+    await waitFor(async () =>
+      expect(await sent()).toEqual([{ ...DEFAULTS, rotation: 90 }]),
+    );
+    expect(
+      within(turn).getByRole("radio", { name: "90° im Uhrzeigersinn" }),
+    ).toHaveProperty("checked", true);
   });
 });

@@ -338,6 +338,10 @@ export type Player = {
   overlay: Overlay;
   /** Whether holding both scene buttons shows a ring until the service mode opens; off, nothing shows until it opens, so visitors watching do not learn the way in */
   service_ring: boolean;
+  /** Clockwise degrees the picture is turned onto the screen, for a screen mounted turned */
+  rotation: 0 | 90 | 180 | 270;
+  /** Clockwise degrees the camera's frames are turned upright, for a camera mounted turned; the player, the camera preview and the thumbnails turn them alike */
+  frame_rotation: 0 | 90 | 180 | 270;
 };
 export type Health = {
   ok: boolean;

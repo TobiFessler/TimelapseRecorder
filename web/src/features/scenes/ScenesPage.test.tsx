@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
@@ -19,13 +19,21 @@ const SCENES = [
 // Moving itself is tested in useMoveScene.test.tsx and format.test.ts:
 // jsdom has no layout, which dragging needs.
 
-/** The page over these scenes and a recorder that records. */
-function renderPage(scenes: SceneSummary[] = SCENES) {
-  fakeServer((request) =>
-    new URL(request.url).pathname === "/api/status"
-      ? json(makeStatus({ live_scene_id: "live", live_scene_title: "Bühne" }))
-      : json(scenes),
-  );
+/**
+ * The page over these scenes and a recorder that records; the player
+ * turns frames by frameRotation.
+ */
+function renderPage(scenes: SceneSummary[] = SCENES, frameRotation = 0) {
+  fakeServer((request) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/api/status")
+      return json(
+        makeStatus({ live_scene_id: "live", live_scene_title: "Bühne" }),
+      );
+    if (path === "/api/player")
+      return json({ frame_rotation: frameRotation, rotation: 0 });
+    return json(scenes);
+  });
   render(
     <Provider store={makeStore()}>
       <MemoryRouter>
@@ -37,6 +45,15 @@ function renderPage(scenes: SceneSummary[] = SCENES) {
 
 function card(title: string) {
   return screen.getByText(title).closest("li") as HTMLElement;
+}
+
+/** The card's thumbnail, once the player's turn is known. */
+async function thumbOf(title: string) {
+  return waitFor(() => {
+    const image = card(title).querySelector("img");
+    expect(image).not.toBeNull();
+    return image as HTMLImageElement;
+  });
 }
 
 describe("scenes page", () => {
@@ -99,10 +116,23 @@ describe("scenes page", () => {
     renderPage([makeScene({ id: "garten", title: "Wiese", thumb_index: 99 })]);
 
     await screen.findByText("Wiese");
-    const image = card("Wiese").querySelector("img")!;
+    const image = await thumbOf("Wiese");
     expect(image.getAttribute("src")).toBe(
       "/api/scenes/garten/frames/99/thumb?w=160&v=1793516400000",
     );
     expect(image.getAttribute("loading")).toBe("lazy");
+  });
+
+  it("shows the thumbnail turned as the player turns frames", async () => {
+    renderPage(
+      [makeScene({ id: "garten", title: "Wiese", thumb_index: 99 })],
+      270,
+    );
+
+    await screen.findByText("Wiese");
+    const image = await thumbOf("Wiese");
+    expect(image.getAttribute("src")).toBe(
+      "/api/scenes/garten/frames/99/thumb?w=160&turn=270&v=1793516400000",
+    );
   });
 });

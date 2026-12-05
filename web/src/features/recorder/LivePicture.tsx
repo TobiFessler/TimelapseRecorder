@@ -7,6 +7,8 @@ import {
   type Preview,
   useRequestPreviewMutation,
 } from "@/shared/api/generated";
+import { RotationChoice } from "@/shared/RotationChoice";
+import type { Rotation } from "@/shared/rotation";
 
 // The recorder writes a picture about once a second while asked.
 const POLL_MS = 1000;
@@ -119,10 +121,24 @@ function usePreview() {
   return { preview, ageS, failure };
 }
 
-/** The live camera picture, asked for while this is shown, or why there is none. */
-export function LivePicture() {
+/**
+ * The live camera picture turned as the player turns frames, asked for
+ * while this is shown, or why there is none; with `onTurn`, below it the
+ * four ways to turn it, each showing the picture so turned.
+ */
+export function LivePicture({
+  turn = 0,
+  onTurn,
+}: {
+  turn?: Rotation;
+  onTurn?: (turn: Rotation) => void;
+}) {
   const { preview, ageS, failure } = usePreview();
   const note = previewNote(preview, failure);
+  const shown = preview?.available && ageS !== null;
+  // A new index names a new picture, a new turn turns it; neither loads
+  // a picture already loaded again.
+  const src = `/api/camera/preview.jpg?i=${preview?.preview_index ?? 0}${turn ? `&turn=${turn}` : ""}`;
   return (
     <section aria-label="Kamerabild" className="space-y-2">
       {note !== null && (
@@ -138,22 +154,38 @@ export function LivePicture() {
           {note.text}
         </p>
       )}
-      {preview?.available && ageS !== null && (
-        <Picture index={preview.preview_index} ageS={ageS} />
+      {shown && <Picture src={src} ageS={ageS} />}
+      {onTurn && (
+        <div className="space-y-1.5 pt-2">
+          <RotationChoice
+            legend="Kamerabild drehen"
+            value={turn}
+            onChoose={onTurn}
+            picture={shown ? src : undefined}
+          />
+          <p className="text-xs text-muted-foreground">
+            Wähle das Bild, das aufrecht steht. Player, Kamerabild und
+            Szenenbilder drehen es gleich; die Aufnahme selbst bleibt, wie die
+            Kamera sie liefert.
+          </p>
+        </div>
       )}
     </section>
   );
 }
 
-function Picture({ index, ageS }: { index: number | null; ageS: number }) {
+function Picture({ src, ageS }: { src: string; ageS: number }) {
   const stale = ageS > STALE_AFTER_S;
   return (
     <figure className="space-y-2">
       <img
-        // A new index names a new picture; the same one is not loaded again.
-        src={`/api/camera/preview.jpg?i=${index ?? 0}`}
+        src={src}
         alt="Kamerabild"
-        className={cn("w-full rounded-md bg-muted", stale && "opacity-50")}
+        // A picture turned upright may be tall: it leaves room for the rest.
+        className={cn(
+          "max-h-[60svh] w-full rounded-md bg-muted object-contain",
+          stale && "opacity-50",
+        )}
       />
       <figcaption className="flex items-center justify-between gap-2 text-sm">
         <span className="font-mono text-muted-foreground">

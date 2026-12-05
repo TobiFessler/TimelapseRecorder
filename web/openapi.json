@@ -319,7 +319,7 @@
     "/api/scenes/{scene_id}/frames/{index}/thumb": {
       "get": {
         "summary": "Get Thumb",
-        "description": "Frame index (its index column) scaled to at least w px, as JPEG.",
+        "description": "Frame index (its index column) turned clockwise by turn degrees and\nscaled to at least w px wide, as JPEG.",
         "operationId": "get_thumb",
         "parameters": [
           {
@@ -346,6 +346,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/ThumbWidth"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Turn",
+              "default": 0
             }
           }
         ],
@@ -391,13 +400,34 @@
     "/api/camera/preview.jpg": {
       "get": {
         "summary": "Get Preview Image",
-        "description": "The latest preview picture; 404 before the first.",
+        "description": "The latest preview picture turned clockwise by turn degrees; 404\nbefore the first.",
         "operationId": "get_preview_image",
+        "parameters": [
+          {
+            "name": "turn",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Turn",
+              "default": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "image/jpeg": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
             }
           }
         }
@@ -513,7 +543,7 @@
       },
       "delete": {
         "summary": "Reset Player",
-        "description": "Back to the defaults; returns them.",
+        "description": "Back to the defaults, but screen and camera stay turned as they\nare; returns the settings now.",
         "operationId": "reset_player",
         "responses": {
           "200": {
@@ -823,16 +853,40 @@
             "type": "boolean",
             "title": "Service Ring",
             "description": "Whether holding both scene buttons shows a ring until the service mode opens; off, nothing shows until it opens, so visitors watching do not learn the way in"
+          },
+          "rotation": {
+            "type": "integer",
+            "enum": [
+              0,
+              90,
+              180,
+              270
+            ],
+            "title": "Rotation",
+            "description": "Clockwise degrees the picture is turned onto the screen, for a screen mounted turned"
+          },
+          "frame_rotation": {
+            "type": "integer",
+            "enum": [
+              0,
+              90,
+              180,
+              270
+            ],
+            "title": "Frame Rotation",
+            "description": "Clockwise degrees the camera's frames are turned upright, for a camera mounted turned; the player, the camera preview and the thumbnails turn them alike"
           }
         },
         "type": "object",
         "required": [
           "preview_s",
           "overlay",
-          "service_ring"
+          "service_ring",
+          "rotation",
+          "frame_rotation"
         ],
         "title": "Player",
-        "description": "What the player shows: title card, overlay and service ring."
+        "description": "What the player shows: title card, overlay and service ring; how\nit turns the screen and the camera's frames."
       },
       "PlayerStatus": {
         "properties": {
@@ -1457,6 +1511,17 @@
         ],
         "title": "ThumbWidth",
         "description": "Thumbnail widths; the image is at least this wide."
+      },
+      "Turn": {
+        "type": "integer",
+        "enum": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "title": "Turn",
+        "description": "Clockwise degrees to turn a camera picture by: the player's\nframe_rotation, so the phone shows it as the player does."
       },
       "ValidationError": {
         "properties": {
