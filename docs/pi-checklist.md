@@ -137,9 +137,9 @@ allem: [README](../README.md) und [operations.md](operations.md).
 - [ ] Tastentest zeigt jede Taste mit Namen und schließt nach 5 s Ruhe.
 - [ ] „WLAN & Weboberfläche“ öffnet das Untermenü mit Überschrift: im
       Client-Modus Adresse & QR-Codes · Zum Hotspot wechseln · Zurück, im
-      Hotspot dazu „Hotspot-WLAN-Passwort neu“. |◀, ▶| und „Zurück“ führen
-      zurück ins Menü, auf „WLAN & Weboberfläche“; die Legende sagt dort
-      „Zurück“. Aus „Adresse & QR-Codes“ führt jede Taste ins Untermenü.
+      Hotspot dazu „Hotspot-WLAN-Passwort neu“. Im Untermenü sagt die
+      Legende bei |◀ ▶| „Zurück“; |◀, ▶| und „Zurück“ führen ins Menü, auf
+      „WLAN & Weboberfläche“. Aus „Adresse & QR-Codes“ führt jede Taste ins Untermenü.
 - [ ] Neue Live-Szene: startet sofort; Titel „Live“ mit Datum bei
       bestätigter Uhr, sonst „Live N“.
 - [ ] „Update“ → „Ja“ im Client-Modus mit Internet, ohne Passwortabfrage:

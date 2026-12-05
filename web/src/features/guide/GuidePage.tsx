@@ -207,8 +207,8 @@ const SERVICE: [string, string][] = [
     "Kamera ausrichten · WLAN & Weboberfläche · Tastentest · Neue Live-Szene · Update · Pi neu starten · Herunterfahren · Desktop",
   ],
   [
-    "WLAN & Weboberfläche",
-    "Ein Untermenü: Adresse & QR-Codes · Zum Hotspot wechseln (läuft er, „Zum bekannten WLAN wechseln“) · Hotspot-WLAN-Passwort neu (nur, solange der Hotspot läuft) · Zurück. |◀ oder ▶| führt hier zurück ins Menü.",
+    "WLAN",
+    "„WLAN & Weboberfläche“ ist ein Untermenü: Adresse & QR-Codes · Zum Hotspot wechseln (läuft er, „Zum bekannten WLAN wechseln“) · Hotspot-WLAN-Passwort neu (nur, solange der Hotspot läuft) · Zurück. |◀ oder ▶| führt hier zurück ins Menü.",
   ],
   [
     "Dialoge",

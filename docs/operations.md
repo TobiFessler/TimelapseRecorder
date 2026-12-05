@@ -212,7 +212,7 @@ not run the check again. A Wi-Fi that only comes up later is not joined
 this boot either: if the router and the Pi share a power strip, the
 router usually needs 1–2 minutes and the Pi is already in the hotspot.
 Then either reboot the Pi once the router is up, or pick „Zum bekannten
-WLAN wechseln“ in the service mode. The same goes for a phone's personal
+WLAN wechseln“ in the service mode („WLAN & Weboberfläche“). The same goes for a phone's personal
 hotspot as the known Wi-Fi: keep its settings page open while the Pi
 boots. A switch by hand while the check is still waiting wins; the check
 then leaves the WLAN alone. The service mode („Adresse & QR-Codes“) and the
