@@ -196,7 +196,7 @@ const NORMAL: [string, string][] = [
 const SERVICE: [string, string][] = [
   [
     "Öffnen",
-    "|◀ und ▶| zusammen 5 s halten. Nach 1 s erscheint ein Ring; wer vorher loslässt, öffnet nichts. Den Ring kann man unter System → Player ausschalten, damit Besucher den Weg nicht entdecken; das Menü öffnet dann nach denselben 5 s.",
+    "|◀ und ▶| zusammen 5 s halten. Sofort erscheint ein Ring mit dem Hinweis, ihn für den Festivalbetrieb auszuschalten; wer vorher loslässt, öffnet nichts. Den Ring schaltet man unter System → Player aus, damit Besucher den Weg nicht entdecken; das Menü öffnet dann nach denselben 5 s.",
   ],
   [
     "Menü",

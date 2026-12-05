@@ -67,9 +67,10 @@ through the service mode and the web interface.
 
 ## Service mode
 
-**Hold |◀ and ▶| together for 5 s.** After 1 s a ring appears with
-„Servicemodus – weiter halten“ (keep holding). At a festival, turn the ring
-off in the web interface under System → Player, so visitors watching don't
+**Hold |◀ and ▶| together for 5 s.** At once a ring appears with
+„Servicemodus – weiter halten“ (keep holding), and below it a large hint
+that the ring can be turned off for a festival in the web interface under
+System → Player. Do that before a festival, so visitors watching don't
 learn the way in: the menu then opens after the same 5 s, with nothing
 shown before.
 

@@ -307,11 +307,13 @@ einem Neustart die Uhrzeit nicht.
   definierten Zustand. Zeit- und Szenentasten beeinflussen sich nur über die
   Regeln S3 und Z9.
 - **E6** Servicemodus. Öffnen: |◀ und ▶| gemeinsam `SERVICE_HALTEN` lang
-  halten; nach 1 s erscheint ein Fortschrittsring mit „Servicemodus – weiter
-  halten“, wer vorher loslässt, sieht nichts weiter. Der Ring lässt sich in
-  der Weboberfläche (System → Player) ausschalten, für Festivals, damit
-  Besucher den Weg nicht entdecken: Dann zeigt das Halten nichts, bis nach
-  derselben Zeit das Menü öffnet. Standard: an. Über dem Menü stehen
+  halten; sofort erscheint ein Fortschrittsring mit „Servicemodus – weiter
+  halten“, darunter groß der Hinweis, dass sich der Ring für den
+  Festivalbetrieb in der Weboberfläche (System → Player) ausschalten lässt.
+  Wer vorher loslässt, öffnet nichts. Ausgeschaltet, damit Besucher den Weg
+  nicht entdecken, zeigt das Halten nichts, bis nach derselben Zeit das Menü
+  öffnet. Standard: an; der Hinweis ab der ersten Sekunde soll dafür sorgen,
+  dass das Ausschalten vor dem Festival nicht vergessen wird. Über dem Menü stehen
   Statuszeilen, nur was beim Einrichten oder bei einem Fehler hilft:
   Version (für das Update), freier Speicher, die Uhrzeit nur, solange sie
   unbestätigt ist, WLAN-Modus und Adresse, Recorder, Zeit seit der letzten
