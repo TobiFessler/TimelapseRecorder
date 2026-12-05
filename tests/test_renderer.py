@@ -21,7 +21,7 @@ from zeitmaschine.player.renderer import (
     Renderer,
     wrap_lines,
 )
-from zeitmaschine.player.service import AimPicture, wlan_page
+from zeitmaschine.player.service import AimPicture, page_status, wlan_page
 from zeitmaschine.player.transport import Direction
 from zeitmaschine.player.view import (
     Edge,
@@ -440,7 +440,7 @@ def test_e6_service_screen_replaces_everything_else(make_renderer):
         overlay=overlay(),
         preview=card(),
         paused=True,
-        service=ServiceView(lines=("Szenen: 3",)),
+        service=ServiceView(lines=("Version 0.5.0",)),
     )
     screen = shot(make_renderer(), view, make_frame(grey(255)))
     drawn = screen.mean(axis=-1) > 40
@@ -522,7 +522,7 @@ def test_text_cache_keeps_only_the_64_texts_used_last(make_renderer, rendered):
 # --- Service mode (E6, E8) ---------------------------------------------------
 
 MENU = tuple(f"Eintrag {n}" for n in range(9))
-STATUS = ("Szenen: 3", "WLAN: unbekannt, —")
+STATUS = ("Version 0.5.0", "WLAN: unbekannt, —")
 
 
 def service_view(**kwargs):
@@ -647,7 +647,7 @@ def test_e6_the_status_leaves_the_menu_three_rows(
 
 @pytest.mark.parametrize(
     ("to", "above", "below"),
-    [(0, False, True), (6, True, True), (len(LONG_MENU) - 1, True, False)],
+    [(0, False, True), (8, True, True), (len(LONG_MENU) - 1, True, False)],
     ids=["first", "middle", "last"],
 )
 def test_e6_an_arrow_shows_where_menu_entries_are_hidden(
@@ -847,16 +847,12 @@ def test_e8_wlan_view_draws_its_qr_codes(
 
 # The longest a status gets: every line, an error and an action that wrap.
 MAX_STATUS = (
-    "Szenen: 12",
     "Version 0.5.0",
     "Frei: 101,2 GB",
-    "Verlorene Frames: 12345",
     "Uhrzeit: 04.12.2026 09:05, unbestätigt",
-    "WLAN: Hotspot „Zeitmaschine“, 10.42.0.1",
+    "WLAN: Hotspot (automatisch) „Zeitmaschine“, 192.168.100.100",
     "Recorder: meldet sich nicht (zuletzt: pausiert, Speicher knapp)",
-    "Live-Szene: aufbau-der-buehne-im-hof-mit-allen-helfern",
     "Letzte Aufnahme: vor 59 Minuten",
-    "Frei laut Recorder: 101,2 GB",
     LONG_ERROR,
     "Letzte Aktion: Neue Live-Szene „Live 04.12.2026“ gestartet " * 3,
 )
@@ -891,7 +887,8 @@ CLIENT_PAGE = wlan_page(
 def test_e8_qr_codes_and_captions_fit_the_screen_readable(
     make_renderer, drawn_codes, size, page, codes
 ):
-    view = View(service=ServiceView(lines=MAX_STATUS, page=ServicePage.WLAN))
+    lines = page_status(ServicePage.WLAN, (POWER_SINCE_BOOT, *MAX_STATUS))
+    view = View(service=ServiceView(lines=lines, page=ServicePage.WLAN))
 
     lit = shot(make_renderer(size=size), view, wlan=page).mean(axis=-1) > 40
 
@@ -917,23 +914,24 @@ def test_e8_wlan_lines_wrap_but_not_at_a_hyphen(make_renderer, rendered):
     assert not [text for text in rendered if text.endswith("-")]
 
 
-def test_e6_e8_the_wlan_view_drops_status_lines_but_not_the_camera_lines(
+def test_e8_the_wlan_view_shows_its_own_lines_not_the_status(
     make_renderer, rendered, drawn_codes
 ):
     renderer = make_renderer(size=(1920, 1080))
-    view = View(service=ServiceView(lines=MAX_STATUS, page=ServicePage.WLAN))
+    lines = page_status(ServicePage.WLAN, MAX_STATUS)
+    view = View(service=ServiceView(lines=lines, page=ServicePage.WLAN))
 
     renderer.draw(view, None, None, wlan=LONGEST_PAGE)
 
-    shown = {text.split(":")[0] for text in rendered}
-    assert {"Letzte Aufnahme", "Letzter Fehler", "Letzte Aktion"} <= shown
+    assert not set(MAX_STATUS) & set(rendered)
+    assert rendered[0].startswith("Modus: Hotspot")
     assert "Adresse: http://zeitmaschine-festival.local/" in rendered
     assert "oder http://192.168.100.100/" in rendered
-    # Repeated by the view itself, a second free space figure.
-    assert not {"WLAN", "Frei laut Recorder"} & shown
+    # The room the status left goes to the codes: on 1080 lines both get
+    # at least 8 screen pixels per module, three times the least.
     assert len(drawn_codes) == 2
     for modules, code, _ in drawn_codes:
-        assert code.width // modules >= 3
+        assert code.width // modules >= 8
 
 
 def test_e6_status_lines_are_wrapped_only_when_they_change(
@@ -1011,9 +1009,8 @@ def test_e6_the_power_line_is_first_amber_and_never_dropped_above_the_menu(
 def test_e8_the_power_line_stays_over_the_qr_codes(
     make_renderer, coloured, size
 ):
-    view = View(
-        service=ServiceView(lines=(POWER, *MAX_STATUS), page=ServicePage.WLAN)
-    )
+    lines = page_status(ServicePage.WLAN, (POWER, *MAX_STATUS))
+    view = View(service=ServiceView(lines=lines, page=ServicePage.WLAN))
 
     make_renderer(size=size).draw(view, None, None, wlan=LONGEST_PAGE)
 
@@ -1049,11 +1046,8 @@ POWER_SINCE_BOOT = "Strom: Unterspannung seit dem Start, jetzt gedrosselt"
 def test_e6_a_power_line_on_two_lines_is_amber_on_both(
     make_renderer, coloured, size, page
 ):
-    view = View(
-        service=ServiceView(
-            lines=(POWER_SINCE_BOOT, *MAX_STATUS), entries=MENU, page=page
-        )
-    )
+    lines = page_status(page, (POWER_SINCE_BOOT, *MAX_STATUS))
+    view = View(service=ServiceView(lines=lines, entries=MENU, page=page))
 
     make_renderer(size=size).draw(view, None, None, wlan=LONGEST_PAGE)
 
@@ -1075,7 +1069,7 @@ def test_e6_throttling_by_heat_is_a_plain_line(make_renderer, coloured):
 def test_e6_throttling_by_heat_is_dropped_for_room_like_other_status(
     make_renderer, choices, coloured
 ):
-    lines = (MAX_STATUS[0], "Jetzt gedrosselt", *MAX_STATUS[1:] * 2)
+    lines = ("Jetzt gedrosselt", *MAX_STATUS * 2)
 
     draw_menu(make_renderer(size=(320, 240)), choices, lines, 0)
 

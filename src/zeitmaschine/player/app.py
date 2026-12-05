@@ -693,14 +693,12 @@ class Player:  # pylint: disable=too-many-instance-attributes
         status = self._catalog.recorder_status
         status_age_s = self._status_age_s()
         power = self._power[0]
+        confirmed = status_clock_confirmed(status, status_age_s)
         lines = (
             *((power,) if power else ()),
             f"Version {self._version}",
             f"Frei: {free_text}",
-            f"Verlorene Frames: {self.lost_frames.lost}",
-            clock_line(
-                datetime.now(), status_clock_confirmed(status, status_age_s)
-            ),
+            *(() if confirmed else (clock_line(datetime.now()),)),
             network_line(network),
             *recorder_lines(status, status_age_s, self._catalog.live_age_s),
         )
