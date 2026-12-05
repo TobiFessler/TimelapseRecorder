@@ -876,7 +876,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
         wall = frame_time.wall if frame_time.wall_confirmed else None
         parts = []
         if day > 0.0:
-            parts.append(TimePart(day_text(frame_time.elapsed_s), day))
+            parts.append(TimePart(day_text(frame_time.day), day))
         if hours > 0.0:
             minutes = alpha(settings.minutes) > 0.0
             # Whether the day ever shows, not whether it shows now: the

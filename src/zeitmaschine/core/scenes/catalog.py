@@ -6,6 +6,7 @@ render loop never touch the disk (S10, L1, L7).
 
 import csv
 import logging
+import math
 import os
 import time
 from collections.abc import Callable, Sequence
@@ -35,6 +36,8 @@ from zeitmaschine.core.scenes.format import (
 
 logger = logging.getLogger(__name__)
 
+_DAY_S = 86400.0
+
 
 @dataclass(frozen=True)
 class SceneInfo:  # pylint: disable=too-many-instance-attributes
@@ -61,10 +64,12 @@ class SceneInfo:  # pylint: disable=too-many-instance-attributes
 class FrameTime:
     """When a frame was recorded (O6, L9).
 
-    elapsed_s counts from the recording start; wall is local time and only
-    shown when wall_confirmed.
+    day is the day of the recording, counted from 1; elapsed_s counts from
+    the recording start; wall is local time and only shown when
+    wall_confirmed.
     """
 
+    day: int
     elapsed_s: float
     wall: datetime | None
     wall_confirmed: bool
@@ -348,7 +353,8 @@ class Catalog:  # pylint: disable=too-many-instance-attributes
         entry, since_start = frames[index], times[index]
         if since_start is None:
             return None
-        return FrameTime(since_start, entry.wall, entry.wall_confirmed)
+        day = _day(scene.meta.start_wall, since_start)
+        return FrameTime(day, since_start, entry.wall, entry.wall_confirmed)
 
     def scene(self, scene_id: str) -> Scene | None:
         """The loaded scene with this id, for frame paths and live reloads."""
@@ -520,6 +526,26 @@ def _wall_since_start(
     # naive ones, an hour off across a DST change. A clock corrected back
     # a little after the start must not give day 0.
     return max(0.0, entry.wall.timestamp() - start.timestamp())
+
+
+def _day(start: datetime | None, since_start: float) -> int:
+    """O6: the calendar day of a frame, 1 on the date of the start.
+
+    Without a start there is no date to count from, so a day is 24 h of
+    the time since the recording start.
+    """
+    if start is not None:
+        # Dates in the Pi's time zone, not in the offset the start was
+        # stored with; from a timestamp, so the frame's date follows a DST
+        # change.
+        try:
+            shown = datetime.fromtimestamp(start.timestamp() + since_start)
+            return (shown.date() - start.astimezone().date()).days + 1
+        except (OverflowError, OSError, ValueError):
+            # A local date outside years 1-9999 has no calendar day, and
+            # broken scene data must not stop the player (S10).
+            pass
+    return math.floor(since_start / _DAY_S) + 1
 
 
 def _info(scene: Scene, is_live: bool, live_fresh: bool) -> SceneInfo:

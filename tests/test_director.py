@@ -2413,12 +2413,12 @@ def test_o4_pause_symbol_follows_play_at_once_during_a_ride():
     ("frame_time", "label"),
     [
         pytest.param(
-            FrameTime(2 * DAY + 50_000, datetime(2026, 7, 3, 14, 32), True),
+            FrameTime(3, 2 * DAY + 50_000, datetime(2026, 7, 3, 14, 32), True),
             "Tag 03 · 14:32",
             id="wall-confirmed",
         ),
         pytest.param(
-            FrameTime(2 * DAY + 50_000, datetime(2026, 7, 3, 14, 32), False),
+            FrameTime(3, 2 * DAY + 50_000, datetime(2026, 7, 3, 14, 32), False),
             "Tag 03 · 13:53",
             id="l9-wall-unconfirmed",
         ),
@@ -2442,7 +2442,9 @@ def test_o6_overlay_shows_the_real_time_of_the_frame(frame_time, label):
     ],
 )
 def test_o7_live_scene_shows_jetzt_at_the_newest_frame(fresh, pause_t, label):
-    times = {("live", i): FrameTime(i * 60.0, None, False) for i in range(30)}
+    times = {
+        ("live", i): FrameTime(1, i * 60.0, None, False) for i in range(30)
+    }
     director, _ = make(scene("live", 30, live=True, fresh=fresh), times=times)
     tap(director, PLAY, 1.0)
     tap(director, PLAY, pause_t)
@@ -2451,7 +2453,9 @@ def test_o7_live_scene_shows_jetzt_at_the_newest_frame(fresh, pause_t, label):
 
 
 def test_o7_jetzt_stays_while_playback_catches_up_with_a_new_frame():
-    times = {("live", i): FrameTime(i * 60.0, None, False) for i in range(31)}
+    times = {
+        ("live", i): FrameTime(1, i * 60.0, None, False) for i in range(31)
+    }
     director, catalog = make(
         scene("live", 30, live=True, fresh=True), times=times
     )
@@ -2473,7 +2477,7 @@ ALWAYS, ON_PRESS, NEVER = (
 EVERY = ("title", "symbol", "progress_bar", "day", "hours", "minutes")
 # 14:32 on the third day of the recording, on a confirmed clock.
 FRAME_TIME = FrameTime(
-    2 * 86400 + 14 * 3600 + 32 * 60, datetime(2026, 5, 3, 14, 32), True
+    3, 2 * 86400 + 14 * 3600 + 32 * 60, datetime(2026, 5, 3, 14, 32), True
 )
 
 
@@ -2578,7 +2582,7 @@ def test_o6_without_a_clock_the_day_setting_decides_how_hours_count(
     day, resting
 ):
     chosen = OverlaySettings(day=day, hours=ALWAYS, minutes=ALWAYS)
-    unconfirmed = FrameTime(DAY + 3 * 3600 + 30 * 60, None, False)
+    unconfirmed = FrameTime(2, DAY + 3 * 3600 + 30 * 60, None, False)
     director, _ = make(
         scene("a"), times={("a", FPS): unconfirmed}, overlay=chosen
     )
@@ -2606,7 +2610,9 @@ def test_o10_a_part_shown_always_stays_while_the_rest_fades():
 
 
 def test_o10_jetzt_shows_while_a_part_of_the_time_shows():
-    times = {("live", i): FrameTime(i * 60.0, None, False) for i in range(30)}
+    times = {
+        ("live", i): FrameTime(1, i * 60.0, None, False) for i in range(30)
+    }
     chosen = OverlaySettings(day=NEVER, hours=ALWAYS, minutes=NEVER)
     director, _ = make(
         scene("live", 30, live=True, fresh=True), times=times, overlay=chosen
@@ -2655,16 +2661,16 @@ def test_l5_live_text_uses_the_dative(real, text):
 
 
 @pytest.mark.parametrize(
-    ("elapsed", "wall", "text"),
+    ("day", "elapsed", "wall", "text"),
     [
-        (0.0, None, "Tag 01 · 00:00"),
-        (2 * DAY + 14 * 3600 + 3599, None, "Tag 03 · 14:59"),
-        (2 * DAY + 1, datetime(2026, 7, 3, 14, 32, 59), "Tag 03 · 14:32"),
-        (99 * DAY, None, "Tag 100 · 00:00"),
+        (1, 0.0, None, "Tag 01 · 00:00"),
+        (3, 2 * DAY + 14 * 3600 + 3599, None, "Tag 03 · 14:59"),
+        (3, 2 * DAY + 1, datetime(2026, 7, 3, 14, 32, 59), "Tag 03 · 14:32"),
+        (100, 99 * DAY, None, "Tag 100 · 00:00"),
     ],
 )
-def test_o6_time_label_shows_day_and_clock_or_hours(elapsed, wall, text):
-    assert time_label(elapsed, wall) == text
+def test_o6_time_label_shows_day_and_clock_or_hours(day, elapsed, wall, text):
+    assert time_label(day, elapsed, wall) == text
 
 
 WALL = datetime(2026, 7, 3, 14, 32, 59)

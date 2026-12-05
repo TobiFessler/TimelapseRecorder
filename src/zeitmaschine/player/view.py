@@ -215,18 +215,18 @@ def ago_text(seconds: float) -> str:
     return f"vor {_span(seconds, dative=True)}"
 
 
-def time_label(elapsed_s: float, wall: datetime | None) -> str:
+def time_label(day: int, elapsed_s: float, wall: datetime | None) -> str:
     """Real time at a frame (O6), e.g. `Tag 03 · 14:32` or `Tag 03 · 14 h`.
 
     wall is the frame's confirmed local time (L9); without it the label
     counts hours since the start of the recording day.
     """
-    return f"{day_text(elapsed_s)}{TIME_SEPARATOR}{clock_text(elapsed_s, wall)}"
+    return f"{day_text(day)}{TIME_SEPARATOR}{clock_text(elapsed_s, wall)}"
 
 
-def day_text(elapsed_s: float) -> str:
+def day_text(day: int) -> str:
     """The day of the recording at a frame (O6), e.g. `Tag 03`."""
-    return f"Tag {math.floor(elapsed_s / _DAY_S) + 1:02d}"
+    return f"Tag {day:02d}"
 
 
 def clock_text(

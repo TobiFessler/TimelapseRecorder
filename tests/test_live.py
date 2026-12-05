@@ -247,7 +247,7 @@ class FakeCatalog:
 
     def frame_time(self, _scene_id, index):
         """An hour per frame, without a wall time."""
-        return FrameTime(index * 3600.0, None, False)
+        return FrameTime(index // 24 + 1, index * 3600.0, None, False)
 
     def grow(self, frames):
         """New frames arrived."""
@@ -361,6 +361,7 @@ RESTARTS = [
 
 
 @pytest.mark.parametrize(("start_wall", "confirmed", "label", "_"), RESTARTS)
+@pytest.mark.usefixtures("berlin")
 def test_o6_day_counts_from_start_wall_when_the_wall_time_is_confirmed(
     data_dir, start_wall, confirmed, label, _
 ):

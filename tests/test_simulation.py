@@ -36,7 +36,7 @@ class GrowingCatalog:
 
     def frame_time(self, _scene_id, index):
         """Every frame a minute after the one before."""
-        return FrameTime(index * 60.0, None, False)
+        return FrameTime(index // 1440 + 1, index * 60.0, None, False)
 
     def add(self, frames, live=False):
         """Append a scene."""

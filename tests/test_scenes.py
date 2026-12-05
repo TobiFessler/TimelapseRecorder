@@ -607,12 +607,126 @@ def test_o6_frame_time_carries_what_the_frame_line_knows(data_dir):
     make_scene(data_dir, "a", frames=frames)
     catalog = Catalog(data_dir)
     assert [catalog.frame_time("a", i) for i in range(4)] == [
-        FrameTime(0.0, START, True),
-        FrameTime(10.0, START + timedelta(seconds=10), False),
+        FrameTime(1, 0.0, START, True),
+        FrameTime(1, 10.0, START + timedelta(seconds=10), False),
         None,
         None,
     ]
     assert catalog.frame_time("unknown", 0) is None
+
+
+CEST = timezone(timedelta(hours=2))
+
+
+@pytest.mark.parametrize(
+    ("start", "wall", "day"),
+    [
+        pytest.param(
+            datetime(2026, 7, 1, 22, 0, tzinfo=CEST),
+            datetime(2026, 7, 2, 1, 0, tzinfo=CEST),
+            2,
+            id="after-midnight",
+        ),
+        pytest.param(
+            datetime(2026, 7, 1, 8, 0, tzinfo=CEST),
+            datetime(2026, 7, 1, 23, 59, tzinfo=CEST),
+            1,
+            id="before-midnight",
+        ),
+        pytest.param(
+            datetime(2026, 10, 25, 0, 30, tzinfo=CEST),
+            datetime(2026, 10, 25, 23, 59, tzinfo=CET),
+            1,
+            id="dst-ends-24.5-h-later-same-date",
+        ),
+        pytest.param(
+            datetime(2026, 3, 28, 23, 30, tzinfo=CET),
+            datetime(2026, 3, 29, 23, 45, tzinfo=CEST),
+            2,
+            id="dst-starts-23-h-later-next-date",
+        ),
+        pytest.param(
+            datetime(2026, 7, 1, 20, 0, tzinfo=timezone.utc),
+            datetime(2026, 7, 2, 1, 0, tzinfo=CEST),
+            2,
+            id="start-stored-in-utc-counts-in-local-time",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("berlin")
+def test_o6_the_day_counts_calendar_days_from_the_start_date(
+    data_dir, start, wall, day
+):
+    elapsed = wall.timestamp() - start.timestamp()
+    frames = [entry(0, elapsed, wall, confirmed=True)]
+    make_scene(data_dir, "a", replace(META, start_wall=start), frames)
+
+    assert Catalog(data_dir).frame_time("a", 0).day == day
+
+
+@pytest.mark.usefixtures("berlin")
+def test_o6_an_unconfirmed_frame_takes_the_day_of_its_shown_time(data_dir):
+    start = datetime(2026, 7, 1, 22, 0, tzinfo=CEST)
+    after_midnight = 3 * 3600.0
+    frames = [
+        entry(0, 0.0, start, confirmed=True),
+        entry(1, after_midnight, start + timedelta(hours=3), confirmed=True),
+        # A restart without network: the clock went back a day and
+        # elapsed_s went on from the frame before.
+        entry(2, after_midnight + 10.0, start - timedelta(days=1)),
+        entry(3, 35 * 3600.0, datetime(2026, 7, 3, 9, 0, tzinfo=CEST), True),
+    ]
+    make_scene(data_dir, "a", replace(META, start_wall=start), frames)
+    catalog = Catalog(data_dir)
+
+    assert [catalog.frame_time("a", i).day for i in range(4)] == [1, 2, 2, 3]
+
+
+@pytest.mark.parametrize(
+    ("start", "elapsed", "day"),
+    [
+        pytest.param(
+            datetime(9999, 12, 31, 23, 0, tzinfo=timezone.utc),
+            90000.0,
+            2,
+            id="unconfirmed-frame-past-year-9999",
+        ),
+        pytest.param(
+            datetime(9999, 12, 31, 20, 0, tzinfo=timezone(-timedelta(hours=5))),
+            0.0,
+            1,
+            id="start-past-year-9999-in-local-time",
+        ),
+        pytest.param(
+            datetime(1, 1, 1, 3, 0, tzinfo=CEST),
+            0.0,
+            1,
+            id="start-before-year-1-in-local-time",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("berlin")
+def test_o6_a_date_out_of_range_falls_back_to_24_h_days(
+    data_dir, start, elapsed, day
+):
+    frames = [entry(0, elapsed)]
+    make_scene(data_dir, "a", replace(META, start_wall=start), frames)
+
+    assert Catalog(data_dir).frame_time("a", 0).day == day
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "day"), [(86399.0, 1), (86400.0, 2), (99 * 86400.0, 100)]
+)
+def test_o6_without_a_start_a_day_is_24_h_since_the_start(
+    data_dir, elapsed, day
+):
+    # The confirmed wall time is past midnight already; without a start
+    # there is no date to count from.
+    wall = START + timedelta(seconds=elapsed)
+    make_scene(data_dir, "a", frames=[entry(0, elapsed, wall, True)])
+
+    assert Catalog(data_dir).frame_time("a", 0).day == day
 
 
 @pytest.mark.parametrize(
