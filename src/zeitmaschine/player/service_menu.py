@@ -1,10 +1,10 @@
 """The service mode's menu and texts (E6, E8): data only, no logic.
 
-The director walks this menu; the app names an action's outcome by its
-entry's label. The hotspot entry says what Ja does: to the hotspot or to a
-known WLAN, as the WLAN is now. It says "wechseln", not "einschalten": the
-one replaces the other. The menu label must fit a row on a portrait
-screen; the question says the rest.
+The director walks this menu and the WLAN submenu below it; the app names
+an action's outcome by its entry's label. The hotspot entry says what Ja
+does: to the hotspot or to a known WLAN, as the WLAN is now. It says
+"wechseln", not "einschalten": the one replaces the other. The menu label
+must fit a row on a portrait screen; the question says the rest.
 """
 
 import enum
@@ -36,12 +36,15 @@ class ServiceAction(enum.Enum):
 
 @dataclass(frozen=True)
 class Entry:
-    """A menu entry: a page it opens, or an action it asks question for."""
+    """A menu entry: a page it opens, an action it asks question for, the
+    WLAN submenu it opens (submenu), or, with none of these, the way back
+    from that submenu."""
 
     label: str
     page: ServicePage | None = None
     action: ServiceAction | None = None
     question: str = ""
+    submenu: bool = False
 
 
 HOTSPOT_ON = Entry(
@@ -63,17 +66,17 @@ HOTSPOT_OFF = Entry(
         "Reichweite."
     ),
 )
-# The texts of the service mode (E6, E8), the menu in the spec's order;
-# HOTSPOT_ON stands for the hotspot entry, see menu().
+NEW_PASSWORD = Entry(
+    "Hotspot-WLAN-Passwort neu",
+    action=ServiceAction.NEW_PASSWORD,
+    question="Wirklich neues Hotspot-WLAN-Passwort?",
+)
+# The WLAN submenu's title: the label of the main menu's entry for it.
+WLAN_TITLE = "WLAN & Weboberfläche"
+# The texts of the service mode (E6, E8), the menu in the spec's order.
 MENU = (
     Entry("Kamera ausrichten", page=ServicePage.AIM),
-    Entry("WLAN & Weboberfläche", page=ServicePage.WLAN),
-    HOTSPOT_ON,
-    Entry(
-        "Hotspot-WLAN-Passwort neu",
-        action=ServiceAction.NEW_PASSWORD,
-        question="Wirklich neues Hotspot-WLAN-Passwort?",
-    ),
+    Entry(WLAN_TITLE, submenu=True),
     Entry("Tastentest", page=ServicePage.KEY_TEST),
     Entry(
         "Neue Live-Szene",
@@ -104,18 +107,37 @@ MENU = (
         question="Wirklich zum Desktop wechseln?",
     ),
 )
+# Where the WLAN submenu goes back to in the main menu.
+WLAN_INDEX = next(i for i, e in enumerate(MENU) if e.submenu)
+WLAN_PAGE = Entry("Adresse & QR-Codes", page=ServicePage.WLAN)
+BACK = Entry("Zurück")
 # The label of each action's entry, for its outcome line (E6).
 ACTION_LABELS = {
-    entry.action: entry.label for entry in (*MENU, HOTSPOT_OFF) if entry.action
+    entry.action: entry.label
+    for entry in (*MENU, HOTSPOT_ON, HOTSPOT_OFF, NEW_PASSWORD)
+    if entry.action
 }
 
 
-def menu(hotspot_on: bool) -> tuple[Entry, ...]:
-    """The menu whose hotspot entry turns a running hotspot off, and
-    otherwise on: also when the WLAN mode is unknown, as on the Mac."""
-    if not hotspot_on:
-        return MENU
-    return tuple(HOTSPOT_OFF if e is HOTSPOT_ON else e for e in MENU)
+def wlan_menu(hotspot_on: bool) -> tuple[Entry, ...]:
+    """The WLAN submenu (E8). Its hotspot entry turns a running hotspot
+    off, and otherwise on: also when the WLAN mode is unknown, as on the
+    Mac. A new hotspot password is offered only while the hotspot runs;
+    with five buttons an entry that does nothing would only confuse."""
+    if hotspot_on:
+        return (WLAN_PAGE, HOTSPOT_OFF, NEW_PASSWORD, BACK)
+    return (WLAN_PAGE, HOTSPOT_ON, BACK)
+
+
+def same_entry(entries: tuple[Entry, ...], entry: Entry, index: int) -> int:
+    """Where entry is in entries, which replaced a menu that had it at
+    index: the hotspot entry stays chosen as it turns into its other self;
+    for an entry that is gone the one now at its place, or the last."""
+    twins = {HOTSPOT_ON: HOTSPOT_OFF, HOTSPOT_OFF: HOTSPOT_ON}
+    for candidate in (entry, twins.get(entry)):
+        if candidate in entries:
+            return entries.index(candidate)
+    return min(index, len(entries) - 1)
 
 
 # "Abbrechen" comes first and is preselected.
@@ -139,6 +161,11 @@ MENU_LEGEND = (
     LegendItem((Button.PLAY,), "Öffnen"),
     LegendItem((Button.PREV, Button.NEXT), "Schließen"),
 )
+# In the WLAN submenu |◀ and ▶| go back to the main menu.
+SUBMENU_LEGEND = (
+    *MENU_LEGEND[:2],
+    LegendItem(MENU_LEGEND[2].buttons, "Zurück"),
+)
 # ◀◀ and ▶▶ only move the highlight; Play does what the chosen button
 # says; |◀ and ▶| cancel at once.
 DIALOG_LEGEND = (
@@ -146,7 +173,8 @@ DIALOG_LEGEND = (
     LegendItem((Button.PLAY,), "Bestätigen"),
     LegendItem((Button.PREV, Button.NEXT), "Abbrechen"),
 )
-# Kamera ausrichten and WLAN & Weboberfläche: any button goes back to the menu.
+# Kamera ausrichten and Adresse & QR-Codes: any button goes back to the
+# menu it was opened from.
 PAGE_LEGEND = (LegendItem(_ALL, "Zurück"),)
 # The key test takes every button; only waiting closes it.
 KEY_TEST_LEGEND = (
@@ -155,11 +183,15 @@ KEY_TEST_LEGEND = (
 )
 
 
-def legend(page: ServicePage | None, dialog: bool) -> tuple[LegendItem, ...]:
-    """The legend for the menu, a dialog over it, or the page in its
-    place."""
+def legend(
+    page: ServicePage | None, dialog: bool, submenu: bool = False
+) -> tuple[LegendItem, ...]:
+    """The legend for the menu or the WLAN submenu, a dialog over it, or
+    the page in its place."""
     if page is ServicePage.KEY_TEST:
         return KEY_TEST_LEGEND
     if page is not None:
         return PAGE_LEGEND
-    return DIALOG_LEGEND if dialog else MENU_LEGEND
+    if dialog:
+        return DIALOG_LEGEND
+    return SUBMENU_LEGEND if submenu else MENU_LEGEND
