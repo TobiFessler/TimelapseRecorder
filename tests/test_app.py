@@ -18,7 +18,7 @@ import pytest
 import simplejpeg
 
 from zeitmaschine.core.config import Config
-from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.core.events import Button, KeyEvent, RawEvent, ServiceKey
 from zeitmaschine.core.params import Params
 from zeitmaschine.core.player_settings import (
     PLAYER_FILE,
@@ -98,7 +98,8 @@ class FakeClock:
 
 
 class ScriptedSource:
-    """Input by script: at poll n, the (button, pressed) edges of script[n]."""
+    """Input by script: at poll n, the (button, pressed) edges and the
+    keyboard's service keys of script[n]."""
 
     def __init__(self, script=None):
         self.script = script or {}
@@ -115,7 +116,14 @@ class ScriptedSource:
         """The scripted edges of this poll."""
         edges = self.script.get(self.polls, [])
         self.polls += 1
-        return [RawEvent(b, pressed, False, now) for b, pressed in edges]
+        return [
+            (
+                KeyEvent(edge, now)
+                if isinstance(edge, ServiceKey)
+                else RawEvent(edge[0], edge[1], False, now)
+            )
+            for edge in edges
+        ]
 
     def close(self):
         """Remembers that the player closed it."""
@@ -369,6 +377,36 @@ def test_e6_service_screen_shows_the_status_lines(make_player):
     ]
     assert lines[-3].endswith(", unbestätigt")
     assert lines[-2] == "WLAN: Hotspot „Zeitmaschine“, 10.42.0.1"
+
+
+def key_script(keys):
+    """The keyboard's service keys, one per poll from poll 5."""
+    return {5 + i: [key] for i, key in enumerate(keys)}
+
+
+@pytest.mark.usefixtures("fast_upkeep")
+def test_e6_a_keyboard_opens_and_works_the_service_mode(make_player, calls):
+    keys = [ServiceKey.OPEN, *[ServiceKey.DOWN] * HOTSPOT, ServiceKey.ENTER]
+    keys += [ServiceKey.DOWN, ServiceKey.ENTER]
+    player = make_player(ScriptedSource(key_script(keys)))
+
+    play_on(player, 20)
+    wait_until(lambda: calls)
+
+    assert player.step().view.service.selected == HOTSPOT
+    assert calls == ["hotspot on"]
+
+
+def test_e6_service_keys_do_nothing_while_the_service_mode_is_closed(
+    make_player,
+):
+    keys = [ServiceKey.DOWN, ServiceKey.ENTER, ServiceKey.CLOSE]
+    player = make_player(ScriptedSource(key_script(keys)))
+
+    refreshes = [player.step() for _ in range(20)]
+
+    assert all(r.view.service is None for r in refreshes)
+    assert refreshes[-1].view.preview is not None  # the title card holds
 
 
 def _escape(source, player):

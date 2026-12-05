@@ -23,7 +23,7 @@ from typing import Any, Protocol
 import pygame
 
 from zeitmaschine.core.config import Config, DisplaySettings
-from zeitmaschine.core.events import Button, RawEvent
+from zeitmaschine.core.events import Button, KeyEvent, RawEvent
 from zeitmaschine.core.player_settings import (
     PlayerSettings,
     default_settings,
@@ -89,8 +89,9 @@ class InputSource(Protocol):
     def initially_down(self) -> Iterable[Button]:
         """Buttons already held at start (E4)."""
 
-    def poll(self, now: float) -> list[RawEvent]:
-        """The raw events since the last call."""
+    def poll(self, now: float) -> list[RawEvent | KeyEvent]:
+        """The raw events since the last call; a keyboard's service keys
+        as KeyEvents, which pass the input gate by."""
 
     def close(self) -> None:
         """Release the device; the player calls it once it closes."""
@@ -269,6 +270,9 @@ class Player:  # pylint: disable=too-many-instance-attributes
         """One refresh: input, director, frame, draw, present."""
         t = self._clock()
         for raw in self._source.poll(t):
+            if isinstance(raw, KeyEvent):
+                self._director.handle_key(raw)  # only the service mode
+                continue
             for event in self._gate.feed(raw):
                 self._director.handle(event)
         for event in self._gate.tick(t):
