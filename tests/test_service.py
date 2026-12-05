@@ -29,7 +29,6 @@ from zeitmaschine.player.service import (
     QR_QUIET_ZONE,
     STATUS_DROPS,
     THROTTLED_STATUS,
-    UPDATE_SHOWN_S,
     Aim,
     UpdateStatus,
     aim_text,
@@ -815,10 +814,4 @@ def test_e6_no_power_line_when_nothing_is_set_or_known(flags):
     ],
 )
 def test_e8_the_last_action_line_tells_how_the_web_join_went(join, line):
-    assert join_line(join, now=10.0) == line
-
-
-def test_e8_a_web_join_an_hour_ago_is_no_longer_shown():
-    join = JoinOutcome("Atelier", JoinState.CONNECTED, None, 0.0)
-
-    assert join_line(join, now=UPDATE_SHOWN_S + 1) == ""
+    assert join_line(join) == line

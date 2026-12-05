@@ -632,12 +632,12 @@ def gigabytes(size: int) -> str:
     return f"{size / 1e9:.1f} GB".replace(".", ",")
 
 
-def join_line(join: JoinOutcome | None, now: float | None = None) -> str:
+def join_line(join: JoinOutcome | None) -> str:
     """The last join of a new WLAN from the web interface (E8) for the
-    "Letzte Aktion" line, in German; empty without one, or for one older
-    than UPDATE_SHOWN_S, as an update's."""
-    now = time.time() if now is None else now
-    if join is None or now - join.at > UPDATE_SHOWN_S:
+    "Letzte Aktion" line, in German; empty without one. Its file is gone
+    at every boot; no age counts, as NTP may set the clock after a join
+    (a Pi 3 has no clock of its own)."""
+    if join is None:
         return ""
     name = f"WLAN „{join.ssid}“" if join.ssid else "WLAN"
     if join.state is JoinState.JOINING:

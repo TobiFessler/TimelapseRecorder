@@ -649,27 +649,30 @@ join_reason() {
 # A stop meanwhile waits: only systemd's SIGKILL can cut it short.
 join_back() {
     local tries=0
-    trap - EXIT
     trap '' TERM INT
+    trap - EXIT
     set +e
     say "not joined ($1); the hotspot comes back"
     nmcli connection delete uuid "$JOIN_UUID" >/dev/null 2>&1
     rm -f "$JOIN_FILE"
-    join_result failed "$1"
     until nmcli --wait "$WAIT_S" connection up uuid "$UUID"; do
         tries=$((tries + 1))
         if ((tries == 3)); then
             # The last resort: NetworkManager keeps trying by itself, and
             # the next boot is the hotspot too.
-            write_profile true "$(<"$PASSWORD_FILE")"
+            join_result failed "$1"
+            (write_profile true "$(<"$PASSWORD_FILE")")
             die "the hotspot did not come up; NetworkManager keeps trying"
         fi
         sleep 2
     done
+    # Only now: the screens say the hotspot is back.
+    join_result failed "$1"
     if [[ -n $AUTO_WAS ]]; then
         printf '%s\n' "$AUTO_WAS" | write_file "$FALLBACK_FILE" 644 root
     fi
-    write_profile "$BOOT_WAS" "$(<"$PASSWORD_FILE")" ||
+    # A subshell: write_profile dies on a refused load.
+    (write_profile "$BOOT_WAS" "$(<"$PASSWORD_FILE")") ||
         say "the hotspot is on, but its mode at boot may be off"
     say "hotspot on again: http://$ADDRESS/"
 }
@@ -682,7 +685,8 @@ cmd_join() {
     join_result joining
     # Until the hotspot goes down, a kill or an error changes nothing else.
     trap 'join_result failed failed' EXIT
-    trap 'exit 143' TERM INT
+    # Ignored from the first stop on: the way back must not be cut short.
+    trap 'trap "" TERM INT; exit 143' TERM INT
     sleep "$JOIN_DELAY_S"
     JOIN_UUID=$(<"$NEW_UUID")
     hex=$(bytes "$SSID" x1 | tr -d ' \n')
