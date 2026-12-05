@@ -18,6 +18,10 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 # zm update checks GET http://127.0.0.1/api/health: zm assumes [web] port
 # 80, and with another port every zm update rolls back.
 ExecStart=@VENV@/bin/python -m zeitmaschine web --data-dir @DATA_DIR@
+# /run/zeitmaschine-web, only the user's: the request to join a new WLAN,
+# with its password, for zeitmaschine-wlan join (E8).
+RuntimeDirectory=zeitmaschine-web
+RuntimeDirectoryMode=0700
 Restart=always
 # 2 s, growing to 30 s while it keeps failing: an error in config.toml
 # (exit 78) retries every 30 s, and the web interface comes back on its

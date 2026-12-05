@@ -1,0 +1,16 @@
+# Rendered by zm install from deploy/zeitmaschine-wlan-join.service.
+# The web interface starts it to join a new WLAN (spec E8); the polkit
+# rule allows it. zeitmaschine-wlan join reads the network and password
+# from the web service's request file: neither is on a command line.
+[Unit]
+Description=Zeitmaschine: join a new WLAN, else the hotspot again (E8)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/zeitmaschine-wlan join
+# 3 s for the web's answer, 45 s for the network, then up to some 20 s to
+# bring the hotspot back. A stop or this timeout brings it back as well:
+# the helper's trap, within the default TimeoutStopSec.
+TimeoutStartSec=120
+# The desktop entry or zm mode desktop must not stop it halfway.
+IgnoreOnIsolate=yes
