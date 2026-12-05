@@ -41,6 +41,7 @@ from zeitmaschine.core.scenes.format import (
 )
 from zeitmaschine.inputs.input_gate import InputGate
 from zeitmaschine.pi.network import NetworkMode, NetworkState, local_name
+from zeitmaschine.pi.power import Throttled
 from zeitmaschine.pi.system import Actions
 from zeitmaschine.player.director import Director
 from zeitmaschine.player.frames import Frame, FrameLoader, jpeg_decoder
@@ -56,6 +57,7 @@ from zeitmaschine.player.service import (
     gigabytes,
     live_title,
     network_line,
+    power_line,
     read_update_status,
     recorder_lines,
     scene_titles,
@@ -73,6 +75,9 @@ logger = logging.getLogger(__name__)
 WINDOW_SIZE = (540, 960)
 HEARTBEAT_S = 5.0
 CATALOG_REFRESH_S = 2.0
+# How often the firmware's under-voltage and throttling bits are read,
+# service mode or not, so the log tells of a weak power supply.
+POWER_READ_S = 10.0
 # Used when the driver does not report the display's refresh rate.
 DEFAULT_HZ = 60.0
 
@@ -196,6 +201,9 @@ class Player:  # pylint: disable=too-many-instance-attributes
         self._session = 0
         # Swapped whole by the background thread, read by the render loop.
         self._status_lines: tuple[int, tuple[str, ...]] = (0, ())
+        # The status's power line (None for none) and the since-boot bits
+        # last logged; background thread only.
+        self._power: tuple[str | None, int] = (None, 0)
         self._aim_picture: AimPicture | None = None
         self._wlan_page: WlanPage | None = None
         # Aim requests the background thread runs; _wake hurries it.
@@ -432,7 +440,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
         """Service actions, camera preview, catalog refresh, status lines
         and heartbeat, until close()."""
         generations: dict[str, tuple[Scene, int]] = {}
-        next_refresh = next_heartbeat = 0.0
+        next_refresh = next_heartbeat = next_power = 0.0
         beat_steps: int | None = None
         beats = 0
         while True:
@@ -447,7 +455,10 @@ class Player:  # pylint: disable=too-many-instance-attributes
                 self._check_update()
                 if self._refresh_now.is_set():
                     self._refresh_now.clear()
-                    next_refresh = now
+                    next_refresh = next_power = now
+                if now >= next_power:
+                    next_power = now + POWER_READ_S
+                    self._read_power()
                 if now >= next_refresh:
                     next_refresh = now + CATALOG_REFRESH_S
                     self._refresh_catalog(generations)
@@ -479,6 +490,19 @@ class Player:  # pylint: disable=too-many-instance-attributes
             self._wake.wait(_UPKEEP_TICK_S)
             if self._stop.is_set():
                 return
+
+    def _read_power(self) -> None:
+        """The power line from the firmware's bits; a warning in the log
+        when the since-boot bits first show or change, which they do at
+        most four times a boot, not at every read."""
+        bits = self._actions.throttled()
+        line = power_line(None if bits is None else Throttled.of(bits))
+        logged = self._power[1]
+        since_boot = 0 if bits is None else bits >> 16
+        if since_boot and since_boot != logged:
+            logger.warning("power: %s (get_throttled=%#x)", line, bits)
+            logged = since_boot
+        self._power = (line, logged)
 
     def _run_jobs(self) -> None:
         """Start or stop the camera preview as asked."""
@@ -657,7 +681,9 @@ class Player:  # pylint: disable=too-many-instance-attributes
             free_text = UNKNOWN
         status = self._catalog.recorder_status
         status_age_s = self._status_age_s()
+        power = self._power[0]
         lines = (
+            *((power,) if power else ()),
             f"Version {self._version}",
             f"Frei: {free_text}",
             f"Verlorene Frames: {self.lost_frames.lost}",

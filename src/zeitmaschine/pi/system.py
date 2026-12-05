@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from zeitmaschine.pi.network import NetworkState, Wlan, network_address
+from zeitmaschine.pi.power import read_throttled
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,9 @@ class Actions:  # pylint: disable=too-many-instance-attributes
     asks systemd whether the update unit runs. network_state
     is read in the player's background thread every CATALOG_REFRESH_S
     while the service mode is open or opening, and never raises: what it
-    cannot read is None or NetworkMode.UNKNOWN. linux_actions() are the
+    cannot read is None or NetworkMode.UNKNOWN. throttled, the firmware's
+    under-voltage and throttling bits (power.py), is read there every
+    POWER_READ_S; None where it cannot be read. linux_actions() are the
     Pi's; log_only_actions(), for the Mac and tests, only log.
     """
 
@@ -49,6 +52,7 @@ class Actions:  # pylint: disable=too-many-instance-attributes
     start_update: Callable[[], bool]
     update_running: Callable[[], bool]
     network_state: Callable[[], NetworkState]
+    throttled: Callable[[], int | None] = lambda: None
 
 
 def log_only_actions() -> Actions:
@@ -130,6 +134,7 @@ def linux_actions() -> Actions:
         start_update=start_update,
         update_running=update_running,
         network_state=wlan.state,
+        throttled=read_throttled,
     )
 
 

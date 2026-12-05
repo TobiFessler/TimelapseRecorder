@@ -1,5 +1,8 @@
 """Renderer tests on the offscreen driver: pixels read back from the screen."""
 
+# One module, as the renderer is one (see its first lines).
+# pylint: disable=too-many-lines
+
 import dataclasses
 import math
 import textwrap
@@ -13,6 +16,7 @@ from zeitmaschine.pi.network import Fallback, NetworkMode, NetworkState
 from zeitmaschine.player.frames import Frame
 from zeitmaschine.player.renderer import (
     AMBER,
+    OFF_WHITE,
     DisplayConfig,
     Renderer,
     wrap_lines,
@@ -969,3 +973,67 @@ def test_e8_a_qr_code_becomes_a_texture_once_per_content(
 
     # Two codes, then only the join code changed.
     assert len(made) == 3
+
+
+POWER = "Strom: Unterspannung jetzt, gedrosselt!"
+
+
+@pytest.fixture(name="coloured")
+def fixture_coloured(monkeypatch):
+    """The small texts drawn, each with its colour, in order."""
+    drawn = []
+    texture = Renderer._text_texture  # pylint: disable=protected-access
+
+    def record(self, style, text, colour=OFF_WHITE):
+        if style == "small":
+            drawn.append((text, colour))
+        return texture(self, style, text, colour)
+
+    monkeypatch.setattr(Renderer, "_text_texture", record)
+    return drawn
+
+
+@pytest.mark.parametrize("size", [(1080, 1920), LANDSCAPE, (320, 240)], ids=str)
+def test_e6_the_power_line_is_first_amber_and_never_dropped_above_the_menu(
+    make_renderer, choices, coloured, size
+):  # pylint: disable=unused-argument
+    lines = (POWER, *MAX_STATUS * 2)
+
+    draw_menu(make_renderer(size=size), choices, lines, 0)
+
+    assert coloured[0] == (POWER, AMBER)
+    assert all(colour == OFF_WHITE for _, colour in coloured[1:])
+
+
+@pytest.mark.parametrize(
+    "size", [(1920, 1080), LANDSCAPE], ids=["landscape", "small"]
+)
+def test_e8_the_power_line_stays_over_the_qr_codes(
+    make_renderer, coloured, size
+):
+    view = View(
+        service=ServiceView(lines=(POWER, *MAX_STATUS), page=ServicePage.WLAN)
+    )
+
+    make_renderer(size=size).draw(view, None, None, wlan=LONGEST_PAGE)
+
+    assert coloured[0] == (POWER, AMBER)
+
+
+def test_e6_the_power_line_stays_over_the_camera_picture(
+    make_renderer, coloured
+):
+    view = View(service=ServiceView(lines=(POWER,), page=ServicePage.AIM))
+    aim = AimPicture(None, "Kein Kamerabild – warte auf den Recorder", True)
+
+    make_renderer(size=LANDSCAPE).draw(view, None, None, aim=aim)
+
+    assert coloured[0] == (POWER, AMBER)
+
+
+def test_e6_without_a_power_line_no_status_is_amber(make_renderer, coloured):
+    view = View(service=ServiceView(lines=MAX_STATUS))
+
+    make_renderer().draw(view, None, None)
+
+    assert coloured and all(colour == OFF_WHITE for _, colour in coloured)

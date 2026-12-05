@@ -28,6 +28,7 @@ from zeitmaschine.player.service import (
     KEY_TEST_HINT,
     KEY_TEST_TITLE,
     OPENING_TEXT,
+    POWER_STATUS,
     STATUS_DROPS,
     AimPicture,
     QrCode,
@@ -598,8 +599,9 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         or a view in its place."""
         wrapped = self._status_parts(service.lines)
         parts = [part for line in wrapped for part in line]
+        warn = self._power_parts(service.lines, wrapped)
         if service.page is ServicePage.AIM:
-            self._draw_aim(parts, aim)
+            self._draw_aim(parts, aim, warn)
             return
         if service.page is ServicePage.WLAN and wlan and wlan.codes:
             parts = self._fitted_status(
@@ -607,7 +609,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             )
         elif service.page is None:
             parts = self._menu_status(service, wrapped)
-        top = self._draw_status(parts)
+        top = self._draw_status(parts, warn=warn)
         top += self._margin_y()
         if service.page is ServicePage.KEY_TEST:
             self._draw_key_test(service.keys, top)
@@ -640,10 +642,13 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         laid out for; a landscape screen would lose a fifth of its height."""
         return min(self._logical) * _MARGIN
 
-    def _draw_status(self, parts: list[str], dim: bool = False) -> float:
+    def _draw_status(
+        self, parts: list[str], dim: bool = False, warn: int = 0
+    ) -> float:
         """The wrapped status lines from the top; returns where they end.
 
-        dim darkens the screen behind them, for a picture under them.
+        dim darkens the screen behind them, for a picture under them; the
+        first warn parts, the power line's, are amber.
         """
         width, _ = self._logical
         margin = width * _MARGIN
@@ -656,8 +661,10 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 _SCREEN_DIM,
             )
         top = margin_y
-        for part in parts:
-            self._text("small", part, 1.0, topleft=(margin, top))
+        for index, part in enumerate(parts):
+            colour = AMBER if index < warn else OFF_WHITE
+            texture = self._text_texture("small", part, colour)
+            self._blit(texture, 1.0, topleft=(margin, top))
             top += step
         return top
 
@@ -801,7 +808,9 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             self._choice(row, name, index == len(keys) - 1)  # newest lit
             top += row_h
 
-    def _draw_aim(self, parts: list[str], aim: AimPicture | None) -> None:
+    def _draw_aim(
+        self, parts: list[str], aim: AimPicture | None, warn: int = 0
+    ) -> None:
         """E6: the camera picture fills the screen, the status over it
         darkened; its age or why there is none at the bottom."""
         width, height = self._logical
@@ -817,7 +826,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 (width - border, 0, border, height),
             ):
                 self._fill(rect, AMBER, 1.0)
-        self._draw_status(parts, dim=True)
+        self._draw_status(parts, dim=True, warn=warn)
         if aim is None:
             return
         textures = [
@@ -853,8 +862,18 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
     ) -> list[str]:
         """At most room status parts: whole lines are dropped in the order
         of STATUS_DROPS, so the camera lines stay longest; a line it does
-        not name only if all those are gone."""
+        not name only if all those are gone. The power line stays even
+        beyond room: it is first, and STATUS_DROPS does not name it."""
+        room = max(room, self._power_parts(lines, wrapped))
         return self._kept_status(lines, wrapped, room)[:room]
+
+    @staticmethod
+    def _power_parts(lines: tuple[str, ...], wrapped: list[list[str]]) -> int:
+        """How many parts the power line has, 0 without one; it is always
+        the first line (E6)."""
+        if lines and lines[0].startswith(POWER_STATUS):
+            return len(wrapped[0])
+        return 0
 
     def _status_room(self, wlan: WlanPage) -> int:
         """How many status parts leave the QR codes _QR_MIN_MODULE_PX per

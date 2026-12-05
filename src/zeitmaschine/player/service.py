@@ -30,6 +30,7 @@ from zeitmaschine.core.scenes.format import (
     read_scene_meta,
 )
 from zeitmaschine.pi.network import NetworkMode, NetworkState
+from zeitmaschine.pi.power import Throttled
 from zeitmaschine.player.frames import Decoder, Frame
 from zeitmaschine.player.service_menu import KEY_TEST_IDLE
 from zeitmaschine.player.view import ago_text
@@ -75,6 +76,10 @@ STATUS_DROPS = (
     *CAMERA_STATUS,
 )
 
+# How the power line starts (power_line): the status's first line, drawn
+# in amber, and never dropped for room (E6).
+POWER_STATUS = ("Strom:", "Gedrosselt")
+
 # [0-9], not \d: other scripts' digits are no running number.
 _LIVE_NUMBER = re.compile(r"Live ([0-9]+)")
 
@@ -116,6 +121,35 @@ def network_line(state: NetworkState) -> str:
     name = f" „{state.ssid}“" if state.ssid else ""
     address = state.address or UNKNOWN
     return f"WLAN: {state.mode.value}{automatic}{name}, {address}"
+
+
+def power_line(flags: Throttled | None) -> str | None:
+    """The firmware's under-voltage and throttling, short (E6); None
+    when nothing is set or the flags are unknown.
+
+    Under-voltage now or since boot leads, with "gedrosselt" where the
+    Pi is throttled now. Throttling without under-voltage, most likely
+    from heat, has a line of its own.
+    """
+    if flags is None:
+        return None
+    now = flags.throttled or flags.freq_capped or flags.soft_temp_limit
+    before = (
+        flags.throttled_occurred
+        or flags.freq_capped_occurred
+        or flags.soft_temp_limit_occurred
+    )
+    if flags.under_voltage:
+        throttled = ", gedrosselt" if now else ""
+        return f"Strom: Unterspannung jetzt{throttled}!"
+    if flags.under_voltage_occurred:
+        throttled = ", jetzt gedrosselt" if now else ""
+        return f"Strom: Unterspannung seit dem Start{throttled}"
+    if now:
+        return "Gedrosselt jetzt"
+    if before:
+        return "Gedrosselt seit dem Start"
+    return None
 
 
 def wifi_payload(ssid: str, password: str) -> str:

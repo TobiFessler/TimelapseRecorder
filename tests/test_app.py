@@ -371,6 +371,50 @@ def test_e6_service_screen_shows_the_status_lines(make_player):
     assert lines[-2] == "WLAN: Hotspot „Zeitmaschine“, 10.42.0.1"
 
 
+def test_e6_the_power_line_comes_first_and_is_logged_once(
+    make_player, monkeypatch, caplog, fast_upkeep
+):  # pylint: disable=unused-argument
+    monkeypatch.setattr(app, "POWER_READ_S", 0.01)
+    # A weak supply: under-voltage comes and goes, since boot stays set;
+    # vcgencmd fails once in between.
+    reads = [0x0, 0x50005, 0x50000, None, 0x50005]
+    calls = []
+
+    def throttled():
+        calls.append(None)
+        return reads[min(len(calls), len(reads)) - 1]
+
+    player = make_player(
+        ScriptedSource(open_service_script()), throttled=throttled
+    )
+
+    with caplog.at_level(logging.WARNING, logger=app.__name__):
+        wait_until(lambda: len(calls) > 2 * len(reads))
+        lines = service_lines(
+            player, lambda lines: lines[:1] and lines[0].startswith("Strom:")
+        )
+
+    assert lines[0] == "Strom: Unterspannung jetzt, gedrosselt!"
+    assert lines[1].startswith("Szenen:")
+    assert has_status(lines)
+    logged = [r.getMessage() for r in caplog.records if "power" in r.message]
+    assert logged == [
+        "power: Strom: Unterspannung jetzt, gedrosselt!"
+        " (get_throttled=0x50005)"
+    ]
+
+
+def test_e6_no_power_line_off_a_pi(make_player):
+    player = make_player(
+        ScriptedSource(open_service_script()), throttled=lambda: None
+    )
+
+    lines = service_lines(player)
+
+    assert lines[0].startswith("Szenen:")
+    assert not any(line.startswith(("Strom:", "Gedrosselt")) for line in lines)
+
+
 def _escape(source, player):
     for _ in range(10):
         player.step()

@@ -16,7 +16,9 @@ from zeitmaschine.core.scenes.format import (
     write_scene_meta,
 )
 from zeitmaschine.pi.network import Fallback, NetworkMode, NetworkState
+from zeitmaschine.pi.power import Throttled
 from zeitmaschine.player.service import (
+    POWER_STATUS,
     QR_QUIET_ZONE,
     Aim,
     UpdateStatus,
@@ -24,6 +26,7 @@ from zeitmaschine.player.service import (
     clock_line,
     live_title,
     network_line,
+    power_line,
     qr_code,
     read_update_status,
     scene_titles,
@@ -722,3 +725,25 @@ def test_e6_aim_logs_an_unreadable_preview_once_and_goes_on(
 
     assert [p.frame for p in pictures] == [None] * 3
     assert caplog.text.count("not a JPEG") == 1
+
+
+@pytest.mark.parametrize(
+    "bits, line",
+    [
+        (0x50005, "Strom: Unterspannung jetzt, gedrosselt!"),
+        (0x10001, "Strom: Unterspannung jetzt!"),
+        (0x50000, "Strom: Unterspannung seit dem Start"),
+        (0x50004, "Strom: Unterspannung seit dem Start, jetzt gedrosselt"),
+        (0xA000A, "Gedrosselt jetzt"),
+        (0x80008, "Gedrosselt jetzt"),
+        (0x60000, "Gedrosselt seit dem Start"),
+    ],
+)
+def test_e6_power_line_says_under_voltage_and_throttling_short(bits, line):
+    assert power_line(Throttled.of(bits)) == line
+    assert line.startswith(POWER_STATUS)
+
+
+@pytest.mark.parametrize("flags", [None, Throttled.of(0)])
+def test_e6_no_power_line_when_nothing_is_set_or_known(flags):
+    assert power_line(flags) is None

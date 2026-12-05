@@ -16,6 +16,7 @@ from zeitmaschine.core.params import Params
 from zeitmaschine.core.player_settings import PlayerSettings, Visibility
 from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
 from zeitmaschine.inputs.input_gate import InputGate
+from zeitmaschine.player.service import POWER_STATUS
 from zeitmaschine.player.service_menu import (
     CANCEL,
     DIALOG_BUTTONS,
@@ -834,8 +835,12 @@ class Director:  # pylint: disable=too-many-instance-attributes
                 buttons=DIALOG_BUTTONS,
                 selected=self._dialog_choice,
             )
+        # The power line goes first, before the count too (E6).
+        lines = (count, *self._status_lines)
+        if self._status_lines[:1] and lines[1].startswith(POWER_STATUS):
+            lines = (lines[1], count, *lines[2:])
         return ServiceView(
-            lines=(count, *self._status_lines),
+            lines=lines,
             entries=tuple(e.label for e in menu(self._hotspot_on)),
             selected=self._menu_index,
             dialog=dialog,
