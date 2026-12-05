@@ -315,22 +315,38 @@ cd ~/TimelapseRecorder
 ./zm update
 ```
 
-`./zm update` needs: a branch with an upstream (no „detached HEAD“), no
-local changes in the checkout, festival mode (the player must be running)
-and internet. It pulls from `origin` with `git pull --ff-only`, builds a
-new Python environment if dependencies changed, stops recorder, player and
-web interface, switches the environment, brings the data to the current
-format and starts everything again.
+Or in the service mode: „Update“ → „Ja“ (see „Update from the service
+mode“ below).
+
+`./zm update` needs: no local changes in the checkout, festival mode (the
+player must be running) and internet. It always goes to the newest `main`
+on GitHub: it fetches `main` from `origin` by name (no upstream needs to be
+set up) and puts the checkout on the branch `main` at that commit, from
+whatever branch it was on. A branch pushed to the Pi stays as it is, but is
+no longer what runs. It refuses if that would lose commits: a local `main`
+or a detached HEAD with commits that no other branch and no remote has.
+Then it builds the Python environment for the new `requirements.lock`
+while the old version keeps running (nothing has changed yet if pip
+fails), stops what runs of recorder, player and web interface (recording
+pauses for this), puts the checkout on the new commit, switches the
+environment, brings the data to the current format and starts again what
+it stopped.
 
 Then it checks for 30 s: the player must run the new commit, must have
 started after the update and must keep beating (three heartbeats about
 5 s apart in `~/zeitmaschine-data/player-heartbeat.json`; the first comes
 after the first frame). Then the web interface must answer on
 `http://127.0.0.1/api/health` within 30 s. Otherwise `zm` rolls back to
-the previous commit by itself and says what was missing.
+the previous commit by itself and says what was missing. It rolls back
+too if it stops halfway after the checkout: a step failing, a
+`systemctl stop`, a reboot or shutdown (systemd stops the update first
+and waits up to 5 min for it to go back) or Ctrl-C. Only a power cut
+leaves no rollback behind (see below). Only one `zm update` or
+`zm rollback` runs at a time (a lock on `.git/zm.lock`); a second one
+refuses.
 
 Which GitHub repository the Pi follows is shown by `./zm status` (line
-`origin`). `./zm update` pulls from there. If the Pi follows a fork
+`origin`). `./zm update` fetches `main` from there. If the Pi follows a fork
 (e.g. `xstageproject/TimelapseRecorder`), the fork has to be synced with
 `andreaheilrath/TimelapseRecorder` on GitHub first.
 
@@ -340,16 +356,69 @@ Back by hand to the state before the last update:
 ./zm rollback
 ```
 
-This resets the code to the commit before the last update and switches
-the Python environment back. It needs no internet and leaves `config.txt`
-alone. It refuses if the checkout has moved on since the update, or after
+This resets the code to the commit before the last update, back on the
+branch it was on then (or detached, as it was), and switches the Python
+environment back. It needs no internet and leaves `config.txt` alone. It refuses if the checkout has moved on since the update, or after
 an automatic rollback (then the old state is already there). Data format
 migrations stay; the older version reads them.
 
-If an update changes something in `deploy/` (services, button block) or in
-`zm` itself, `zm` says so at the end: then run `./zm install` again, and
+If the services, polkit rule, button block or `zm` in the checkout differ
+from what `./zm install` last wrote, `zm update` and `zm rollback` say so
+at the end, every time until `./zm install` ran: then run it, and
 `sudo reboot` afterwards if the button block changed. `zm update` and
 `zm rollback` write neither services nor `config.txt`.
+
+A power cut during an update leaves no rollback behind. The service
+status then says „Update abgebrochen, der Pi startete neu“ (for an hour
+after the boot); `./zm status` shows which commit runs, `./zm update`
+again or `./zm rollback` sets it straight. After a reboot or shutdown
+during an update the old version runs again; the line shows nothing then,
+as an outcome from before the boot is not shown (the log has it:
+`journalctl -u zeitmaschine-update -b -1`).
+
+### Update from the service mode
+
+„Update“ in the service mode runs `zm update` without a password prompt:
+the player starts `zeitmaschine-update.service`, which the polkit rule
+lets `xstage` start and nothing else. The unit runs as root, from root's
+own copy of `zm` in `/usr/local/sbin/zeitmaschine-update`, which
+`./zm install` writes; git, pip and the Python CLI still run as `xstage`.
+So a new `zm` from `main` takes effect for the service mode only after the
+next `./zm install`. Before the first `./zm install` with this unit the
+entry says „Update fehlgeschlagen“. The unit survives a switch to the
+desktop (`IgnoreOnIsolate`); while it runs, the player refuses „Pi neu
+starten“, „Herunterfahren“, „Desktop“ and a second „Update“ with „Update
+läuft“. After 45 min systemd stops an update that still runs (a hung
+step), and it goes back.
+
+The service status shows the progress as „Letzte Aktion: Update: …“:
+„lädt den neuesten Stand“, „installiert <commit>“, „startet neu mit
+<commit>“, „prüft <commit>“, then „jetzt auf <commit>“ (with „./zm install
+nötig“, see above) or „schon auf dem neuesten Stand“. While the update
+runs the service mode closes only 20 min after the last press, not
+after 30 s. The player restarts on
+the way; the new one opens the service mode once by itself to show the
+outcome (only for an update from the service mode, at most 15 min after
+it ended), and the line stays for an hour.
+
+A refusal or failure says why, in short:
+
+| Text | Meaning |
+| --- | --- |
+| Update fehlgeschlagen: kein Internet (Hotspot?) | fetch failed; in hotspot mode the Pi has no internet: switch to client mode first |
+| Update abgelehnt: lokale Änderungen auf dem Pi | uncommitted changes in the checkout |
+| Update abgelehnt: Player läuft nicht | not in festival mode |
+| Update abgelehnt: erst ./zm install | the Pi was installed before the web interface |
+| Update abgelehnt: Commit nur auf dem Pi | the switch would lose commits |
+| Update abgelehnt: main ohne requirements.lock | origin's `main` is broken |
+| Update fehlgeschlagen (pip-Installation), nichts geändert | the new environment could not be built |
+| Update fehlgeschlagen (neuer Player lief nicht), zurück auf <commit> | the health check failed, the automatic rollback worked; likewise „Webinterface antwortete nicht“, „Datenmigration“, „abgebrochen“ and others |
+| Update fehlgeschlagen (…), Zurückgehen auch: ./zm logs | the rollback failed too: look at the Pi |
+| Update abgebrochen, der Pi startete neu | power cut during the update, no rollback |
+
+`zm update` writes these states to `~/zeitmaschine-data/update-status.json`
+(see [data-format.md](data-format.md)); a `./zm update` by hand does too.
+The whole story: `journalctl -u zeitmaschine-update`.
 
 The Python environments are in `~/.local/share/zeitmaschine/venvs/`, the
 services use `venvs/current`. Two are kept. An old `.venv` in the checkout
@@ -439,6 +508,9 @@ the old stamp reads the days wrong.
   player cannot read `git` in the checkout, usually because the checkout
   belongs to another user. `ls -ld ~/TimelapseRecorder` must show
   `xstage`.
+- **„Update fehlgeschlagen“ right after „Ja“:** the Pi has no
+  `zeitmaschine-update.service` yet; run `./zm install` once. If the line
+  stays at „Update gestartet“: `journalctl -u zeitmaschine-update -n 30`.
 - **Recorder does not record:** `./zm status`. If it says
   `no_live_scene`: run `./zm scene new` first. Camera in the USB 2.0 port?
   Below 500 MB free space it stops (`[recorder] min_free_mb`). If it says

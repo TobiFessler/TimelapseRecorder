@@ -28,6 +28,7 @@ from zeitmaschine.player.director import (
     PREVIEW_FADE,
     SERVICE_PROGRESS_DELAY,
     SERVICE_TIMEOUT,
+    UPDATE_SERVICE_TIMEOUT,
     Director,
 )
 from zeitmaschine.player.service_menu import KEY_TEST_IDLE, ServiceAction
@@ -78,6 +79,7 @@ MENU = (
     "Hotspot-WLAN-Passwort neu",
     "Tastentest",
     "Neue Live-Szene",
+    "Update",
     "Pi neu starten",
     "Herunterfahren",
     "Desktop",
@@ -95,6 +97,11 @@ ACTION_ENTRIES = {
     "Neue Live-Szene": (
         "Wirklich neue Live-Szene starten?",
         ServiceAction.NEW_LIVE_SCENE,
+    ),
+    "Update": (
+        "Wirklich auf den neuesten Stand updaten? Die Aufnahme pausiert"
+        " kurz.",
+        ServiceAction.UPDATE,
     ),
     "Pi neu starten": ("Wirklich neu starten?", ServiceAction.REBOOT),
     "Herunterfahren": ("Wirklich herunterfahren?", ServiceAction.SHUTDOWN),
@@ -1369,6 +1376,58 @@ def test_e6_service_closes_after_30_s_without_a_press(presses, idle, is_open):
 
     assert (director.view(t + idle).service is not None) is is_open
     assert not director.take_actions()
+
+
+def test_the_service_mode_stays_open_while_the_update_runs():
+    """pip takes minutes; the outcome must find the mode open. Its 30 s
+    count from the update's end."""
+    director, _ = make(scene("a"))
+    t = open_service(director, 10.0)
+    director.set_update_running(True)
+
+    director.update(t + 600.0)
+    still_open = director.view(t + 600.0).service is not None
+    director.set_update_running(False)
+
+    assert still_open
+    assert director.view(t + 600.0 + SERVICE_TIMEOUT - 0.01).service
+    assert director.view(t + 600.0 + SERVICE_TIMEOUT).service is None
+
+
+def test_a_hung_update_keeps_the_service_mode_open_20_min_at_most():
+    director, _ = make(scene("a"))
+    t = open_service(director, 10.0)
+    director.set_update_running(True)
+
+    assert director.view(t + UPDATE_SERVICE_TIMEOUT - 0.01).service
+    assert director.view(t + UPDATE_SERVICE_TIMEOUT).service is None
+    assert UPDATE_SERVICE_TIMEOUT == 1200.0
+
+
+def test_open_service_opens_the_menu_once_for_an_update_outcome():
+    director, _ = make(scene("a"))
+    director.update(10.0)
+
+    assert director.open_service()
+    opened = director.view(10.0).service
+    director.update(12.0)
+    assert director.open_service()  # open already: nothing changes
+
+    assert opened is not None
+    assert opened.selected == 0
+    assert director.view(12.0).service is not None
+    assert director.view(10.0 + SERVICE_TIMEOUT).service is None
+
+
+def test_open_service_before_the_first_time_asks_to_be_asked_again():
+    """Before the first update() there is no time to open it at."""
+    catalog = FakeCatalog((scene("a"),), None)
+    director = Director(catalog, P, InputGate(P), settings=PlayerSettings())
+
+    assert not director.open_service()
+    assert director.view(10.0).service is None
+    assert director.open_service()
+    assert director.view(10.0).service is not None
 
 
 def test_e6_the_timeout_cancels_an_open_dialog():

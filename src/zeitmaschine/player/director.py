@@ -62,6 +62,10 @@ BUMP_FLASH = 0.3
 EDGE_HOLD = 0.5
 # The service mode closes after this long without a press (E6).
 SERVICE_TIMEOUT = 30.0
+# While zm update runs the service mode waits for its outcome, but no
+# longer than this after the last press: a hung update must not keep the
+# menu in front of visitors (the unit gives up after 45 min).
+UPDATE_SERVICE_TIMEOUT = 1200.0
 # The hold that opens the service mode shows its progress from here (E6).
 SERVICE_PROGRESS_DELAY = 1.0
 # O8: the red dot of the live picture is lit for LIVE_DOT_ON of every
@@ -170,6 +174,9 @@ class Director:  # pylint: disable=too-many-instance-attributes
         # the WLAN changed meanwhile.
         self._dialog_entry: Entry | None = None
         self._hotspot_on = False
+        # While zm update runs, the service mode stays open for its
+        # outcome (E6's 30 s count from its end).
+        self._update_running = False
         self._page: ServicePage | None = None
         self._key_names: deque[str] = deque(maxlen=KEY_TEST_SHOWN)
         # Requested and not yet taken; the app takes them every step.
@@ -194,6 +201,30 @@ class Director:  # pylint: disable=too-many-instance-attributes
         """Whether the hotspot runs, as the app last read it (E8): the
         menu then offers to turn it off, else on."""
         self._hotspot_on = on
+
+    def set_update_running(self, running: bool) -> None:
+        """Whether zm update runs, as the app last read it: meanwhile the
+        open service mode closes only UPDATE_SERVICE_TIMEOUT after the last
+        press."""
+        if self._update_running and not running and self._t is not None:
+            if self._service_last_press is not None:
+                self._service_last_press = max(
+                    self._service_last_press, self._t
+                )
+        self._update_running = running
+
+    def open_service(self) -> bool:
+        """Open the service mode as holding |◀ and ▶| does (E6), for the
+        outcome of an update it started before the player restarted.
+
+        Returns whether it is open now; False before the first view(),
+        when there is no time to open it at yet: ask again later.
+        """
+        if self._t is None:
+            return False
+        if self._service_last_press is None:
+            self._open_service(self._t)
+        return True
 
     def set_settings(self, settings: PlayerSettings) -> None:
         """Title card and overlay (S6, O10), as the app last read them.
@@ -324,7 +355,12 @@ class Director:  # pylint: disable=too-many-instance-attributes
             open_t = self._service_hold_from + params.service_halten
             timers.append((open_t, self._open_service))
         if self._service_last_press is not None:
-            close_t = self._service_last_press + SERVICE_TIMEOUT
+            timeout = (
+                UPDATE_SERVICE_TIMEOUT
+                if self._update_running
+                else SERVICE_TIMEOUT
+            )
+            close_t = self._service_last_press + timeout
             timers.append((close_t, self._close_service))
         if self._page is ServicePage.KEY_TEST:
             idle_t = self._service_last_press + KEY_TEST_IDLE

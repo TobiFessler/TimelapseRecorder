@@ -87,6 +87,7 @@ address, recorder and camera. Below is the menu:
 | Hotspot-WLAN-Passwort neu | new hotspot password |
 | Tastentest | shows every button pressed |
 | Neue Live-Szene | starts a new recording right away |
+| Update | updates to the newest `main` from GitHub, as `./zm update`; needs internet, recording pauses briefly, rolls back by itself if the new version does not run |
 | Pi neu starten, Herunterfahren | reboot, shut down |
 | Desktop | switches to the desktop (back: hold 5 s again) |
 

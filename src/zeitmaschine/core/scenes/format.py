@@ -46,6 +46,10 @@ STATUS_FILE = "recorder-status.json"
 # Written by the player, read by the web service. Here, not in the player
 # package, so the web service need not load the player and pygame for it.
 HEARTBEAT_FILE = "player-heartbeat.json"
+# Written by zm update at each step, read by the player's service screen.
+UPDATE_STATUS_FILE = "update-status.json"
+# Written by the player: the update outcome it opened the service mode for.
+UPDATE_SHOWN_FILE = "update-shown"
 # Touched by the web service to ask the recorder, the only process that
 # opens the camera, for a preview; the recorder answers in PREVIEW_FILE.
 PREVIEW_REQUEST_FILE = "preview-request"

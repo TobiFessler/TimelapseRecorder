@@ -122,6 +122,19 @@ allem: [README](../README.md) und [operations.md](operations.md).
 - [ ] Tastentest zeigt jede Taste mit Namen und schließt nach 5 s Ruhe.
 - [ ] Neue Live-Szene: startet sofort; Titel „Live“ mit Datum bei
       bestätigter Uhr, sonst „Live N“.
+- [ ] „Update“ → „Ja“ im Client-Modus mit Internet, ohne Passwortabfrage:
+      „Letzte Aktion: Update: lädt …“, dann „installiert <commit>“; der
+      Servicemodus bleibt offen. Die Wiedergabe startet neu und öffnet den
+      Servicemodus einmal von selbst: „Update: jetzt auf <commit>“ (oder
+      „schon auf dem neuesten Stand“); `git -C ~/TimelapseRecorder status
+      -sb` zeigt `main`. Im Hotspot: „Update fehlgeschlagen: kein Internet
+      (Hotspot?)“, nichts wurde angehalten. Mit einer geänderten Datei im
+      Checkout: „Update abgelehnt: lokale Änderungen auf dem Pi“.
+- [ ] Während das Update läuft: „Desktop“ und „Pi neu starten“ sagen
+      „Update läuft …“ und tun nichts.
+- [ ] `sudo systemctl stop zeitmaschine-update` während „startet neu
+      mit …“: zurück auf den alten Commit und Zweig, „Update
+      fehlgeschlagen (abgebrochen), zurück auf <commit>“.
 - [ ] „Herunterfahren“ → „Ja“ fährt herunter, auch bei offener
       SSH-Verbindung (polkit ohne Sitzung). Kein Inhibitor blockiert
       (`systemd-inhibit --list` vorher ansehen).
