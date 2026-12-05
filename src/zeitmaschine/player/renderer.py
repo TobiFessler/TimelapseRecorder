@@ -27,6 +27,7 @@ from zeitmaschine.player.service import (
     KEPT_STATUS,
     KEY_TEST_EMPTY,
     KEY_TEST_TITLE,
+    OPENING_HINT,
     OPENING_TEXT,
     POWER_STATUS,
     STATUS_DROPS,
@@ -65,9 +66,12 @@ _DESCRIPTION_SIZE = 0.024
 _SMALL_SIZE = 0.02
 _TIME_SIZE = 0.028
 _OVERLAY_TITLE_SIZE = 0.032
+# The festival hint under the opening ring, of the shorter side: as large
+# as a title on a landscape screen, still a few lines on a portrait one.
+_HINT_SIZE = 0.05
 _MIN_FONT_PX = 8
 # Titles and descriptions may be long; they wrap, centred, within the margins.
-_WRAPPED_STYLES = ("title", "description")
+_WRAPPED_STYLES = ("title", "description", "hint")
 
 _MARGIN = 0.06  # of the logical width
 _BAND_HEIGHT = 0.18  # overlay backdrop, of the logical height
@@ -403,6 +407,10 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             "small": (config.mono_font, _SMALL_SIZE),
             "time": (config.mono_font, _TIME_SIZE),
             "overlay_title": (config.title_font, _OVERLAY_TITLE_SIZE),
+            "hint": (
+                config.title_font,
+                _HINT_SIZE * min(self._logical) / height,
+            ),
         }
         fonts = {}
         for name, (file_name, size) in styles.items():
@@ -1208,20 +1216,23 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 self._fill((left + tri, top, stroke, h), BLACK, 1.0)
 
     def _draw_opening(self, progress: float) -> None:
-        """E6: a ring fills while the scene buttons are held on."""
+        """E6: a ring fills while the scene buttons are held on, with a
+        large hint below that it can be turned off for a festival. Ring,
+        text and hint stand centred as one block."""
         width, height = self._logical
         margin = width * _MARGIN
         self._fill((0, 0, width, height), BLACK, _SCREEN_DIM)
         radius = width * _RING_RADIUS
-        centre = (width / 2, height / 2 - radius)
+        text = self._text_texture("time", OPENING_TEXT)
+        hint = self._text_texture("hint", OPENING_HINT)
+        block = 2 * radius + 2 * margin + text.height + hint.height
+        centre = (width / 2, (height - block) / 2 + radius)
         self._ring(centre, radius, 1.0, _RING_TRACK_ALPHA)
         self._ring(centre, radius, min(max(progress, 0.0), 1.0), 1.0)
-        self._text(
-            "time",
-            OPENING_TEXT,
-            1.0,
-            midtop=(width / 2, centre[1] + radius + margin),
+        below = self._blit(
+            text, 1.0, midtop=(width / 2, centre[1] + radius + margin)
         )
+        self._blit(hint, 1.0, midtop=(width / 2, below.bottom + margin))
 
     def _ring(
         self,

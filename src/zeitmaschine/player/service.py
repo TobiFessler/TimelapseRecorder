@@ -46,6 +46,12 @@ logger = logging.getLogger(__name__)
 UNKNOWN = "—"
 
 OPENING_TEXT = "Servicemodus – weiter halten"
+# Under the ring, large: at a festival the ring goes off, and is not
+# forgotten when it says so from the first moment of every hold.
+OPENING_HINT = (
+    "Für den Festivalbetrieb den Ring ausschalten:\n"
+    "Weboberfläche → System → Player"
+)
 KEY_TEST_TITLE = "Tastentest"
 KEY_TEST_EMPTY = "Eine Taste drücken"
 

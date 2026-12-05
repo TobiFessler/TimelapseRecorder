@@ -566,6 +566,23 @@ def test_e6_the_opening_ring_fills_with_the_hold(make_renderer, progress):
     assert (ring > 50) == (progress > 0)
 
 
+def test_e6_the_festival_hint_stands_large_below_the_ring(make_renderer):
+    renderer = make_renderer()
+    view = View(scene_id="s", service_opening=0.0)
+
+    lit = shot(renderer, view, make_frame(grey(0))).mean(axis=-1) > BRIGHT
+    plain = shot(
+        renderer,
+        dataclasses.replace(view, service_opening=None),
+        make_frame(grey(0)),
+    )
+
+    below = lit[round(HEIGHT * 0.58) :]  # under ring and "weiter halten"
+    columns = np.nonzero(below.any(axis=0))[0]
+    assert columns.max() - columns.min() > WIDTH * 0.6  # full-width lines
+    assert not (plain.mean(axis=-1) > BRIGHT)[HEIGHT // 2 :].any()
+
+
 def test_e6_the_highlight_follows_the_menu_selection(make_renderer):
     renderer = make_renderer()
 

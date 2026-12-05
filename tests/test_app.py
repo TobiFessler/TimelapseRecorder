@@ -1190,7 +1190,7 @@ def test_e6_without_the_ring_the_status_is_read_during_the_hold(
         ScriptedSource(open_service_script()),
         network_state=lambda: reads.append(1) or NetworkState(),
     )
-    # Past SERVICE_PROGRESS_DELAY, well before the menu opens.
+    # Well before the menu opens.
     views = [player.step().view for _ in range(HALTEN_FRAMES // 2)]
 
     wait_until(lambda: reads)  # without stepping on: still in the hold

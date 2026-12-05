@@ -73,8 +73,6 @@ SERVICE_TIMEOUT = 120.0
 # longer than this after the last press: a hung update must not keep the
 # menu in front of visitors (the unit gives up after 45 min).
 UPDATE_SERVICE_TIMEOUT = 1200.0
-# The hold that opens the service mode shows its progress from here (E6).
-SERVICE_PROGRESS_DELAY = 1.0
 # O8: the red dot of the live picture is lit for LIVE_DOT_ON of every
 # LIVE_DOT_PERIOD, like a camera's recording light.
 LIVE_DOT_PERIOD = 1.2
@@ -889,12 +887,11 @@ class Director:  # pylint: disable=too-many-instance-attributes
         return tuple(parts)
 
     def _opening_progress(self, now: float | None) -> float | None:
-        """E6: a hold shorter than SERVICE_PROGRESS_DELAY shows nothing."""
+        """E6: how far the hold that opens the service mode has come,
+        shown from its first moment."""
         if self._service_hold_from is None:
             return None
         held = now - self._service_hold_from
-        if held < SERVICE_PROGRESS_DELAY:
-            return None
         return min(1.0, held / self._params.service_halten)
 
     def _service_view(self) -> ServiceView:

@@ -32,7 +32,6 @@ from zeitmaschine.player.director import (
     OVERLAY_FADE,
     PREVIEW_DIM,
     PREVIEW_FADE,
-    SERVICE_PROGRESS_DELAY,
     SERVICE_TIMEOUT,
     UPDATE_SERVICE_TIMEOUT,
     Director,
@@ -1129,17 +1128,15 @@ def test_e6_service_mode_opens_after_both_scene_buttons_held():
 @pytest.mark.parametrize(
     ("held", "progress"),
     [
-        pytest.param(SERVICE_PROGRESS_DELAY - 0.01, None, id="before-1-s"),
-        pytest.param(
-            SERVICE_PROGRESS_DELAY,
-            SERVICE_PROGRESS_DELAY / HALTEN,
-            id="from-1-s",
-        ),
+        pytest.param(0.0, 0.0, id="at-once"),
+        pytest.param(0.3, 0.3 / HALTEN, id="a-short-hold"),
         pytest.param(HALTEN / 2, 0.5, id="halfway"),
         pytest.param(HALTEN, None, id="open"),
     ],
 )
-def test_e6_opening_progress_shows_from_1_s_of_the_hold(held, progress):
+def test_e6_opening_progress_shows_from_the_first_moment_of_the_hold(
+    held, progress
+):
     director, _ = make(scene("a"), scene("b"))
     press(director, PREV, 10.0)
     press(director, NEXT, 10.0)
@@ -1158,7 +1155,7 @@ def test_e6_without_the_ring_the_hold_shows_nothing_until_the_menu():
     press(director, PREV, 10.0)
     press(director, NEXT, 10.0)
 
-    for held in (SERVICE_PROGRESS_DELAY, HALTEN / 2, HALTEN - 0.01):
+    for held in (0.0, HALTEN / 2, HALTEN - 0.01):
         view = director.view(10.0 + held)
         assert (view.service, view.service_opening) == (None, None)
         assert view.service_holding  # the app reads the status meanwhile
