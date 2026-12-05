@@ -92,7 +92,7 @@ def set_scene_order(
             f" got {list(ids)}"
         )
     with lock_file(data_dir / META_LOCK):
-        _number(data_dir, ids)
+        number_scenes(data_dir, ids)
 
 
 def stop_live(
@@ -239,7 +239,8 @@ def catalog_order(data_dir: Path) -> list[str]:
     Without building one: the order needs only each scene.toml and the
     first frame (L1: a scene without start_wall starts at it, one without
     frames is not listed unless live), so frames.csv is read up to that.
-    Call it before taking the meta lock all the same.
+    Call it before taking the meta lock all the same, unless a stale
+    list would do harm and the caller is rare, as trash.py's moves are.
     """
     try:
         folders = sorted(
@@ -424,10 +425,12 @@ def _checked_changes(
     return changes
 
 
-def _number(data_dir: Path, ids: Sequence[str]) -> None:
+def number_scenes(data_dir: Path, ids: Sequence[str]) -> None:
     """Write order 1, 2, … in the order of ids; hold the meta lock.
 
-    A scene that already has its number is not written again.
+    A scene that already has its number is not written again. Raises
+    SceneError or OSError for a scene that cannot be read or written; the
+    ones before it are numbered by then.
     """
     for number, scene_id in enumerate(ids, start=1):
         scene_dir = data_dir / SCENES_DIR / scene_id

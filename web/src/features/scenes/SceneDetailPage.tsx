@@ -1,5 +1,6 @@
 import { Navigate, useParams } from "react-router";
 import { useListScenesQuery } from "@/shared/api/generated";
+import { DeleteScene } from "./DeleteScene";
 import { sceneFacts } from "./format";
 import { SceneForm } from "./SceneForm";
 
@@ -33,6 +34,7 @@ export function SceneDetailPage() {
               the fields not edited here and leave what is being typed
               alone. */}
           <SceneForm key={scene.id} scene={scene} />
+          <DeleteScene scene={scene} />
         </>
       ) : (
         <p className="text-muted-foreground">

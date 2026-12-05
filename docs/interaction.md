@@ -222,6 +222,12 @@ Ergebnis in der Übersicht:
   in `03 / 12` nicht mit. Wird die laufende Szene ausgeblendet, zeigt das
   Display die Vorschau der Szene, die jetzt an ihrer Stelle steht. Eine
   ausgeblendete Live-Szene nimmt weiter auf.
+- **S12** Im Webinterface gelöschte Szenen liegen im Papierkorb. Für das
+  Display sind sie verschwunden wie eine ausgeblendete Szene (S11), auch
+  wenn die laufende gelöscht wird. Wiederhergestellt steht eine Szene
+  wieder an ihrem alten Platz, so weit es geht. Erst endgültig gelöscht
+  sind ihre Bilder weg. Die Live-Szene lässt sich nicht löschen, solange
+  die Kamera in sie aufnimmt.
 
 ## 5a. Live-Szene
 

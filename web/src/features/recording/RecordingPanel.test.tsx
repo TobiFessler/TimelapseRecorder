@@ -132,7 +132,27 @@ describe("recording panel", () => {
       screen.getByText("2.400 Bilder · alle 30 s · letzte vor 12 s"),
     ).not.toBeNull();
     await screen.findByRole("button", { name: "Speichern" });
-    expect(buttons()).toEqual(["Pausieren", "Beenden", ...CHIPS, "Speichern"]);
+    expect(buttons()).toEqual([
+      "Pausieren",
+      "Beenden",
+      ...CHIPS,
+      "Speichern",
+      "Löschen",
+    ]);
+  });
+
+  it("says why the live scene cannot be deleted, and sends nothing", async () => {
+    const { user, sent } = renderPanel();
+
+    const remove = await screen.findByRole("button", { name: "Löschen" });
+    expect(remove.getAttribute("aria-disabled")).toBe("true");
+    expect(remove.getAttribute("aria-describedby")).not.toBeNull();
+    expect(
+      document.getElementById(remove.getAttribute("aria-describedby")!)
+        ?.textContent,
+    ).toMatch(/Live-Szene lässt sich nicht löschen.*Beende zuerst/);
+    await user.click(remove);
+    expect(sent()).toEqual([]);
   });
 
   it("Pausiert: says so and resumes instead of pausing", async () => {

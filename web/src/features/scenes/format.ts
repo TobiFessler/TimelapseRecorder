@@ -1,4 +1,4 @@
-import type { SceneSummary } from "@/shared/api/generated";
+import type { SceneSummary, TrashedSceneSummary } from "@/shared/api/generated";
 
 const HOUR_S = 3600;
 const DAY_S = 86400;
@@ -33,6 +33,39 @@ export function formatSpan(seconds: number, dative = false): string {
 /** A number of frames, e.g. `12.400 Bilder`. */
 export function formatFrames(count: number): string {
   return `${NUMBER.format(count)} ${count === 1 ? "Bild" : "Bilder"}`;
+}
+
+const BYTES = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+
+/**
+ * Space on the SD card in decimal units, as the status page counts it:
+ * `850 kB`, `4,2 MB`, `310 MB`, `1,2 GB`.
+ */
+export function formatBytes(bytes: number): string {
+  const [unit, size] =
+    bytes >= 1e9 ? ["GB", 1e9] : bytes >= 1e6 ? ["MB", 1e6] : ["kB", 1e3];
+  const value = bytes / size;
+  const shown = value >= 10 ? Math.round(value) : value;
+  return `${BYTES.format(Math.max(shown, bytes > 0 ? 0.1 : 0))} ${unit}`;
+}
+
+/** What a scene in the trash holds, e.g. `12.400 Bilder · 1,2 GB`. */
+export function trashedFacts(scene: TrashedSceneSummary): string {
+  const size = formatBytes(scene.size_bytes);
+  return scene.readable
+    ? `${formatFrames(scene.frame_count)} · ${size}`
+    : `unlesbar · ${size}`;
+}
+
+/** A trashed scene's newest frame, as thumbUrl() gives a scene's. */
+export function trashThumbUrl(
+  scene: TrashedSceneSummary,
+  index: number,
+  width: 160 | 320,
+  turn = 0,
+): string {
+  const turned = turn ? `&turn=${turn}` : "";
+  return `/api/trash/${encodeURIComponent(scene.id)}/frames/${index}/thumb?w=${width}${turned}`;
 }
 
 /** What a scene holds, e.g. `7 Tage · 12.400 Bilder`. */

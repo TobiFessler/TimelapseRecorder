@@ -8,18 +8,40 @@ import { thumbUrl } from "./format";
  * empty box without frames and while the turn is not known yet.
  */
 export function Thumb({ scene }: { scene: SceneSummary }) {
+  const index = scene.thumb_index;
+  return (
+    <FrameThumb
+      dimmed={scene.hidden}
+      url={
+        index === null
+          ? null
+          : (width, turn) => thumbUrl(scene, index, width, turn)
+      }
+    />
+  );
+}
+
+/**
+ * A frame as a thumbnail from `url(width, turn)`; an empty box without
+ * one and while the player's turn is not known yet.
+ */
+export function FrameThumb({
+  url,
+  dimmed = false,
+}: {
+  url: ((width: 160 | 320, turn: number) => string) | null;
+  dimmed?: boolean;
+}) {
   const turn = useFrameRotation();
   const box = cn(
     "aspect-video w-28 shrink-0 rounded-md bg-muted object-cover",
-    scene.hidden && "opacity-50",
+    dimmed && "opacity-50",
   );
-  const index = scene.thumb_index;
-  if (index === null || turn === undefined) return <span className={box} />;
-  const url = (width: 160 | 320) => thumbUrl(scene, index, width, turn);
+  if (url === null || turn === undefined) return <span className={box} />;
   return (
     <img
-      src={url(160)}
-      srcSet={`${url(160)} 160w, ${url(320)} 320w`}
+      src={url(160, turn)}
+      srcSet={`${url(160, turn)} 160w, ${url(320, turn)} 320w`}
       sizes="7rem"
       loading="lazy"
       alt=""

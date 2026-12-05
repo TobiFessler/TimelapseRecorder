@@ -63,6 +63,34 @@ const injectedRtkApi = api.injectEndpoints({
         body: queryArg.sceneChange,
       }),
     }),
+    deleteScene: build.mutation<DeleteSceneApiResponse, DeleteSceneApiArg>({
+      query: (queryArg) => ({
+        url: `/api/scenes/${queryArg.sceneId}`,
+        method: "DELETE",
+      }),
+    }),
+    listTrash: build.query<ListTrashApiResponse, ListTrashApiArg>({
+      query: () => ({ url: `/api/trash` }),
+    }),
+    emptyTrash: build.mutation<EmptyTrashApiResponse, EmptyTrashApiArg>({
+      query: (queryArg) => ({
+        url: `/api/trash`,
+        method: "DELETE",
+        body: queryArg.trashIds,
+      }),
+    }),
+    restoreScene: build.mutation<RestoreSceneApiResponse, RestoreSceneApiArg>({
+      query: (queryArg) => ({
+        url: `/api/trash/${queryArg.trashId}/restore`,
+        method: "POST",
+      }),
+    }),
+    purgeScene: build.mutation<PurgeSceneApiResponse, PurgeSceneApiArg>({
+      query: (queryArg) => ({
+        url: `/api/trash/${queryArg.trashId}`,
+        method: "DELETE",
+      }),
+    }),
     requestPreview: build.mutation<
       RequestPreviewApiResponse,
       RequestPreviewApiArg
@@ -145,6 +173,27 @@ export type ChangeSceneApiResponse = unknown;
 export type ChangeSceneApiArg = {
   sceneId: string;
   sceneChange: SceneChange;
+};
+export type DeleteSceneApiResponse =
+  /** status 200 Successful Response */ TrashedId;
+export type DeleteSceneApiArg = {
+  sceneId: string;
+};
+export type ListTrashApiResponse = /** status 200 Successful Response */ Trash;
+export type ListTrashApiArg = void;
+export type EmptyTrashApiResponse =
+  /** status 200 Successful Response */ TrashIds;
+export type EmptyTrashApiArg = {
+  trashIds: TrashIds;
+};
+export type RestoreSceneApiResponse =
+  /** status 200 Successful Response */ TrashedId;
+export type RestoreSceneApiArg = {
+  trashId: string;
+};
+export type PurgeSceneApiResponse = unknown;
+export type PurgeSceneApiArg = {
+  trashId: string;
 };
 export type RequestPreviewApiResponse =
   /** status 200 Successful Response */ Preview;
@@ -286,6 +335,34 @@ export type SceneChange = {
   description?: string | null;
   hidden?: boolean;
 };
+export type TrashedId = {
+  id: string;
+};
+export type TrashedSceneSummary = {
+  /** Its folder name in the trash: the id it had as a scene, with -2, -3, … if the trash held that one already */
+  id: string;
+  /** The id if scene.toml is unreadable */
+  title: string;
+  /** scene.toml could be read */
+  readable: boolean;
+  /** Hidden again once restored (S11) */
+  hidden: boolean;
+  frame_count: number;
+  /** What purging it frees on disk */
+  size_bytes: number;
+  deleted_at: string;
+  first_wall: string | null;
+  /** The index of its newest frame, for the thumbnail; null without frames */
+  thumb_index: number | null;
+};
+export type Trash = {
+  scenes: TrashedSceneSummary[];
+  /** Bytes all of them take on disk */
+  size_bytes: number;
+};
+export type TrashIds = {
+  ids: string[];
+};
 export type Preview = {
   /** preview.jpg exists */
   available: boolean;
@@ -401,6 +478,11 @@ export const {
   useListScenesQuery,
   useOrderScenesMutation,
   useChangeSceneMutation,
+  useDeleteSceneMutation,
+  useListTrashQuery,
+  useEmptyTrashMutation,
+  useRestoreSceneMutation,
+  usePurgeSceneMutation,
   useRequestPreviewMutation,
   useGetSystemQuery,
   useShutdownMutation,

@@ -2,6 +2,7 @@ import { Pause } from "lucide-react";
 import { type RefObject, useCallback, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { DeleteScene } from "@/features/scenes/DeleteScene";
 import { SceneForm } from "@/features/scenes/SceneForm";
 import { formatFrames } from "@/features/scenes/format";
 import { formatAge, recorderLabel } from "@/features/status/format";
@@ -236,7 +237,13 @@ function LiveRecording({
         </div>
       </div>
       {scene ? (
-        <SceneForm scene={scene} intervalS={recorder.interval_s ?? undefined} />
+        <>
+          <SceneForm
+            scene={scene}
+            intervalS={recorder.interval_s ?? undefined}
+          />
+          <DeleteScene scene={scene} />
+        </>
       ) : (
         <p className="text-muted-foreground">Lade Szene …</p>
       )}

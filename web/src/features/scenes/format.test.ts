@@ -3,6 +3,7 @@ import { makeScene } from "@/test/scenes";
 import {
   droppedOrder,
   dropMove,
+  formatBytes,
   formatSpan,
   moved,
   sceneFacts,
@@ -111,5 +112,19 @@ describe("scene format", () => {
 
   it("moves nothing when the dragged scene is gone", () => {
     expect(dropMove(WITH_LIVE, "gone", 0)).toBeNull();
+  });
+});
+
+describe("formatBytes", () => {
+  it.each([
+    [0, "0 kB"],
+    [1, "0,1 kB"],
+    [450_000, "450 kB"],
+    [4_230_000, "4,2 MB"],
+    [310_400_000, "310 MB"],
+    [1_249_000_000, "1,2 GB"],
+    [32_000_000_000, "32 GB"],
+  ])("%d bytes: %s", (bytes, text) => {
+    expect(formatBytes(bytes)).toBe(text);
   });
 });

@@ -314,6 +314,44 @@
             }
           }
         }
+      },
+      "delete": {
+        "summary": "Delete Scene",
+        "description": "Move a scene into the trash; its id there, for an undo.\n\n404 for an unknown id, 409 for the live scene: the recorder writes\ninto it.",
+        "operationId": "delete_scene",
+        "parameters": [
+          {
+            "name": "scene_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scene Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashedId"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/scenes/{scene_id}/frames/{index}/thumb": {
@@ -329,6 +367,197 @@
             "schema": {
               "type": "string",
               "title": "Scene Id"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          },
+          {
+            "name": "w",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ThumbWidth"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Turn",
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/jpeg": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/trash": {
+      "get": {
+        "summary": "List Trash",
+        "description": "The scenes in the trash and the space they take.",
+        "operationId": "list_trash",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trash"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Empty Trash",
+        "description": "Remove these scenes from the trash for good; answers those removed.\n\nIds no longer in the trash are skipped. Only those confirmed: a scene\ndeleted meanwhile on another phone stays.",
+        "operationId": "empty_trash",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashIds"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/trash/{trash_id}/restore": {
+      "post": {
+        "summary": "Restore Scene",
+        "description": "Put a scene back among the scenes; its id there. 404 if it is not\nin the trash.",
+        "operationId": "restore_scene",
+        "parameters": [
+          {
+            "name": "trash_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Trash Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashedId"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/trash/{trash_id}": {
+      "delete": {
+        "summary": "Purge Scene",
+        "description": "Remove a scene from the trash for good; 404 if it is not there.\n\nAnswers once its files are gone: a big scene takes a while.",
+        "operationId": "purge_scene",
+        "parameters": [
+          {
+            "name": "trash_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Trash Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/trash/{trash_id}/frames/{index}/thumb": {
+      "get": {
+        "summary": "Get Trash Thumb",
+        "description": "A trashed scene's newest frame, as `GET /api/scenes/{id}/frames/\n{index}/thumb` gives a scene's; only that frame.",
+        "operationId": "get_trash_thumb",
+        "parameters": [
+          {
+            "name": "trash_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Trash Id"
             }
           },
           {
@@ -1573,6 +1802,136 @@
         ],
         "title": "ThumbWidth",
         "description": "Thumbnail widths; the image is at least this wide."
+      },
+      "Trash": {
+        "properties": {
+          "scenes": {
+            "items": {
+              "$ref": "#/components/schemas/TrashedSceneSummary"
+            },
+            "type": "array",
+            "title": "Scenes"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes",
+            "description": "Bytes all of them take on disk"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scenes",
+          "size_bytes"
+        ],
+        "title": "Trash",
+        "description": "The trash, the scene deleted last first."
+      },
+      "TrashIds": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "title": "TrashIds",
+        "description": "The trashed scenes the person confirmed to remove."
+      },
+      "TrashedId": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "TrashedId",
+        "description": "Where a scene went: its id in the trash, or as a scene again."
+      },
+      "TrashedSceneSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Its folder name in the trash: the id it had as a scene, with -2, -3, … if the trash held that one already"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "The id if scene.toml is unreadable"
+          },
+          "readable": {
+            "type": "boolean",
+            "title": "Readable",
+            "description": "scene.toml could be read"
+          },
+          "hidden": {
+            "type": "boolean",
+            "title": "Hidden",
+            "description": "Hidden again once restored (S11)"
+          },
+          "frame_count": {
+            "type": "integer",
+            "title": "Frame Count"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes",
+            "description": "What purging it frees on disk"
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Deleted At"
+          },
+          "first_wall": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Wall"
+          },
+          "thumb_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumb Index",
+            "description": "The index of its newest frame, for the thumbnail; null without frames"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "readable",
+          "hidden",
+          "frame_count",
+          "size_bytes",
+          "deleted_at",
+          "first_wall",
+          "thumb_index"
+        ],
+        "title": "TrashedSceneSummary",
+        "description": "A scene in the trash as the trash list shows it."
       },
       "Turn": {
         "type": "integer",
