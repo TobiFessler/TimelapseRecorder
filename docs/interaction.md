@@ -335,12 +335,12 @@ einem Neustart die Uhrzeit nicht.
   Ergebnis stehen eine Stunde lang als „Letzte Aktion: Update: …“ in der
   Statuszeile, mit dem neuen Commit oder dem Grund für einen Fehlschlag
   (z. B. kein Internet im Hotspot). Solange das Update läuft, schließt der
-  Servicemodus nicht von selbst, und Pi neu starten, Herunterfahren,
+  Servicemodus erst nach 20 min ohne Eingabe, und Pi neu starten, Herunterfahren,
   Desktop und ein zweites Update sagen nur „Update läuft“. Der neu
   gestartete Player öffnet den Servicemodus einmal von selbst, um das
   Ergebnis zu zeigen. Solange der
   Servicemodus offen ist, wirken die Tasten nicht auf die Wiedergabe. 30 s
-  ohne Eingabe schließt ihn (nicht während eines Updates); ein offener Dialog gilt dann als abgebrochen.
+  ohne Eingabe schließt ihn (während eines Updates 20 min); ein offener Dialog gilt dann als abgebrochen.
 - **E7** Desktop für Wartung. Hin: Esc auf einer angeschlossenen Tastatur,
   oder der Eintrag „Desktop“ im Servicemodus (E6). Die Zeitmaschine beendet
   sich, der Desktop startet; der Recorder nimmt weiter auf. Das gilt nur bis

@@ -377,7 +377,9 @@ failed too (then `failed` says what). `boot` is the boot id
 (`/proc/sys/kernel/random/boot_id`) and `uptime` the seconds since boot
 when it was written: the Pi's clock may jump when NTP sets it, so the age
 comes from the uptime within one boot. A state from an earlier boot shows
-only as „Update abgebrochen“, if it was still `running`. `by` is
+only as „Update abgebrochen“, if it was still `running` (a power cut:
+stopped by a reboot, zm goes back and writes `failed` first, which then
+does not show). `by` is
 `service-mode` when the service mode started the update.
 
 ```json

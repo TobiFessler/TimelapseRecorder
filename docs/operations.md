@@ -328,9 +328,11 @@ after the first frame). Then the web interface must answer on
 `http://127.0.0.1/api/health` within 30 s. Otherwise `zm` rolls back to
 the previous commit by itself and says what was missing. It rolls back
 too if it stops halfway after the checkout: a step failing, a
-`systemctl stop` or Ctrl-C (but not a power cut: see below). Only one
-`zm update` or `zm rollback` runs at a time (a lock on
-`.git/zm.lock`); a second one refuses.
+`systemctl stop`, a reboot or shutdown (systemd stops the update first
+and waits up to 5 min for it to go back) or Ctrl-C. Only a power cut
+leaves no rollback behind (see below). Only one `zm update` or
+`zm rollback` runs at a time (a lock on `.git/zm.lock`); a second one
+refuses.
 
 Which GitHub repository the Pi follows is shown by `./zm status` (line
 `origin`). `./zm update` fetches `main` from there. If the Pi follows a fork
@@ -355,10 +357,13 @@ at the end, every time until `./zm install` ran: then run it, and
 `sudo reboot` afterwards if the button block changed. `zm update` and
 `zm rollback` write neither services nor `config.txt`.
 
-A power cut or reboot during an update leaves no rollback behind. The
-service status then says „Update abgebrochen, der Pi startete neu“;
-`./zm status` shows which commit runs, `./zm update` again or
-`./zm rollback` sets it straight.
+A power cut during an update leaves no rollback behind. The service
+status then says „Update abgebrochen, der Pi startete neu“ (for an hour
+after the boot); `./zm status` shows which commit runs, `./zm update`
+again or `./zm rollback` sets it straight. After a reboot or shutdown
+during an update the old version runs again; the line shows nothing then,
+as an outcome from before the boot is not shown (the log has it:
+`journalctl -u zeitmaschine-update -b -1`).
 
 ### Update from the service mode
 
@@ -372,13 +377,15 @@ next `./zm install`. Before the first `./zm install` with this unit the
 entry says „Update fehlgeschlagen“. The unit survives a switch to the
 desktop (`IgnoreOnIsolate`); while it runs, the player refuses „Pi neu
 starten“, „Herunterfahren“, „Desktop“ and a second „Update“ with „Update
-läuft“.
+läuft“. After 45 min systemd stops an update that still runs (a hung
+step), and it goes back.
 
 The service status shows the progress as „Letzte Aktion: Update: …“:
 „lädt den neuesten Stand“, „installiert <commit>“, „startet neu mit
 <commit>“, „prüft <commit>“, then „jetzt auf <commit>“ (with „./zm install
 nötig“, see above) or „schon auf dem neuesten Stand“. While the update
-runs the service mode does not close by itself. The player restarts on
+runs the service mode closes only 20 min after the last press, not
+after 30 s. The player restarts on
 the way; the new one opens the service mode once by itself to show the
 outcome (only for an update from the service mode, at most 15 min after
 it ended), and the line stays for an hour.
@@ -396,7 +403,7 @@ A refusal or failure says why, in short:
 | Update fehlgeschlagen (pip-Installation), nichts geändert | the new environment could not be built |
 | Update fehlgeschlagen (neuer Player lief nicht), zurück auf <commit> | the health check failed, the automatic rollback worked; likewise „Webinterface antwortete nicht“, „Datenmigration“, „abgebrochen“ and others |
 | Update fehlgeschlagen (…), Zurückgehen auch: ./zm logs | the rollback failed too: look at the Pi |
-| Update abgebrochen, der Pi startete neu | power cut or reboot during the update |
+| Update abgebrochen, der Pi startete neu | power cut during the update, no rollback |
 
 `zm update` writes these states to `~/zeitmaschine-data/update-status.json`
 (see [data-format.md](data-format.md)); a `./zm update` by hand does too.
