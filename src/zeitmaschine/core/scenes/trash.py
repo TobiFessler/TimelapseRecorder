@@ -20,7 +20,11 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from zeitmaschine.core.scenes.catalog import Scene
-from zeitmaschine.core.scenes.edit import catalog_order, number_scenes
+from zeitmaschine.core.scenes.edit import (
+    catalog_order,
+    live_scenes,
+    number_scenes,
+)
 from zeitmaschine.core.scenes.format import (
     META_LOCK,
     SCENE_FILE,
@@ -40,13 +44,15 @@ logger = logging.getLogger(__name__)
 # A purged scene is renamed to this first and then removed, so one cut
 # short is out of the list at once and finished by the next purge.
 _PURGING = ".weg-"
-# In a trashed scene's folder, as JSON: "id", the scene's id; "trashed",
-# the trashed scenes that stood right above it, nearest first; "after",
-# the scenes above it in the list, nearest first, and null for the top;
-# "before", the scene after it in the list, or null.
+# In a trashed scene's folder, as JSON: "id", the scene's id; "after",
+# the scenes above it when it was deleted, trashed ones included, nearest
+# first, and null for the top.
 PLACE_FILE = ".papierkorb.json"
 # _spot() without a place.
 _NOWHERE = object()
+# Before a trashed scene's id in _whole() when a listed scene has it too;
+# no id starts with it.
+_TAKEN = "\0"
 
 
 class LiveScene(Exception):
@@ -62,9 +68,7 @@ class _Place:
     """Where a trashed scene stood, from its PLACE_FILE."""
 
     id: str | None
-    trashed: list[str]
     after: list[str | None]
-    before: str | None
 
 
 @dataclass(frozen=True)
@@ -98,8 +102,7 @@ def trash_scene(data_dir: Path, scene_id: str) -> str:
     folder, SceneError if its scene.toml is unusable (the catalog lists no
     such scene). The id stays unless the trash already holds one by that
     name. Order and hidden stay in scene.toml; PLACE_FILE notes the id
-    and the scenes it may follow, for a restore: first the trashed ones
-    that stood right above it, then those above it in the list. The list
+    and the scenes above it, trashed ones included, for a restore. The list
     is read under the lock, unlike edit.py's writers: a delete is rare,
     and a list read before it could miss a restore just made.
     """
@@ -152,6 +155,7 @@ def restore_scene(data_dir: Path, trash_id: str) -> str:
         source = _child(trash_dir, trash_id)
         if source is None:
             raise NotFound(trash_id)
+        deleted_at = source.stat().st_mtime
         meta = read_scene_meta(source / SCENE_FILE)
         if meta.live:
             meta = replace(meta, live=False, paused=False)
@@ -167,7 +171,7 @@ def restore_scene(data_dir: Path, trash_id: str) -> str:
             _renamed_in_places(data_dir, old_id, name)
         fsync_dir(scenes_dir)
         fsync_dir(trash_dir)
-        _place(data_dir, name, meta.order, place, listed)
+        _place(data_dir, name, meta.order, place, deleted_at, listed)
     logger.info("scene %s restored from the trash as %s", trash_id, name)
     return name
 
@@ -299,52 +303,69 @@ def _free_name(parent: Path, name: str) -> str:
 
 
 def _place_of(data_dir: Path, scene_id: str, listed: list[str]) -> _Place:
-    """PLACE_FILE's content for a scene going to the trash.
-
-    The trashed scenes that stood right above it, so scenes deleted one
-    after another come back in their old order whichever is restored
-    first: those that would come back right after the scene now above
-    it, and right before this one or the one chained before. Then the
-    scenes above it in the list; then the top.
-    """
+    """PLACE_FILE's content for a scene going to the trash: every scene
+    above it in the list as it would be with all trashed ones back, so
+    scenes deleted in any order come back in their old one, whichever is
+    restored first."""
     if scene_id not in listed:
-        return _Place(id=scene_id, trashed=[], after=[], before=None)
-    index = listed.index(scene_id)
-    above = listed[:index]
-    neighbour = above[-1] if above else None
-    places = _trashed_places(data_dir)
-    in_trash = {place.id for _, place in places}
-    chain: list[str] = []
-    current = scene_id
-    while True:
-        found = next(
-            (
-                place.id
-                for _, place in places
-                if place.id
-                and place.before == current
-                and place.id != scene_id
-                and place.id not in chain
-                and _spot(place, listed, in_trash) == neighbour
-            ),
-            None,
-        )
-        if found is None:
-            break
-        chain.append(found)
-        current = found
-    return _Place(
-        id=scene_id,
-        trashed=chain,
-        after=[*reversed(above), None],
-        before=listed[index + 1] if index + 1 < len(listed) else None,
-    )
+        return _Place(id=scene_id, after=[])
+    whole, _ = _whole(data_dir, listed, _trashed_places(data_dir))
+    index = whole.index(scene_id)
+    above = [key.removeprefix(_TAKEN) for key in reversed(whole[:index])]
+    return _Place(id=scene_id, after=[*above, None])
+
+
+def _whole(
+    data_dir: Path, listed: list[str], places: list[tuple[float, _Place]]
+) -> tuple[list[str], set[str]]:
+    """listed with each trashed scene of places back in its place, and the
+    keys of those put back: a trashed scene's id, or _TAKEN + id if a
+    listed scene took that id meanwhile.
+
+    places: the one deleted last first, as each stood where it stood with
+    all deleted before it there. In a place, an id the trash holds names
+    the trashed scene, not a listed one of that id: that one is new.
+    """
+    keys = {
+        place.id: _TAKEN + place.id if place.id in listed else place.id
+        for _, place in places
+        if place.id
+    }
+    whole = list(listed)
+    ghosts: set[str] = set()
+    pinned = _pinned(data_dir)
+    for _, place in places:
+        key = keys.get(place.id) if place.id else None
+        if key is None or key in whole:
+            continue
+        spot = _spot(place, whole, keys)
+        if spot is not _NOWHERE:
+            _insert(whole, spot, key, pinned)
+            ghosts.add(key)
+    return whole, ghosts
+
+
+def _pinned(data_dir: Path) -> str | None:
+    """The recording scene: first in every list whatever its order (L1)."""
+    live = live_scenes(data_dir)
+    return live[0][0].name if live else None
+
+
+def _insert(
+    slugs: list[str], after: str | None, name: str, pinned: str | None
+) -> None:
+    """Put name into slugs right after after, or at the top for None: right
+    below the recording scene, which stays first (L1)."""
+    index = 0 if after is None else slugs.index(after) + 1
+    if index == 0 and slugs and slugs[0] == pinned:
+        index = 1
+    slugs.insert(index, name)
 
 
 def _trashed_places(data_dir: Path) -> list[tuple[float, _Place]]:
     """The place of each trashed scene that has one, with the time it was
-    deleted, the one deleted last first: it was the nearest when it went.
-    """
+    deleted, the one deleted last first: it stood where it stood after
+    all deleted before it."""
     places = []
     for folder in trashed(data_dir):
         place = _read_place(folder)
@@ -358,19 +379,15 @@ def _trashed_places(data_dir: Path) -> list[tuple[float, _Place]]:
     return places
 
 
-def _spot(place: _Place, listed: list[str], in_trash: set[str | None]):
-    """The scene a restore would put this one right after: None for the
-    top, _NOWHERE if PLACE_FILE names none listed.
-
-    A trashed scene named counts once it is back: while the trash still
-    holds one of that id, a listed scene of it is another, new one.
-    """
-    for slug in place.trashed:
-        if slug in listed and slug not in in_trash:
-            return slug
+def _spot(place: _Place, whole: list[str], keys: dict[str, str]):
+    """The entry of whole to put this one right after: None for the top,
+    _NOWHERE if its PLACE_FILE names none there. keys: as in _whole()."""
     for slug in place.after:
-        if slug is None or slug in listed:
-            return slug
+        if slug is None:
+            return None
+        key = keys.get(slug, slug)
+        if key in whole:
+            return key
     return _NOWHERE
 
 
@@ -394,33 +411,35 @@ def _read_place(scene_dir: Path) -> _Place | None:
     if not isinstance(data, dict):
         return None
     old_id = data.get("id")
-    chain = data.get("trashed")
     after = data.get("after")
-    before = data.get("before")
     return _Place(
         id=old_id if isinstance(old_id, str) and _plain(old_id) else None,
-        trashed=[
-            slug
-            for slug in (chain if isinstance(chain, list) else [])
-            if isinstance(slug, str)
-        ],
         after=[
             slug
             for slug in (after if isinstance(after, list) else [])
             if slug is None or isinstance(slug, str)
         ],
-        before=before if isinstance(before, str) else None,
     )
 
 
 def _renamed_in_places(data_dir: Path, old_id: str, name: str) -> None:
-    """A scene came back as name, not as old_id: the trashed scenes that
-    follow it name it so."""
+    """A scene came back as name, not as old_id: the trashed scenes below
+    it name it so. Their folders keep their mtime, the time of the delete.
+    """
     for folder in trashed(data_dir):
         place = _read_place(folder)
-        if place is not None and old_id in place.trashed:
-            chain = [name if slug == old_id else slug for slug in place.trashed]
-            _write_place(folder, replace(place, trashed=chain))
+        if place is None or old_id not in place.after:
+            continue
+        after = [name if slug == old_id else slug for slug in place.after]
+        try:
+            times = folder.stat()
+        except OSError:
+            continue
+        _write_place(folder, replace(place, after=after))
+        try:
+            os.utime(folder, ns=(times.st_atime_ns, times.st_mtime_ns))
+        except OSError as error:
+            logger.warning("%s: time of delete not kept: %s", folder, error)
 
 
 def _drop_place(scene_dir: Path) -> None:
@@ -432,31 +451,50 @@ def _drop_place(scene_dir: Path) -> None:
         logger.warning("%s: %s not removed: %s", scene_dir, PLACE_FILE, error)
 
 
-def _place(
+def _place(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     data_dir: Path,
     name: str,
     order: int | None,
     place: _Place | None,
+    deleted_at: float,
     listed: list[str],
 ) -> None:
-    """Put a restored scene back in the order; hold the meta lock.
+    """Put a restored scene, name now, back in the order; hold the meta
+    lock.
 
-    Best effort, as _place_others() in edit.py is: a scene that cannot
-    be read or written keeps its order, with a warning.
+    Right below the nearest listed scene above it in the list as it would
+    be with every trashed scene back, itself included, so scenes new
+    meanwhile count too; at the top if there is none. The scenes are then
+    numbered anew. Without a place at its old order. Best effort, as
+    _place_others() in edit.py is: a scene that cannot be read or written
+    keeps its order, with a warning.
     """
+    if place is None:
+        if order is not None:
+            _make_room(data_dir / SCENES_DIR, order, name)
+        return
+    place = replace(place, id=name)
     others = [slug for slug in listed if slug != name]
-    if place is not None:
-        in_trash = {p.id for _, p in _trashed_places(data_dir)}
-        after = _spot(place, others, in_trash)
-        if after is not _NOWHERE:
-            others.insert(0 if after is None else others.index(after) + 1, name)
-            try:
-                number_scenes(data_dir, others)
-            except (SceneError, OSError) as error:
-                logger.warning("scenes not numbered after a restore: %s", error)
-            return
-    if order is not None:
-        _make_room(data_dir / SCENES_DIR, order, name)
+    places = sorted(
+        [*_trashed_places(data_dir), (deleted_at, place)],
+        key=lambda item: item[0],
+        reverse=True,
+    )
+    whole, ghosts = _whole(data_dir, others, places)
+    if name not in ghosts:
+        if order is not None:
+            _make_room(data_dir / SCENES_DIR, order, name)
+        return
+    index = whole.index(name)
+    after = next(
+        (slug for slug in reversed(whole[:index]) if slug not in ghosts),
+        None,
+    )
+    _insert(others, after, name, _pinned(data_dir))
+    try:
+        number_scenes(data_dir, others)
+    except (SceneError, OSError) as error:
+        logger.warning("scenes not numbered after a restore: %s", error)
 
 
 def _make_room(scenes_dir: Path, order: int, restored: str) -> None:

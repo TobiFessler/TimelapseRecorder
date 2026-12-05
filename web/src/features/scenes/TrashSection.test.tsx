@@ -48,9 +48,10 @@ function renderTrash(trash: Trash = TRASH, after: Trash = trash) {
   const requests = fakeServer((request) => {
     if (request.method === "GET") return json(changed ? after : trash);
     changed = true;
-    return request.url.endsWith("/restore")
-      ? json({ id: "garten" })
-      : new Response(null, { status: 204 });
+    if (request.url.endsWith("/restore")) return json({ id: "garten" });
+    if (new URL(request.url).pathname === "/api/trash")
+      return json({ ids: ["garten", "test"] });
+    return new Response(null, { status: 204 });
   });
   const store = makeStore();
   const page = (sceneIds: string) => (

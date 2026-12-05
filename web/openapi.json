@@ -436,7 +436,7 @@
       },
       "delete": {
         "summary": "Empty Trash",
-        "description": "Remove these scenes from the trash for good; ids no longer in the\ntrash are skipped. Only those confirmed: a scene deleted meanwhile on\nanother phone stays.",
+        "description": "Remove these scenes from the trash for good; answers those removed.\n\nIds no longer in the trash are skipped. Only those confirmed: a scene\ndeleted meanwhile on another phone stays.",
         "operationId": "empty_trash",
         "requestBody": {
           "content": {
@@ -449,8 +449,15 @@
           "required": true
         },
         "responses": {
-          "204": {
-            "description": "Successful Response"
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashIds"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",

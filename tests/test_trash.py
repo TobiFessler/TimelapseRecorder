@@ -1,10 +1,11 @@
 """The scene trash: delete, restore and purge without disturbing the rest."""
 
 import os
+import random
 from dataclasses import replace
 
 import pytest
-from test_scenes import META, make_scene, timed
+from test_scenes import META, add_frame, make_scene, timed
 
 from zeitmaschine.core.scenes import trash
 from zeitmaschine.core.scenes.catalog import Catalog
@@ -518,3 +519,97 @@ def test_a_scene_follows_its_neighbour_back_under_a_new_name(data_dir):
     assert restore_scene(data_dir, "b") == "b-2"
     restore_scene(data_dir, "c")
     assert ids(data_dir) == ["b", "live", "a", "b-2", "c", "d"]
+
+
+def scenes_named(data_dir, slugs):
+    """Scenes of these slugs, ordered as given, and no live one."""
+    for number, slug in enumerate(slugs, start=1):
+        make_scene(
+            data_dir,
+            slug,
+            replace(META, title=slug.upper(), order=number),
+            [timed(0), timed(1)],
+        )
+    return data_dir
+
+
+@pytest.mark.parametrize("restored", ["cdb", "bcd"])
+def test_scenes_deleted_around_one_another_come_back_in_order(
+    tmp_path, restored
+):
+    data_dir = scenes_named(tmp_path, "abcde")
+    for slug in "cbd":
+        trash_scene(data_dir, slug)
+    for slug in restored:
+        restore_scene(data_dir, slug)
+    assert ids(data_dir) == list("abcde")
+
+
+def test_a_scene_new_meanwhile_does_not_split_the_old_ones(tmp_path):
+    data_dir = scenes_named(tmp_path, "abcd")
+    trash_scene(data_dir, "a")
+    trash_scene(data_dir, "b")
+    add_frame(data_dir / SCENES_DIR / new_scene(data_dir, "Neu"), timed(0))
+    stop_live(data_dir)  # neu now an ordinary scene at the top
+    trash_scene(data_dir, "c")
+    restore_scene(data_dir, "b")  # a and c are still trashed
+    restore_scene(data_dir, "c")
+    restore_scene(data_dir, "a")
+    # a and b were at the top before neu came.
+    assert ids(data_dir) == ["a", "b", "neu", "c", "d"]
+
+
+def test_a_new_scene_under_a_trashed_slug_does_not_catch_a_restore(data_dir):
+    add_d(data_dir)
+    for slug in "cdb":
+        trash_scene(data_dir, slug)
+    new_scene(data_dir, "B")  # takes the slug b
+    restore_scene(data_dir, "d")
+    assert ids(data_dir) == ["b", "live", "a", "d"]
+
+
+def test_renaming_a_place_keeps_the_time_of_the_delete(tmp_path):
+    data_dir = scenes_named(tmp_path, "abcd")
+    trash_scene(data_dir, "b")
+    trash_scene(data_dir, "c")
+    folder = trash_dir(data_dir) / "c"
+    os.utime(folder, (1_000_000, 1_000_000))
+    new_scene(data_dir, "B")
+    assert restore_scene(data_dir, "b") == "b-2"
+    assert describe(folder).deleted_at == 1_000_000
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_without_reorders_scenes_keep_their_order_whatever_happens(
+    tmp_path, seed
+):
+    """Random deletes, restores and purges; then all restored."""
+    rng = random.Random(seed)
+    data_dir = scenes_named(tmp_path, "abcdef"[: 4 + seed % 3])
+    if seed % 2:
+        make_scene(
+            data_dir, "live", replace(META, title="Live", live=True), [timed(0)]
+        )
+    first = ids(data_dir)
+
+    def in_order():
+        now = ids(data_dir)
+        return now == [slug for slug in first if slug in now]
+
+    for _ in range(16):
+        inside = [path.name for path in trashed(data_dir)]
+        listed = [slug for slug in ids(data_dir) if slug != "live"]
+        ops = (["del"] if listed else []) + (["res", "pur"] if inside else [])
+        if not ops:
+            break
+        op = rng.choice(ops)
+        if op == "del":
+            trash_scene(data_dir, rng.choice(listed))
+        elif op == "res":
+            restore_scene(data_dir, rng.choice(inside))
+        else:
+            purge_scene(data_dir, rng.choice(inside))
+        assert in_order()
+    for path in list(trashed(data_dir)):
+        restore_scene(data_dir, path.name)
+        assert in_order()

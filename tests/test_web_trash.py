@@ -126,11 +126,13 @@ def test_empty_removes_the_scenes_confirmed(tmp_path):
     setup_scenes(tmp_path)
     with web(tmp_path) as client:
         empty = {"method": "DELETE", "url": "/api/trash"}
-        assert client.request(**empty, json={"ids": ["a"]}).status_code == 204
+        assert client.request(**empty, json={"ids": ["a"]}).json() == {
+            "ids": []
+        }
         client.delete("/api/scenes/a")
         client.delete("/api/scenes/b")
-        response = client.request(**empty, json={"ids": ["a"]})
-        assert response.status_code == 204
+        response = client.request(**empty, json={"ids": ["a", "x"]})
+        assert response.json() == {"ids": ["a"]}
         assert scenes_of(client) == [("b", "B", 1, True)]
         assert client.request(**empty).status_code == 422  # no ids
         client.request(**empty, json={"ids": ["b"]})

@@ -225,18 +225,20 @@ class TrashIds(BaseModel):
     ids: list[str]
 
 
-@router.delete("/trash", status_code=204)
-async def empty_trash(body: TrashIds, request: Request) -> None:
-    """Remove these scenes from the trash for good; ids no longer in the
-    trash are skipped. Only those confirmed: a scene deleted meanwhile on
-    another phone stays."""
-    await on_disk(
+@router.delete("/trash")
+async def empty_trash(body: TrashIds, request: Request) -> TrashIds:
+    """Remove these scenes from the trash for good; answers those removed.
+
+    Ids no longer in the trash are skipped. Only those confirmed: a scene
+    deleted meanwhile on another phone stays."""
+    removed = await on_disk(
         "Leeren",
         trash.empty_trash,
         request.app.state.config.data_dir,
         set(body.ids),
     )
     await request.app.state.hub.refresh_status()
+    return TrashIds(ids=removed)
 
 
 @router.get(

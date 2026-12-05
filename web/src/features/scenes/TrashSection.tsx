@@ -199,12 +199,15 @@ function EmptyTrash({ ids, sizeBytes }: { ids: string[]; sizeBytes: number }) {
   async function confirm() {
     if (emptying.isLoading) return;
     try {
-      await empty({ trashIds: { ids: asked.ids } }).unwrap();
-      // Not "leer": another phone may have added one meanwhile.
+      const { ids: removed } = await empty({
+        trashIds: { ids: asked.ids },
+      }).unwrap();
+      // Those still there: another phone may have restored one meanwhile.
+      // Not "leer": it may also have added one.
       toast.success(
-        count === 1
+        removed.length === 1
           ? "1 Szene endgültig gelöscht."
-          : `${count} Szenen endgültig gelöscht.`,
+          : `${removed.length} Szenen endgültig gelöscht.`,
       );
     } catch (error) {
       toast.error(failureText(error));

@@ -181,7 +181,8 @@ export type DeleteSceneApiArg = {
 };
 export type ListTrashApiResponse = /** status 200 Successful Response */ Trash;
 export type ListTrashApiArg = void;
-export type EmptyTrashApiResponse = unknown;
+export type EmptyTrashApiResponse =
+  /** status 200 Successful Response */ TrashIds;
 export type EmptyTrashApiArg = {
   trashIds: TrashIds;
 };
