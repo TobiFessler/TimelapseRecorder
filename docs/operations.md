@@ -328,7 +328,10 @@ The four pages (bar at the bottom):
 
 - **Status:** recorder (recording, paused, error) with the last picture,
   free space and how long it will last, temperature, undervoltage warning,
-  player, version. Tapping the recorder leads to „Recorder“.
+  player, version. Tapping the recorder leads to „Recorder“. At the end
+  is the **Anleitung** (guide): board, pin assignment of the buttons (as
+  this Pi has them in `config.txt`), what the buttons do and how the
+  service mode works.
 - **Szenen** (scenes): at the top, the running recording at a glance:
   title, live since or „Pausiert“, pictures and interval; if the recorder
   is not recording right now, a red label says so. Tapping it leads to
@@ -367,10 +370,12 @@ The four pages (bar at the bottom):
   and „Herunterfahren“ (both ask first). Under-voltage now or since boot
   shows a warning at the top of the card, see „Under-voltage“ under
   Troubleshooting. A Pi that was shut down starts
-  again only after it was briefly cut from power. At the very top is the
-  **Anleitung** (guide): board, pin assignment of the buttons (as this Pi
-  has them in `config.txt`), what the buttons do and how the service mode
-  works.
+  again only after it was briefly cut from power. Two rows lead to pages
+  of their own: **WLAN wechseln** (see „A new Wi-Fi from the phone“),
+  with the news of the last switch on the row, and **Player** (overlay,
+  title card, turning the screen, the service ring). While the service
+  ring is on, the Player row says so in amber, as a reminder to turn it
+  off before a festival.
 
 **Pausing:** the scene stays the live scene and stays first, but the
 camera takes no pictures. Visitors see no pause on the display: after

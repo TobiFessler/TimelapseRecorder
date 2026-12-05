@@ -417,8 +417,8 @@ einem Neustart die Uhrzeit nicht.
   „Zum Hotspot wechseln“/„Zum bekannten WLAN wechseln“ (Servicemodus,
   Untermenü „WLAN & Weboberfläche“); nach einem Neustart gilt der
   zuletzt gewählte Modus. Ein neues WLAN verbindet das Webinterface
-  („WLAN wechseln“ auf der System-Seite, zugeklappt, bis man es öffnet
-  oder es Neues vom letzten Wechsel gibt): Name und Passwort tippt das
+  (System → „WLAN wechseln“, eine eigene Seite; die Zeile dorthin zeigt,
+  was der letzte Wechsel ergab): Name und Passwort tippt das
   Handy, der Dialog sagt vorher, wie es weitergeht. Der Hotspot geht dafür
   aus; klappt die Verbindung nicht binnen 45 s (falsches Passwort, WLAN
   nicht da), ist er nach etwa einer Minute wieder an, und Webinterface und

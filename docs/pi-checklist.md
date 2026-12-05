@@ -114,6 +114,9 @@ allem: [README](../README.md) und [operations.md](operations.md).
       kein Ring, kein Abdunkeln; nach 5 s öffnet das Menü wie sonst. Für
       Festivals so lassen, wenn Besucher zusehen können; wieder an für
       neue Betreuer.
+- [ ] Solange der Ring an ist, zeigt die Zeile „Player“ auf der
+      System-Seite orange „Servicemodus-Ring an: für den Festivalbetrieb
+      ausschalten.“; ist er aus, steht dort nichts davon.
 - [ ] Servicemodus zeigt über dem Menü Version, freien Speicher,
       WLAN-Modus und Adresse, Recorder, letzte Aufnahme (dazu letzter
       Fehler und letzte Aktion, wenn es sie gibt); die Uhrzeit nur, solange
@@ -299,8 +302,8 @@ kennt, z. B. der persönliche Hotspot eines zweiten Handys.
       `nmcli -t -f SIGNAL,SECURITY,SSID device wifi list --rescan no` als
       `xstage`. Leer, alt oder aktuell? Ergebnis: _offen_. Die Liste auf
       der System-Seite zeigt dasselbe; der Name lässt sich immer tippen.
-- [ ] Falsches Passwort: Handy im Hotspot, System-Seite „WLAN wechseln“
-      aufklappen, Test-WLAN mit falschem Passwort → Dialog → „Jetzt wechseln“. Die
+- [ ] Falsches Passwort: Handy im Hotspot, System → „WLAN wechseln“,
+      Test-WLAN mit falschem Passwort → Dialog → „Jetzt wechseln“. Die
       Seite zeigt „Wechsel … gestartet“, dann ist der Hotspot weg und nach
       etwa einer Minute wieder da (Dauer: _offen_). Handy wieder in den
       Hotspot: Die Seite sagt „… hat nicht geklappt. Das Passwort stimmt
@@ -497,7 +500,7 @@ nichts auf; was Bilder braucht, steht in Teil B.
       Live-Szene oben lässt sich nicht verschieben. „Fertig“: wieder
       Pfeile, ein Tipp öffnet die Szene. iPhone: _offen_,
       Android: _offen_
-- [ ] Anleitung (System → Anleitung): Die Pins in der Tabelle stimmen mit
+- [ ] Anleitung (Status → Anleitung): Die Pins in der Tabelle stimmen mit
       den Tasten überein, die dieser Pi tatsächlich nutzt (`./zm install`,
       Block in `/boot/firmware/config.txt`); ▶| zeigt den Pin, an dem die
       Taste wirklich hängt (siehe „GPIO 18 oder 27“). Ergebnis: _offen_
