@@ -678,6 +678,8 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         elif service.page is ServicePage.WLAN:
             self._draw_wlan(wlan, top, bottom)
         else:
+            if service.title:
+                top = self._draw_menu_title(service.title, top)
             self._draw_menu(service.entries, service.selected, top, bottom)
             if service.dialog is not None:
                 self._draw_dialog(service.dialog, bottom)
@@ -754,13 +756,15 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         dropped in the order of STATUS_DROPS until all entries fit, but not
         KEPT_STATUS; where that is not enough the menu scrolls instead,
         and the status leaves it at least _MENU_MIN_ROWS rows. bottom is
-        where the legend starts."""
+        where the legend starts. A submenu's title takes a row more."""
         count = len(service.entries)
-        room = self._menu_status_room(count, bottom)
+        title = 1 if service.title else 0
+        room = self._menu_status_room(count + title, bottom)
         kept = self._kept_status(service.lines, wrapped, room, STATUS_DROPS)
         if len(kept) <= room:
             return kept
-        room = self._menu_status_room(min(count, _MENU_MIN_ROWS), bottom)
+        rows = min(count, _MENU_MIN_ROWS) + title
+        room = self._menu_status_room(rows, bottom)
         return self._fitted_status(service.lines, wrapped, room)
 
     def _menu_status_room(self, rows: int, bottom: float) -> int:
@@ -769,6 +773,22 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         free = bottom - 3 * self._margin_y()
         free -= rows * self._row_height()
         return max(0, int(free // self._status_step()))
+
+    def _draw_menu_title(self, title: str, top: float) -> float:
+        """A submenu's name in a row above its entries, flush with their
+        highlight and brighter than them, a faint rule below; returns
+        where the entries start."""
+        width, _ = self._logical
+        margin = width * _MARGIN
+        row_h = self._row_height()
+        self._text("time", title, 1.0, midleft=(margin, top + row_h / 2))
+        rule = max(1.0, row_h / 30)
+        self._fill(
+            (margin, top + row_h - rule, width - 2 * margin, rule),
+            OFF_WHITE,
+            _LEGEND_RULE_ALPHA,
+        )
+        return top + row_h
 
     def _draw_menu(
         self, entries: tuple[str, ...], selected: int, top: float, bottom: float

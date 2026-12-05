@@ -137,11 +137,12 @@ class LegendItem:
 
 
 @dataclass(frozen=True)
-class ServiceView:
+class ServiceView:  # pylint: disable=too-many-instance-attributes
     """Service screen (E6).
 
     lines: the status at the top, as this page shows it (page_status).
     entries: the menu; selected is the index of the highlighted entry.
+    title: the submenu's name above its entries; empty in the main menu.
     dialog: a confirmation over the menu, or None.
     page: a view in place of the menu, or None.
     keys: names of the last keys pressed in the key test, newest last.
@@ -151,6 +152,7 @@ class ServiceView:
     lines: tuple[str, ...]
     entries: tuple[str, ...] = ()
     selected: int = 0
+    title: str = ""
     dialog: ServiceDialog | None = None
     page: ServicePage | None = None
     keys: tuple[str, ...] = ()
