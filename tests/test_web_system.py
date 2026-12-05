@@ -12,8 +12,12 @@ from zeitmaschine.core.config import Config
 from zeitmaschine.core.scenes.format import write_data_version
 from zeitmaschine.pi.network import (
     Fallback,
+    JoinOutcome,
+    JoinReason,
+    JoinState,
     NetworkMode,
     NetworkState,
+    VisibleNetwork,
     local_name,
 )
 from zeitmaschine.web import system as system_module
@@ -35,7 +39,12 @@ def test_system_names_version_host_and_addresses(tmp_path):
         "local_name": local_name(socket.gethostname()),
         "addresses": ["192.168.1.20", "fd00::20"],
         "config_txt": "missing",
-        "wlan": {"mode": "unknown", "ssid": None, "automatic": None},
+        "wlan": {
+            "mode": "unknown",
+            "ssid": None,
+            "automatic": None,
+            "join": None,
+        },
         "throttled": {
             "under_voltage": False,
             "freq_capped": False,
@@ -84,14 +93,24 @@ def test_the_web_service_reads_the_flags_as_the_player_does(monkeypatch):
     [
         pytest.param(
             NetworkState(NetworkMode.CLIENT, "Atelier", "192.168.1.20"),
-            {"mode": "client", "ssid": "Atelier", "automatic": None},
+            {
+                "mode": "client",
+                "ssid": "Atelier",
+                "automatic": None,
+                "join": None,
+            },
             id="client",
         ),
         pytest.param(
             NetworkState(
                 NetworkMode.HOTSPOT, "Zeitmaschine", "10.42.0.1", "geheim"
             ),
-            {"mode": "hotspot", "ssid": "Zeitmaschine", "automatic": None},
+            {
+                "mode": "hotspot",
+                "ssid": "Zeitmaschine",
+                "automatic": None,
+                "join": None,
+            },
             id="hotspot",
         ),
         pytest.param(
@@ -105,6 +124,7 @@ def test_the_web_service_reads_the_flags_as_the_player_does(monkeypatch):
                 "mode": "hotspot",
                 "ssid": "Zeitmaschine",
                 "automatic": "no_network",
+                "join": None,
             },
             id="automatic-no-network",
         ),
@@ -119,6 +139,7 @@ def test_the_web_service_reads_the_flags_as_the_player_does(monkeypatch):
                 "mode": "hotspot",
                 "ssid": "Zeitmaschine",
                 "automatic": "not_connected",
+                "join": None,
             },
             id="automatic-not-connected",
         ),
@@ -333,3 +354,173 @@ def test_a_power_action_killed_by_the_shutdown_logs_no_error(systemctl, caplog):
         for r in caplog.records
         if r.levelno == logging.INFO
     )
+
+
+# --- E8: joining a new WLAN ----------------------------------------------
+
+
+def test_e8_a_join_hands_name_and_password_over_and_answers_first(tmp_path):
+    system = FakeSystem()
+
+    with web(tmp_path, system=system) as client:
+        response = client.post(
+            "/api/system/wlan/join",
+            json={"ssid": "Café; 12", "password": " geheim\\ 42 "},
+        )
+        wlan = client.get("/api/system").json()["wlan"]
+
+    assert response.status_code == 202
+    assert system.joins == [("Café; 12", " geheim\\ 42 ")]
+    assert wlan["join"] == {
+        "ssid": "Café; 12",
+        "state": "joining",
+        "reason": None,
+    }
+
+
+def test_e8_a_join_needs_the_own_pages_header(tmp_path):
+    system = FakeSystem()
+
+    with web(tmp_path, system=system) as client:
+        response = client.post(
+            "/api/system/wlan/join",
+            json={"ssid": "Atelier", "password": ""},
+            headers={"X-Zeitmaschine": ""},
+        )
+
+    assert response.status_code == 403
+    assert not system.joins
+
+
+@pytest.mark.parametrize(
+    "body, field",
+    [
+        ({"ssid": "", "password": ""}, "ssid"),
+        ({"ssid": "x" * 33, "password": ""}, "ssid"),
+        ({"ssid": "Atelier", "password": "kurz7ch"}, "password"),
+        ({"ssid": "Atelier", "password": "geheimnisär"}, "password"),
+        ({"ssid": "Atelier"}, "password"),
+    ],
+)
+def test_e8_a_join_refuses_a_bad_name_or_password_at_its_field(
+    tmp_path, body, field
+):
+    system = FakeSystem()
+
+    with web(tmp_path, system=system) as client:
+        response = client.post("/api/system/wlan/join", json=body)
+
+    assert response.status_code == 422
+    [error] = response.json()["detail"]
+    assert error["loc"] == ["body", field]
+    assert not system.joins
+    # The refused password is not sent back.
+    if body.get("password"):
+        assert body["password"] not in response.text
+
+
+def test_e8_no_second_join_while_one_runs(tmp_path):
+    system = FakeSystem(
+        join_outcome=JoinOutcome("Atelier", JoinState.JOINING, None, 0.0)
+    )
+
+    with web(tmp_path, system=system) as client:
+        response = client.post(
+            "/api/system/wlan/join",
+            json={"ssid": "Bahnhof", "password": ""},
+        )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == system_module.JOIN_RUNNING
+    assert not system.joins
+
+
+def test_e8_a_join_the_unit_does_not_take_is_a_503(tmp_path):
+    system = FakeSystem(join_works=False)
+
+    with web(tmp_path, system=system) as client:
+        response = client.post(
+            "/api/system/wlan/join",
+            json={"ssid": "Atelier", "password": "lang genug"},
+        )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == system_module.JOIN_NOT_STARTED
+
+
+def test_e8_system_says_why_the_last_join_failed(tmp_path):
+    outcome = JoinOutcome(
+        "Atelier", JoinState.FAILED, JoinReason.WRONG_PASSWORD, 0.0
+    )
+
+    with web(tmp_path, system=FakeSystem(join_outcome=outcome)) as client:
+        join = client.get("/api/system").json()["wlan"]["join"]
+
+    assert join == {
+        "ssid": "Atelier",
+        "state": "failed",
+        "reason": "wrong_password",
+    }
+
+
+def test_e8_the_networks_in_range(tmp_path):
+    system = FakeSystem(
+        networks=[
+            VisibleNetwork("Atelier", 70, True),
+            VisibleNetwork("Bahnhof", None, False),
+        ]
+    )
+
+    with web(tmp_path, system=system) as client:
+        response = client.get("/api/system/wlan/networks")
+
+    assert response.json() == {
+        "networks": [
+            {"ssid": "Atelier", "signal": 70, "secure": True},
+            {"ssid": "Bahnhof", "signal": None, "secure": False},
+        ]
+    }
+
+
+def test_e8_linux_starts_the_join_unit_without_waiting_or_a_prompt(
+    systemctl, monkeypatch
+):
+    handed = []
+    monkeypatch.setattr(
+        system_module,
+        "request_join",
+        lambda ssid, password, start: handed.append((ssid, password))
+        or start("zeitmaschine-wlan-join.service"),
+    )
+
+    assert LinuxSystem().join_wlan("Atelier", "lang genug")
+
+    assert handed == [("Atelier", "lang genug")]
+    assert systemctl.commands == [
+        (
+            [
+                "systemctl",
+                "--no-ask-password",
+                "start",
+                "--no-block",
+                "zeitmaschine-wlan-join.service",
+            ],
+            30.0,
+        )
+    ]
+
+
+def test_e8_a_join_unit_systemd_refuses_is_logged_without_the_password(
+    systemctl, monkeypatch, caplog
+):
+    systemctl.result = subprocess.CompletedProcess([], 1, "", "Access denied")
+    monkeypatch.setattr(
+        system_module,
+        "request_join",
+        lambda ssid, password, start: start("zeitmaschine-wlan-join.service"),
+    )
+
+    assert not LinuxSystem().join_wlan("Atelier", "lang genug")
+
+    assert "Access denied" in caplog.text
+    assert "lang genug" not in caplog.text
