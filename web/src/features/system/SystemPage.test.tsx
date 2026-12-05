@@ -1,8 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Provider } from "react-redux";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeStore } from "@/app/store";
 import { fakeServer, json } from "@/test/server";
 import { SystemPage } from "./SystemPage";
@@ -72,7 +72,24 @@ const ACTIONS = [
   ["Neu starten", "Jetzt neu starten", "/api/system/reboot"],
 ];
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("system page", () => {
+  it("asks the system again every 10 s, so „jetzt“ stays current", async () => {
+    vi.useFakeTimers();
+    const { requests } = renderPage();
+    const systemGets = () =>
+      requests.filter((r) => new URL(r.url).pathname === "/api/system").length;
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(systemGets()).toBe(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+
+    expect(systemGets()).toBe(2);
+  });
+
   it("shows the version, host name, the .local link first, then the addresses", async () => {
     renderPage();
 
@@ -112,36 +129,47 @@ describe("system page", () => {
     ).not.toBeNull();
   });
 
-  it.each([
-    [
-      "now",
-      { ...NO_THROTTLE, under_voltage: true, under_voltage_occurred: true },
-      "Strom: Unterspannung jetzt!",
-    ],
-    [
-      "since boot",
-      { ...NO_THROTTLE, under_voltage_occurred: true },
-      "Strom: Unterspannung seit dem Start",
-    ],
-  ])("warns of under-voltage %s, with advice", async (_, throttled, title) => {
-    renderPage(undefined, { ...INFO, throttled });
+  it("alerts to under-voltage now, with advice", async () => {
+    renderPage(undefined, {
+      ...INFO,
+      throttled: { ...NO_THROTTLE, under_voltage: true },
+    });
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain(title);
+    expect(alert.textContent).toContain("Strom: Unterspannung jetzt!");
     expect(alert.textContent).toContain(
       "das offizielle Netzteil und ein kurzes, dickes Kabel",
     );
+  });
+
+  it("notes an under-voltage since boot more softly", async () => {
+    renderPage(undefined, {
+      ...INFO,
+      throttled: { ...NO_THROTTLE, under_voltage_occurred: true },
+    });
+
+    const note = await screen.findByRole("status");
+    expect(note.textContent).toContain(
+      "Die Stromversorgung war seit dem Start zeitweise zu schwach.",
+    );
+    expect(note.textContent).toContain("kurzes, dickes Kabel");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it.each([
     ["off a Pi", null],
     ["with a good supply", NO_THROTTLE],
     ["when only throttled by heat", { ...NO_THROTTLE, throttled: true }],
+    [
+      "after heat since boot",
+      { ...NO_THROTTLE, soft_temp_limit_occurred: true },
+    ],
   ])("shows no power warning %s", async (_, throttled) => {
     renderPage(undefined, { ...INFO, throttled });
 
     await screen.findByText("0.1.0 (abc1234)");
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("leads to the guide from a row at the top", () => {

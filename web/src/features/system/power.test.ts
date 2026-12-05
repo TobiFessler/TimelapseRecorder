@@ -17,9 +17,10 @@ describe("powerWarning", () => {
     [null, null],
     [NO_THROTTLE, null],
     [{ ...NO_THROTTLE, throttled: true, throttled_occurred: true }, null],
+    [{ ...NO_THROTTLE, soft_temp_limit_occurred: true }, null],
     [
       { ...NO_THROTTLE, under_voltage_occurred: true },
-      { title: "Unterspannung seit dem Start", tone: "warn" },
+      { tone: "warn", role: "status" },
     ],
     [
       // The test Pi on its weak supply: 0x50005.
@@ -30,9 +31,10 @@ describe("powerWarning", () => {
         under_voltage_occurred: true,
         throttled_occurred: true,
       },
-      { title: "Unterspannung jetzt!", tone: "bad" },
+      { tone: "bad", role: "alert" },
     ],
   ])("warns of under-voltage only (%#)", (throttled, warning) => {
-    expect(powerWarning(throttled)).toEqual(warning);
+    const got = powerWarning(throttled);
+    expect(got && { tone: got.tone, role: got.role }).toEqual(warning);
   });
 });
