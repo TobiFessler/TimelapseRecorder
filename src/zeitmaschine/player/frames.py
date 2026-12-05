@@ -266,8 +266,16 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
         with self._cond:
             frame = self._at_or_before(scene_id, index)
             last = self._last
-            if frame is None and last is not None and last.scene_id == scene_id:
-                frame = last
+            if last is not None and last.scene_id == scene_id:
+                # Normally cached and pinned; after redecode() it is not,
+                # and an older frame decoded first must not step back.
+                sign = -1 if self._backward else 1
+                if frame is None or (
+                    0
+                    <= (index - last.index) * sign
+                    < (index - frame.index) * sign
+                ):
+                    frame = last
             if frame is None:
                 self._counts["misses"] += 1
                 return None
