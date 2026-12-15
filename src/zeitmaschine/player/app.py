@@ -12,6 +12,7 @@ import logging
 import os
 import queue
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -89,6 +90,7 @@ POWER_READ_S = 10.0
 DEFAULT_HZ = 60.0
 
 _UPKEEP_TICK_S = 1.0
+_DISPLAY_RETRY_S = 2.0
 _JOIN_TIMEOUT_S = 5.0
 
 
@@ -132,6 +134,31 @@ class SceneCatalog(Protocol):
 
     def refresh(self) -> None:
         """Reread the disk; called from the background thread only."""
+
+
+def wait_for_display(sleep: Callable[[float], None] = time.sleep) -> None:
+    """Return once SDL can open the display.
+
+    KMSDRM is not available while no screen is connected. Waiting here
+    instead of failing keeps systemd from restarting the player every few
+    seconds; a screen plugged in later is found at the next try.
+    """
+    waiting = False
+    while True:
+        try:
+            pygame.display.init()
+        except pygame.error as error:
+            # The failed init leaves SDL's handler, which turns SIGTERM
+            # into an event nobody reads here.
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            if not waiting:
+                logger.warning("no display, waiting for one: %s", error)
+                waiting = True
+            sleep(_DISPLAY_RETRY_S)
+            continue
+        if waiting:
+            logger.info("display found")
+        return
 
 
 def display_config(settings: DisplaySettings, windowed: bool) -> DisplayConfig:

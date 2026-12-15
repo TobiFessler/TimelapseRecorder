@@ -612,6 +612,9 @@ the old stamp reads the days wrong.
   a plain line without under-voltage, is most likely heat: give the Pi
   air or a heat sink. Heat that only happened since boot shows nowhere
   but on the status page's note.
+- **Black screen, the log says `no display, waiting for one`:** the Pi
+  sees no screen. Check the HDMI cable and that the screen is on; the
+  player starts by itself within seconds once it is found.
 - **Black screen, player keeps restarting:** `./zm logs -f`. An error in
   `config.toml` is shown there with section and key.
 - **Buttons do not respond:** rebooted after `./zm install`? After every

@@ -6,6 +6,7 @@ import dataclasses
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -1649,3 +1650,44 @@ def test_p5_player_never_loads_cv2(tmp_path):
 
     outcome = json.loads(result.stdout.splitlines()[-1])
     assert outcome == {"code": 0, "live": ["Live 1"], "cv2": False}
+
+
+def test_the_player_waits_until_a_display_is_there(monkeypatch, caplog):
+    """No screen is not an error: it asks again and says so once."""
+    missing = pygame.error("kmsdrm not available")
+    tries = iter([missing, missing, None])
+
+    def init():
+        error = next(tries)
+        if error is not None:
+            raise error
+
+    monkeypatch.setattr(app.pygame.display, "init", init)
+    slept = []
+
+    with caplog.at_level(logging.INFO, logger=app.logger.name):
+        app.wait_for_display(slept.append)
+
+    assert len(slept) == 2
+    assert [record.getMessage() for record in caplog.records] == [
+        "no display, waiting for one: kmsdrm not available",
+        "display found",
+    ]
+
+
+def test_a_player_waiting_for_a_display_stops_on_sigterm():
+    """SDL's handler turns SIGTERM into an event nobody reads while the
+    player waits; systemd would kill it only after its stop timeout."""
+    code = "from zeitmaschine.player.app import wait_for_display as w; w()"
+    with subprocess.Popen(
+        [sys.executable, "-c", code],
+        env={**os.environ, "SDL_VIDEODRIVER": "no-such-driver"},
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as process:
+        assert "no display" in process.stderr.readline()
+        process.terminate()
+        try:
+            assert process.wait(5) == -signal.SIGTERM
+        finally:
+            process.kill()

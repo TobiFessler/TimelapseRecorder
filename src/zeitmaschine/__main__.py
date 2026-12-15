@@ -82,9 +82,15 @@ def _play_or_bench(
     # pylint: disable=import-outside-toplevel
     from zeitmaschine.inputs.keyboard import play_source
     from zeitmaschine.pi.system import linux_actions, log_only_actions
-    from zeitmaschine.player.app import Player, display_config
+    from zeitmaschine.player.app import (
+        Player,
+        display_config,
+        wait_for_display,
+    )
     from zeitmaschine.player.bench import bench
 
+    if args.command == "play" and not args.windowed:
+        wait_for_display()
     display = display_config(config.display, args.windowed)
     catalog = Catalog(
         config.data_dir,
