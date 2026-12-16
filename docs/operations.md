@@ -619,7 +619,7 @@ the old stamp reads the days wrong.
   `config.toml` is shown there with section and key.
 - **Buttons do not respond:** rebooted after `./zm install`? After every
   player start the log says `buttons from …`. Only ▶| does not respond:
-  GPIO 18 instead of 27, see „Wiring the buttons“ in the
+  GPIO 27 instead of 18, see „Wiring the buttons“ in the
   [README](../README.md).
 - **Desktop: buttons type into windows, |◀+▶| does not lead back:** the
   watcher is not running. If the log says `cannot read the buttons`,

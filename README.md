@@ -32,12 +32,12 @@ switches on the pull-up itself.
 | ▶/❚❚ | play/pause | 3 | s |
 | ▶▶ | time forward | 4 | d |
 | \|◀ | previous scene | 17 | q |
-| ▶\| | next scene | 27 | e |
+| ▶\| | next scene | 18 | e |
 
 ![](imgs/GPIO-Pinout-Diagram.png)
 
 `./zm install` writes the pins into `/boot/firmware/config.txt` itself. If
-▶| does not respond, the button may be on GPIO 18: set `NEXT_GPIO=18` at
+▶| does not respond, the button may be on GPIO 27: set `NEXT_GPIO=27` at
 the top of `zm` and run `./zm install` again.
 
 What the buttons do in detail: [docs/interaction.md](docs/interaction.md).

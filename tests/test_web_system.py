@@ -182,7 +182,7 @@ def test_system_names_the_local_name_first_label_lower_case(
 def test_5_7c_system_names_the_button_pins_from_config_txt(tmp_path):
     config_txt = tmp_path / "config.txt"
     config_txt.write_text(
-        "[all]\ndtoverlay=gpio-key,gpio=18,keycode=18,label=e\n",
+        "[all]\ndtoverlay=gpio-key,gpio=27,keycode=18,label=e\n",
         encoding="utf-8",
     )
 
@@ -193,7 +193,7 @@ def test_5_7c_system_names_the_button_pins_from_config_txt(tmp_path):
         "button": "next",
         "symbol": "▶|",
         "name": "Nächste",
-        "gpio": 18,
+        "gpio": 27,
         "keycode": 18,
         "in_config": True,
     }
@@ -209,7 +209,7 @@ def test_5_7c_system_falls_back_without_config_txt(tmp_path):
         ("▶/❚❚", 3, False),
         ("▶▶", 4, False),
         ("|◀", 17, False),
-        ("▶|", 27, False),
+        ("▶|", 18, False),
     ]
 
 

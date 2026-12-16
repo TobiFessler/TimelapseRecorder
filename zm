@@ -14,9 +14,8 @@ set -euo pipefail
 # Bash 5.2 would put the matched text for "&" in ${var//pattern/text}.
 shopt -u patsub_replacement 2>/dev/null || true
 
-# The GPIO pin of the NEXT button. The old installation's overlay line used
-# 27, its README table says 18; an open question for the Pi checklist.
-NEXT_GPIO=27
+# The GPIO pin of the NEXT button.
+NEXT_GPIO=18
 
 # ZM_REPO: root's copy of zm in the update unit names the checkout so.
 REPO=${ZM_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}

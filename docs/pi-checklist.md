@@ -72,9 +72,8 @@ allem: [README](../README.md) und [operations.md](operations.md).
 - [ ] Jede Taste per Draht von GPIO an GND auslösen (Pi 3) bzw. echte
       Tasten (Pi 4). `sudo evtest` zeigt für das gpio-key-Gerät die Codes
       30, 31, 32, 16, 18.
-- [ ] **GPIO 18 oder 27 für ▶|?** Am Pi 4 nachsehen, an welchem Pin die
-      Taste hängt. Ergebnis: _offen_. Ist es 18: `NEXT_GPIO=18` oben in
-      `zm`, `./zm install`, `sudo reboot`.
+- [x] **GPIO 18 oder 27 für ▶|?** Ergebnis: GPIO 18, so steht es in `zm`.
+      Nach dem Update auf dem Pi: `./zm install`, `sudo reboot`.
 - [ ] **GPIO 22 (altes Esc) und GPIO 10 (alter Reboot):** Hängt dort eine
       Taste, die von außen erreichbar ist? Ergebnis: _offen_. `zm` belegt
       beide nicht mehr.

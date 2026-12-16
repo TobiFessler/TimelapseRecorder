@@ -592,9 +592,8 @@ einem Neustart die Uhrzeit nicht.
 - **Button-LEDs:** Sind sie angeschlossen und gibt es 12 V in der Box? Mögliche
   Nutzung: Play pulsiert im Ablaufmodus als Einladung, gehaltene Tasten
   leuchten. Nicht Teil der ersten Umsetzung.
-- **GPIO-Belegung:** Für „nächste Szene“ nennt die README GPIO 18, das
-  Overlay nutzt `gpio=27`. Welcher Pin ist richtig? Sind Esc (GPIO 22) und
-  Reboot (GPIO 10) von außen erreichbar?
+- **GPIO-Belegung:** „Nächste Szene“ hängt an GPIO 18 (geklärt). Offen: Sind
+  Esc (GPIO 22) und Reboot (GPIO 10) von außen erreichbar?
 - **Geschwindigkeitsanzeige:** Zeigt das Overlay beim Spulen nur das Symbol
   oder auch einen Faktor? Entscheidung im Test mit echten Leuten.
 - **Hinweis „gedrückt halten“:** Nach drei Tipps hintereinander auf dieselbe

@@ -57,7 +57,7 @@ FIVE_BUTTONS = [
     "dtoverlay=gpio-key,gpio=3,keycode=31,label=s",
     "dtoverlay=gpio-key,gpio=4,keycode=32,label=d",
     "dtoverlay=gpio-key,gpio=17,keycode=16,label=q",
-    "dtoverlay=gpio-key,gpio=27,keycode=18,label=e",
+    "dtoverlay=gpio-key,gpio=18,keycode=18,label=e",
 ]
 OLD_AUTOSTART = "[Desktop Entry]\nExec=python3 timelapse.py\n"
 TRIXIE = (
@@ -432,10 +432,10 @@ def test_e7_config_txt_block_has_only_the_five_buttons(pi):
 
 def test_guide_fallback_pins_are_the_block_zm_writes(pi):
     """web/buttons.py DEFAULTS (step 5.7c) equal deploy/config-txt.block as
-    zm renders it, with NEXT_GPIO=27: the guide's fallback is the wiring."""
+    zm renders it, with NEXT_GPIO=18: the guide's fallback is the wiring."""
     block = "\n".join(block_of(pi.config_txt.read_text().splitlines()))
 
-    assert "gpio=27,keycode=18" in block
+    assert "gpio=18,keycode=18" in block
     assert block.count("dtoverlay=gpio-key,") == len(DEFAULTS)
     assert parse_gpio_keys(block) == {
         button: default.gpio for button, default in DEFAULTS.items()

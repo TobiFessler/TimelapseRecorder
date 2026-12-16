@@ -15,7 +15,7 @@ dtoverlay=gpio-key,gpio=17,keycode=16,label=q
 dtoverlay=gpio-key,gpio={next_gpio},keycode=18,label=e
 """
 
-DEFAULT_GPIOS = [2, 3, 4, 17, 27]
+DEFAULT_GPIOS = [2, 3, 4, 17, 18]
 ALL_FOUND = [True] * 5
 NONE_FOUND = [False] * 5
 
@@ -30,18 +30,18 @@ def _pins(config_txt):
     "config_txt, gpios, found",
     [
         pytest.param(
-            BLOCK.format(next_gpio=27), DEFAULT_GPIOS, ALL_FOUND, id="active"
+            BLOCK.format(next_gpio=18), DEFAULT_GPIOS, ALL_FOUND, id="active"
         ),
         pytest.param(
-            BLOCK.format(next_gpio=18),
-            [2, 3, 4, 17, 18],
+            BLOCK.format(next_gpio=27),
+            [2, 3, 4, 17, 27],
             ALL_FOUND,
-            id="next-18",
+            id="next-27",
         ),
         pytest.param("", DEFAULT_GPIOS, NONE_FOUND, id="empty"),
         pytest.param(
             "\n".join(
-                "#" + line for line in BLOCK.format(next_gpio=18).splitlines()
+                "#" + line for line in BLOCK.format(next_gpio=27).splitlines()
             ),
             DEFAULT_GPIOS,
             NONE_FOUND,
@@ -51,23 +51,23 @@ def _pins(config_txt):
             # zm disables a stray line by commenting it out; the block counts.
             "#zm: dtoverlay=gpio-key,gpio=22,keycode=30\n"
             "  # dtoverlay=gpio-key,gpio=23,keycode=31\n"
-            + BLOCK.format(next_gpio=27),
+            + BLOCK.format(next_gpio=18),
             DEFAULT_GPIOS,
             ALL_FOUND,
             id="commented-before-block",
         ),
         pytest.param(
             # Four of five lines: the missing one falls back by itself.
-            "\n".join(BLOCK.format(next_gpio=18).splitlines()[:-1]),
+            "\n".join(BLOCK.format(next_gpio=27).splitlines()[:-1]),
             DEFAULT_GPIOS,
             [True, True, True, True, False],
             id="partial",
         ),
         pytest.param(
             "dtoverlay=gpio-key,gpio=17,keycode=16\n"
-            "dtoverlay=gpio-key,keycode=18,gpio=18,label=e,gpio_pull=up\n"
+            "dtoverlay=gpio-key,keycode=18,gpio=27,label=e,gpio_pull=up\n"
             "dtoverlay = gpio-key , gpio = 5 , keycode = 30 # comment\n",
-            [5, 3, 4, 17, 18],
+            [5, 3, 4, 17, 27],
             [True, False, False, True, True],
             id="extra-parameters-and-spaces",
         ),
@@ -85,19 +85,19 @@ def _pins(config_txt):
         ),
         pytest.param(
             "dtoverlay=gpio-key,gpio=0x1b,keycode=0x12\n",
-            DEFAULT_GPIOS,
+            [2, 3, 4, 17, 27],
             [False, False, False, False, True],
             id="hex",
         ),
         pytest.param(
-            "dtoverlay=gpio-key,gpio=1_8,keycode=18\n",
+            "dtoverlay=gpio-key,gpio=2_7,keycode=18\n",
             DEFAULT_GPIOS,
             NONE_FOUND,
             id="underscore-in-number",
         ),
         pytest.param(
-            # Arabic-Indic digits 1 and 8: int() would read 18.
-            "dtoverlay=gpio-key,gpio=\u0661\u0668,keycode=18\n",
+            # Arabic-Indic digits 2 and 7: int() would read 27.
+            "dtoverlay=gpio-key,gpio=\u0662\u0667,keycode=18\n",
             DEFAULT_GPIOS,
             NONE_FOUND,
             id="non-ascii-digits",
@@ -105,7 +105,7 @@ def _pins(config_txt):
         pytest.param(
             "dtoverlay=gpio-key,gpio=22,keycode=30\n"
             "dtoverlay=gpio-key,gpio=23,keycode=30\n",
-            [22, 3, 4, 17, 27],
+            [22, 3, 4, 17, 18],
             [True, False, False, False, False],
             id="same-key-twice-first-counts",
         ),
@@ -116,7 +116,7 @@ def test_5_7c_button_pins_from_config_txt(config_txt, gpios, found):
 
 
 def test_5_7c_buttons_carry_symbol_name_and_keycode():
-    pins = button_pins(BLOCK.format(next_gpio=27))
+    pins = button_pins(BLOCK.format(next_gpio=18))
 
     assert [(p.button, p.symbol, p.name, p.keycode) for p in pins] == [
         ("back", "◀◀", "Zurück", 30),
@@ -149,9 +149,9 @@ def test_5_7c_unreadable_config_txt_gives_the_defaults(tmp_path, caplog):
 
 def test_5_7c_config_txt_is_read_from_the_given_path(tmp_path):
     path = tmp_path / "config.txt"
-    path.write_text(BLOCK.format(next_gpio=18), encoding="utf-8")
+    path.write_text(BLOCK.format(next_gpio=27), encoding="utf-8")
 
     pins, state = read_buttons(path)
 
-    assert [(p.gpio, p.in_config) for p in pins][-1] == (18, True)
+    assert [(p.gpio, p.in_config) for p in pins][-1] == (27, True)
     assert state == "read"
