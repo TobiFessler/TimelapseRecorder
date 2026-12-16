@@ -10,6 +10,7 @@ a render-target texture, which is copied rotated onto the physical screen.
 
 import logging
 import math
+import string
 import textwrap
 from collections import OrderedDict
 from collections.abc import Callable
@@ -73,6 +74,8 @@ _HINT_SIZE = 0.05
 _MIN_FONT_PX = 8
 # Titles and descriptions may be long; they wrap, centred, within the margins.
 _WRAPPED_STYLES = ("title", "description", "hint")
+# The running time label: as "time", but with digits of equal width.
+_CLOCK_STYLE = "clock"
 
 _MARGIN = 0.06  # of the logical width
 _BAND_HEIGHT = 0.18  # overlay backdrop, of the logical height
@@ -134,9 +137,9 @@ _LEGEND_DISC = tuple(round(c * _LEGEND_ALPHA) for c in OFF_WHITE)
 _LEGEND_RULE_ALPHA = 0.3
 _LEGEND_SYMBOL = 0.5  # symbol height, of the disc diameter
 
-# IBM Plex has no ◀ ▶ ❚ (they come out as boxes); the key test names the
-# buttons with them, so they are drawn as ASCII look-alikes.
-_GLYPH_FALLBACK = str.maketrans("◀▶❚", "<>|")
+# Poppins has no ◀ ▶ ❚ → (they come out as boxes); the key test names the
+# buttons with them, so they are drawn as look-alikes.
+_GLYPH_FALLBACK = str.maketrans("◀▶❚→", "<>|›")
 
 # Text textures kept, least recently used dropped first: at full speed
 # the time label changes every refresh, and a service screen shows some
@@ -181,6 +184,27 @@ def _ellipsized(
     return f"{line}…"
 
 
+def _equal_digits(
+    font: pygame.font.Font, text: str, surface: pygame.Surface
+) -> pygame.Surface:
+    """text, rendered as surface, with each digit centred in a cell of the
+    widest digit's width: in Poppins a 1 is half as wide as a 0, and a
+    running time would jump sideways."""
+    cell = max(font.size(digit)[0] for digit in string.digits)
+    edges = [font.size(text[:end])[0] for end in range(len(text) + 1)]
+    pieces = []
+    width = 0
+    for char, left, right in zip(text, edges, edges[1:]):
+        space = cell if char in string.digits else right - left
+        x = width + (space - (right - left)) // 2
+        pieces.append((x, pygame.Rect(left, 0, right - left, surface.height)))
+        width += space
+    spaced = pygame.Surface((max(1, width), surface.height), pygame.SRCALPHA)
+    for x, area in pieces:
+        spaced.blit(surface, (x, 0), area)
+    return spaced
+
+
 class _WholeWrapper(textwrap.TextWrapper):
     """Wraps a name, address or password: between words, and a word too
     long for a line where it reaches the margin, but not right after a
@@ -222,8 +246,7 @@ class DisplayConfig:
     rotation: int = 0
     frame_rotation: int = 0
     font_dir: Path = FONT_DIR
-    title_font: str = "IBMPlexSerif-Regular.ttf"
-    mono_font: str = "IBMPlexMono-Regular.ttf"
+    font: str = "Poppins-Regular.ttf"
 
 
 def _check_rotations(config: DisplayConfig) -> None:
@@ -403,21 +426,19 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         config = self._config
         height = self._logical[1]
         styles = {
-            "title": (config.title_font, _TITLE_SIZE),
-            "description": (config.title_font, _DESCRIPTION_SIZE),
-            "small": (config.mono_font, _SMALL_SIZE),
-            "time": (config.mono_font, _TIME_SIZE),
-            "overlay_title": (config.title_font, _OVERLAY_TITLE_SIZE),
-            "hint": (
-                config.title_font,
-                _HINT_SIZE * min(self._logical) / height,
-            ),
+            "title": _TITLE_SIZE,
+            "description": _DESCRIPTION_SIZE,
+            "small": _SMALL_SIZE,
+            "time": _TIME_SIZE,
+            _CLOCK_STYLE: _TIME_SIZE,
+            "overlay_title": _OVERLAY_TITLE_SIZE,
+            "hint": _HINT_SIZE * min(self._logical) / height,
         }
+        path = config.font_dir / config.font
+        if not path.is_file():
+            raise FileNotFoundError(f"font file not found: {path}")
         fonts = {}
-        for name, (file_name, size) in styles.items():
-            path = config.font_dir / file_name
-            if not path.is_file():
-                raise FileNotFoundError(f"font file not found: {path}")
+        for name, size in styles.items():
             font = pygame.font.Font(
                 path, max(_MIN_FONT_PX, round(size * height))
             )
@@ -588,7 +609,7 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         for part in reversed(parts):
             if later is not None:
                 rect = self._shaded_text(
-                    "time",
+                    _CLOCK_STYLE,
                     TIME_SEPARATOR,
                     min(part.alpha, later.alpha),
                     shade,
@@ -596,7 +617,11 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 )
                 right = rect.left
             rect = self._shaded_text(
-                "time", part.text, part.alpha, shade, midright=(right, centre_y)
+                _CLOCK_STYLE,
+                part.text,
+                part.alpha,
+                shade,
+                midright=(right, centre_y),
             )
             right, later = rect.left, part
 
@@ -742,20 +767,33 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
             top += step
         return top
 
-    def _columns(self, style: str) -> int:
-        """How many characters fit within the margins; for the monospaced
-        styles, where a character count is a width."""
+    def _fit(self, style: str, wrap: Callable[[int], list[str]]) -> list[str]:
+        """The lines wrap(columns) gives for the most columns at which all
+        lie within the margins. It starts from the width of a 0, about the
+        widest an average text gets; only wider text needs a second try."""
+        font = self._fonts[style]
         width = self._logical[0] * (1 - 2 * _MARGIN)
-        return max(1, int(width / self._fonts[style].size("0")[0]))
+        columns = max(1, int(width / font.size("0")[0]))
+        lines = wrap(columns)
+        while columns > 1 and any(
+            font.size(line.translate(_GLYPH_FALLBACK))[0] > width
+            for line in lines
+        ):
+            columns -= 1
+            lines = wrap(columns)
+        return lines
 
     def _wrap(self, style: str, text: str) -> list[str]:
         """text cut into lines within the margins, at most
-        _SERVICE_MAX_LINES; for the monospaced styles."""
-        return textwrap.wrap(
-            text,
-            self._columns(style),
-            max_lines=_SERVICE_MAX_LINES,
-            placeholder=" …",
+        _SERVICE_MAX_LINES."""
+        return self._fit(
+            style,
+            lambda columns: textwrap.wrap(
+                text,
+                columns,
+                max_lines=_SERVICE_MAX_LINES,
+                placeholder=" …",
+            ),
         )
 
     def _menu_status(
@@ -984,9 +1022,17 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
         """The WLAN view's lines and its note, wrapped within the margins
         and never cut short: a password or address must show whole."""
         if self._wlan_wrapped[0] is not wlan:
-            wrapper = _WholeWrapper(self._columns("time"))
-            lines = [part for line in wlan.lines for part in wrapper.wrap(line)]
-            note = _WholeWrapper(self._columns("small")).wrap(wlan.note)
+            lines = self._fit(
+                "time",
+                lambda columns: [
+                    part
+                    for line in wlan.lines
+                    for part in _WholeWrapper(columns).wrap(line)
+                ],
+            )
+            note = self._fit(
+                "small", lambda columns: _WholeWrapper(columns).wrap(wlan.note)
+            )
             self._wlan_wrapped = (wlan, lines, note)
         return self._wlan_wrapped[1], self._wlan_wrapped[2]
 
@@ -1400,6 +1446,8 @@ class Renderer:  # pylint: disable=too-many-instance-attributes
                 colour,
                 wraplength=wrap,
             )
+            if style == _CLOCK_STYLE:
+                surface = _equal_digits(self._fonts[style], text, surface)
             texture = video.Texture.from_surface(self._renderer, surface)
             self._texts[key] = texture
             if len(self._texts) > _TEXT_CACHE_SIZE:

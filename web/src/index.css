@@ -8,20 +8,15 @@
 
 /* Bundled from assets/fonts (OFL): the browser loads nothing from another host. */
 @font-face {
-  font-family: "IBM Plex Serif";
-  src: url("./assets/fonts/IBMPlexSerif-Regular.ttf") format("truetype");
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "IBM Plex Mono";
-  src: url("./assets/fonts/IBMPlexMono-Regular.ttf") format("truetype");
+  font-family: "Poppins";
+  src: url("./assets/fonts/Poppins-Regular.ttf") format("truetype");
   font-display: swap;
 }
 
 @theme inline {
-  --font-heading: "IBM Plex Serif", ui-serif, serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --font-sans: "Poppins", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: "Poppins", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Poppins", ui-sans-serif, system-ui, sans-serif;
   --color-ok: var(--ok);
   --color-ring: var(--ring);
   --color-input: var(--input);

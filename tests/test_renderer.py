@@ -465,6 +465,26 @@ def test_e6_service_screen_replaces_everything_else(make_renderer):
     assert drawn.sum() == text.sum()
 
 
+def test_o6_the_time_label_is_as_wide_whatever_its_digits(make_renderer):
+    renderer = make_renderer()
+
+    def width(label):
+        # pylint: disable-next=protected-access
+        return renderer._text_texture("clock", label).width
+
+    assert width("11:11") == width("08:40")
+
+
+def test_e6_wide_letters_wrap_within_the_margins_too(make_renderer):
+    view = View(service=ServiceView(lines=("W" * 300,)))
+
+    lit = shot(make_renderer(), view).mean(axis=-1) > 40
+
+    margin = math.ceil(WIDTH * 0.06)
+    assert lit[:, margin:-margin].sum() > 100
+    assert not lit[:, -margin:].any()
+
+
 LONG_ERROR = "Letzter Fehler: frame not written: " + "/sehr/langer/pfad" * 30
 
 
@@ -492,7 +512,7 @@ def test_e6_a_long_service_line_takes_at_most_three_lines(
 
 def test_missing_font_names_the_file(make_renderer):
     with pytest.raises(FileNotFoundError, match="NoSuchFont.ttf"):
-        make_renderer(title_font="NoSuchFont.ttf")
+        make_renderer(font="NoSuchFont.ttf")
 
 
 @pytest.fixture(name="rendered")
