@@ -73,6 +73,7 @@ start_wall = "2026-07-01T12:00:00+02:00"
 | `start_wall` | string or TOML datetime | no | ISO 8601 wall time of the recording start, only when it was confirmed (L9): in `frames.csv`, or back-filled from `clock.csv` |
 | `hidden` | bool | no | Hidden in the web interface: not in the player's collection (S11). A hidden live scene is still recorded. Written only as `hidden = true`; a visible scene has no `hidden` key |
 | `paused` | bool | no | The live scene is paused (L10): it stays live, but the recorder captures nothing into it. Counts only on the live scene. Written only as `paused = true`; a scene that is not paused has no `paused` key |
+| `tempo` | integer | no | How fast the player shows the scene (Z1): every `tempo`-th frame, 1 to 10. Without it the player's default (3) applies |
 
 Integers are accepted for `interval_s`. Unknown keys are ignored. An
 optional key with a bad value (wrong type, negative crop inset, a time that
@@ -98,7 +99,7 @@ line is the header; then one line per frame, in recording order.
 | `file` | File name of the JPEG inside the scene folder (a plain name, no path) |
 | `elapsed_s` | Seconds since the recording start (float), empty when unknown. Never decreases within a scene (L8) |
 | `wall` | Wall time of the capture, ISO 8601 with the local UTC offset, empty when unknown |
-| `wall_confirmed` | `1` if the clock was confirmed by network time when the frame was taken, else `0`. Only confirmed wall times are shown (L9, O6) |
+| `wall_confirmed` | `1` if the clock was confirmed (`clock-confirmed.json`) when the frame was taken, else `0`. Only confirmed wall times are shown (L9, O6) |
 | `gap_before` | `1` if frames are missing before this one: the recorder restarted, or more than two intervals passed since the last frame of the same run (L8), else `0` |
 
 A frame's index for the player is its position among the loaded lines, not
@@ -457,15 +458,18 @@ scene); until then it takes the system time minus the mtime of
 
 Says that the system clock was confirmed in the boot named by `boot_id`
 (`/proc/sys/kernel/random/boot_id`): `source` `ntp` when network time
-confirmed it (`timedatectl show -p NTPSynchronized` answered `yes`) or
-`phone` when the web service set it from a phone; `wall` is the system
+confirmed it (`timedatectl show -p NTPSynchronized` answered `yes`),
+`phone` when the web service set it from a phone, or `rtc` when it agreed
+within 2 s with a battery clock (`/sys/class/rtc/rtc0/since_epoch`) whose
+time is not before 2026; a later phone or, when one asks, network time
+replaces `rtc`; `wall` is the system
 clock then, ISO 8601 with its UTC offset. Written by `core/clock.py`,
 replaced atomically (temp file, fsync, rename, folder fsync).
 
 The confirmation holds until the next reboot: while the file names the
 current boot, the clock counts as confirmed without asking systemd,
 because NTPSynchronized can drop hours after the last sync without
-network although the clock stays good to seconds. A reboot loses the
+network although the clock stays good to seconds. A reboot may lose the
 clock, and the boot id changes with it, so a file of another boot is
 ignored and replaced at the next confirmation. Without a boot id (macOS)
 the file is neither read nor written. A file that is missing, not JSON

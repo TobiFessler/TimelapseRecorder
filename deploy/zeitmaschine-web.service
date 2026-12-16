@@ -14,8 +14,8 @@ User=@USER@
 SupplementaryGroups=video
 WorkingDirectory=@HOME@
 # Port 80 ([web] port) without root, and the system clock: the first
-# phone in a boot sets it, as the Pi has no battery clock and in hotspot
-# mode no network time (L9, docs/web-contract.md "System clock").
+# phone in a boot sets it and the battery clock, as in hotspot mode there
+# is no network time (L9, docs/web-contract.md "System clock").
 AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_SYS_TIME
 # zm update checks GET http://127.0.0.1/api/health: zm assumes [web] port
 # 80, and with another port every zm update rolls back.

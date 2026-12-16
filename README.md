@@ -40,6 +40,23 @@ switches on the pull-up itself.
 ▶| does not respond, the button may be on GPIO 27: set `NEXT_GPIO=27` at
 the top of `zm` and run `./zm install` again.
 
+### Wiring the clock (optional)
+
+With a DS3231 module the Pi knows the time after a power cut, without
+internet. No button has to move. Connect it while the Pi has no power:
+
+| Clock | Cable | Pi |
+| --- | --- | --- |
+| VCC | red | pin 17 (3.3 V, not 5 V) |
+| SDA | black | pin 16 (GPIO 23) |
+| SCL | brown | pin 18 (GPIO 24) |
+| GND | white | pin 20 |
+
+Do not use the small module that plugs straight onto the header: it covers
+the buttons' pins 2, 3 and 4. `./zm install` and a reboot set the clock
+up; the first phone that opens the web interface, or the internet, sets
+its time.
+
 What the buttons do in detail: [docs/interaction.md](docs/interaction.md).
 
 ## Setup

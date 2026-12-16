@@ -55,7 +55,9 @@ from zeitmaschine.player.view import (
     position_text,
 )
 
-P = Params()
+# 1x shows every frame here: the rules are the same at any tempo
+# (test_tempo.py has the others).
+P = Params(tempo=1, spul_start=3.0)
 FPS = P.grund_fps
 V = P.vorschau_dauer
 ENDE = P.ende_halten

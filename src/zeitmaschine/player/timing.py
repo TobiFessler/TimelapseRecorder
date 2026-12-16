@@ -39,12 +39,12 @@ class Refresh:
 class LostFrames:  # pylint: disable=too-many-instance-attributes
     """Frames lost while playing at 1x (P1); fed every refresh.
 
-    Only refreshes at 1x count: speed GRUND_FPS, no preview card, not
+    Only refreshes at 1x count: speed GRUND_FPS x tempo, no preview card, not
     paused, no service screen; seconds is the time they cover. That
     includes the ENDE_HALTEN hold at the end of each loop and the live
-    edge, where the transport keeps speed GRUND_FPS and nothing can be
+    edge, where the transport keeps that speed and nothing can be
     lost. Lost are a refresh without the wanted frame (wrong: a fallback
-    or none), indices passed over (skipped) and refresh intervals over
+    or none), pictures passed over (skipped) and refresh intervals over
     JUDDER_PERIODS display periods (judder). After a jump (another scene,
     the frame going back, 1x starting as after the Z16 rewind, or the first
     step past the end playback sat at, onto a frame new in the live scene)
@@ -81,7 +81,7 @@ class LostFrames:  # pylint: disable=too-many-instance-attributes
             view.preview is None
             and view.service is None
             and not view.paused
-            and math.isclose(view.speed, self.grund_fps)
+            and math.isclose(view.speed, self.grund_fps * view.tempo)
         )
         self._last = refresh if at_1x else None
         if not at_1x:
@@ -112,7 +112,9 @@ class LostFrames:  # pylint: disable=too-many-instance-attributes
             self._run = None
         if not hit:
             self.wrong += 1
-        self.skipped += max(0, view.frame - last.view.frame - 1)
+        # At the end of a scene the last step is a shorter one.
+        step = max(view.step, last.view.step)
+        self.skipped += max(0, view.frame - last.view.frame - 1) // step
         if refresh.t - last.t > JUDDER_PERIODS * self.period:
             self.judder += 1
 

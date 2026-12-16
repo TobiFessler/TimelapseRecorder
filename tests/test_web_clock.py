@@ -185,6 +185,43 @@ def test_the_phone_sets_the_clock_only_while_unconfirmed_and_plausible(  # pylin
     assert read_marker(tmp_path) == marker_after
 
 
+def test_the_phone_corrects_a_clock_only_the_battery_clock_confirmed(
+    tmp_path,
+):
+    write_marker(tmp_path, "b1", "rtc", EARLIER)
+    system = FakeSystem(boot="b1", has_rtc=True)
+
+    with clock_web(tmp_path, system) as client:
+        answers = [
+            client.post("/api/system/clock", json={"unix_ms": ms}).json()
+            for ms in (PI_MS + HOUR_MS, PI_MS)
+        ]
+
+    assert answers == [
+        {"set": True, "reason": None},
+        {"set": False, "reason": "already_confirmed"},
+    ]
+    assert system.clock_sets == system.rtc_sets == [PI_S + 3600]
+    assert read_marker(tmp_path) == phone_marker(PI_MS + HOUR_MS)
+
+
+def test_a_battery_clock_that_refuses_does_not_stop_the_phone(tmp_path, caplog):
+    system = FakeSystem(
+        boot="b1",
+        has_rtc=True,
+        set_rtc_error=OSError(errno.EACCES, "Permission denied"),
+    )
+
+    with caplog.at_level(logging.ERROR, logger="zeitmaschine.web.clock"):
+        with clock_web(tmp_path, system) as client:
+            answer = client.post("/api/system/clock", json={"unix_ms": PI_MS})
+
+    assert answer.json() == {"set": True, "reason": None}
+    assert read_marker(tmp_path) == phone_marker(PI_MS)
+    [record] = caplog.records
+    assert "battery clock" in record.getMessage()
+
+
 def test_of_two_phones_at_once_only_the_first_sets_the_clock(tmp_path):
     meeting = threading.Barrier(2, timeout=1.0)
 

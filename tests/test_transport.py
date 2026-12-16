@@ -10,7 +10,9 @@ from hypothesis import strategies as st
 from zeitmaschine.core.params import Params
 from zeitmaschine.player.transport import Direction, Transport
 
-P = Params()
+# 1x shows every frame here: the rules are the same at any tempo
+# (test_tempo.py has the others).
+P = Params(tempo=1, spul_start=3.0)
 FPS = P.grund_fps
 START = P.spul_start * FPS
 EASE = P.anfahren

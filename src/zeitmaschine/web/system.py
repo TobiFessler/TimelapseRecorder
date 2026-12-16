@@ -89,11 +89,15 @@ class System(Protocol):
         """The id of this boot; None where there is none (macOS)."""
 
     def clock_confirmed(self, data_dir: Path, boot: str) -> bool:
-        """Whether the system clock is confirmed in boot (L9); may ask
-        timedatectl."""
+        """Whether network time or a phone confirmed the system clock in
+        boot (L9), not only the battery clock; may ask timedatectl."""
 
     def set_clock(self, unix_s: float) -> None:
         """Set the system clock; raises OSError."""
+
+    def set_rtc(self, unix_s: float) -> bool:
+        """Set the battery clock; False where there is none. Raises
+        OSError."""
 
     def shutdown(self) -> None:
         """Power the machine off."""
@@ -172,11 +176,17 @@ class LinuxSystem:
 
     def clock_confirmed(self, data_dir: Path, boot: str) -> bool:
         """By the marker, else timedatectl, as the recorder asks."""
-        return clock.clock_confirmed(data_dir, boot, failed=_marker_failed)
+        return clock.clock_confirmed(
+            data_dir, boot, failed=_marker_failed, by_battery=False
+        )
 
     def set_clock(self, unix_s: float) -> None:
         """clock_settime; the unit grants CAP_SYS_TIME."""
         clock.set_system_clock(unix_s)
+
+    def set_rtc(self, unix_s: float) -> bool:
+        """Through /dev/rtc0, which zm's udev rule gives to the user."""
+        return clock.set_rtc(unix_s)
 
     def shutdown(self) -> None:
         """systemctl poweroff; the polkit rule of step 5.8 allows it."""
@@ -209,6 +219,10 @@ class FakeSystem:  # pylint: disable=too-many-instance-attributes
     set_clock_error: OSError | None = None
     # The times the clock was to be set to, failed ones included.
     clock_sets: list[float] = field(default_factory=list)
+    # Whether there is a battery clock, and the times it was to be set to.
+    has_rtc: bool = False
+    set_rtc_error: OSError | None = None
+    rtc_sets: list[float] = field(default_factory=list)
     actions: list[str] = field(default_factory=list)
 
     def cpu_temperature_c(self) -> float | None:
@@ -273,6 +287,7 @@ class FakeSystem:  # pylint: disable=too-many-instance-attributes
             failed=_marker_failed,
             platform="linux",
             run=timedatectl,
+            by_battery=False,
         )
 
     def set_clock(self, unix_s: float) -> None:
@@ -280,6 +295,15 @@ class FakeSystem:  # pylint: disable=too-many-instance-attributes
         self.clock_sets.append(unix_s)
         if self.set_clock_error is not None:
             raise self.set_clock_error
+
+    def set_rtc(self, unix_s: float) -> bool:
+        """Recorded in rtc_sets if has_rtc; raises set_rtc_error if set."""
+        if not self.has_rtc:
+            return False
+        self.rtc_sets.append(unix_s)
+        if self.set_rtc_error is not None:
+            raise self.set_rtc_error
+        return True
 
     def shutdown(self) -> None:
         """Recorded in actions."""

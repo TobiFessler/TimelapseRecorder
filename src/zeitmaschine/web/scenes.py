@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from zeitmaschine.core.scenes.catalog import Catalog, Scene
 from zeitmaschine.core.scenes.edit import set_scene_order, update_scene_meta
+from zeitmaschine.core.scenes.format import MAX_TEMPO, MIN_TEMPO
 from zeitmaschine.web.recording import Description, Title, written
 from zeitmaschine.web.thumbs import Turn
 
@@ -42,6 +43,10 @@ class SceneSummary(BaseModel):
         description="The live scene's newest frame is recent (L6)"
     )
     hidden: bool = Field(description="Left out of the player's show (S11)")
+    tempo: int | None = Field(
+        description="How fast the player shows it (Z1): every tempo-th"
+        " frame, 30 pictures a second; null for the player's default"
+    )
     frame_count: int
     real_duration_s: float | None = Field(
         description="Recorded time from first to last frame; null without"
@@ -69,6 +74,9 @@ class SceneChange(BaseModel):
     title: Title = Field(default=None)
     description: Description = None
     hidden: bool = Field(default=None)
+    tempo: int | None = Field(
+        default=None, strict=True, ge=MIN_TEMPO, le=MAX_TEMPO
+    )
 
 
 class SceneOrder(BaseModel):
@@ -102,6 +110,7 @@ def scene_summaries(catalog: Catalog) -> list[SceneSummary]:
                 live=info.is_live,
                 live_fresh=info.live_fresh,
                 hidden=info.hidden,
+                tempo=info.tempo,
                 frame_count=info.frame_count,
                 real_duration_s=info.real_duration_s,
                 first_wall=first.wall if first else None,
@@ -143,7 +152,7 @@ async def order_scenes(body: SceneOrder, request: Request) -> None:
 async def change_scene(
     scene_id: str, body: SceneChange, request: Request
 ) -> None:
-    """Rename, describe, hide or show a scene; 404 for an unknown id."""
+    """Rename, describe, hide, show or time a scene; 404 for an unknown id."""
     scene = listed_scene(request, scene_id)
     changes: dict[str, Any] = body.model_dump(exclude_unset=True)
     await written(update_scene_meta, scene.path, **changes)

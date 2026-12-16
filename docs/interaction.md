@@ -39,7 +39,7 @@ mit dem man die Zeit bewegt.
 | Szene | Eine Timelapse-Aufnahme: eine Folge von Einzelbildern plus Metadaten (Titel, Zeitstempel). |
 | Position | Wo in der Szene wir gerade sind, als Bildnummer (darf Nachkommastellen haben). |
 | Grundzustand | `Play` oder `Pause`. Dahin kehrt die Wiedergabe nach jedem Spulen zurück. |
-| 1× | Normale Wiedergabe: `GRUND_FPS` Bilder der Szene pro Sekunde. |
+| 1× | Normale Wiedergabe: `GRUND_FPS` Bilder pro Sekunde, davon jedes `TEMPO`-te Bild der Szene. Eine Szene kann ihr eigenes `TEMPO` haben (Z1). |
 | Fahrt | Bewegung durch die Zeit, ausgelöst von ◀◀ oder ▶▶. |
 | Vorschau | Titelkarte vor einer Szene. |
 | Besuchermodus | Jemand hat in den letzten `INAKTIV_TIMEOUT` Sekunden eine Taste gedrückt. |
@@ -70,8 +70,13 @@ vor Ort laufen über eine versteckte Tastenkombination (Abschnitt 7).
 
 - **Z1** Play/Pause wechselt zwischen `Play` (1× vorwärts) und `Pause`
   (Stillstand). Die Wirkung tritt beim Drücken ein, nicht beim Loslassen.
-- **Z2** Es gibt keine dauerhaft einstellbaren Geschwindigkeiten und keine
-  Zeitlupe. Nach jeder Fahrt gilt wieder der Grundzustand.
+  - 1× zeigt `GRUND_FPS` Bilder pro Sekunde und dabei nur jedes `TEMPO`-te
+    Bild der Szene. So läuft sie gleichmäßig, und der Pi muss nicht mehr
+    Bilder laden als bei `TEMPO` 1. Das letzte Bild wird immer gezeigt.
+  - Im Webinterface kann jede Szene ein eigenes `TEMPO` bekommen (1 bis
+    10). Eine Änderung gilt sofort, auch in der laufenden Szene.
+- **Z2** An den Tasten gibt es keine dauerhaft einstellbaren
+  Geschwindigkeiten und keine Zeitlupe. Nach jeder Fahrt gilt wieder der Grundzustand.
 
 ### Fahrt mit ◀◀ / ▶▶
 
@@ -250,10 +255,11 @@ aufgenommen wird, ist die Live-Szene. Ihr Ende ist die Gegenwart.
   Szene (kein `JETZT`, Ende nach Z14). Die Wiedergabe läuft davon unberührt.
 - **L7** Hat die Live-Szene noch kein Bild, wird sie übersprungen (S10).
 
-### Zeit ohne Batterie-Uhr
+### Zeit mit und ohne Batterie-Uhr
 
-Der Pi 4 hat keine Uhr, die ohne Strom weiterläuft. Ohne Netz kennt er nach
-einem Neustart die Uhrzeit nicht.
+Der Pi 4 hat selbst keine Uhr, die ohne Strom weiterläuft. Ohne Netz kennt
+er nach einem Neustart die Uhrzeit nicht, außer es ist eine Batterie-Uhr
+(DS3231) angesteckt. Sie ist freiwillig.
 
 - **L8** Die Aufnahmezeit (Zeit seit Beginn der Szene) läuft nie rückwärts.
   Ist die Systemuhr nach einem Neustart nicht verlässlich, zählt der Recorder
@@ -268,6 +274,9 @@ einem Neustart die Uhrzeit nicht.
     Uhrzeit. Sie bleibt bestätigt bis zum nächsten Neustart des Pi, auch
     wenn das Netz danach wegfällt; bis dahin stellt kein weiteres Handy sie
     um.
+  - Eine Batterie-Uhr bestätigt die Uhr gleich nach dem Start. Das erste
+    Handy stellt trotzdem beide, die Uhr des Pi und die Batterie-Uhr. Eine
+    Batterie-Uhr, die vor 2026 steht (leere Batterie), zählt nicht.
   - Bilder, die vorher seit demselben Start des Pi aufgenommen wurden,
     bekommen ihre Uhrzeit nachträglich, auch über Neustarts des Recorders
     hinweg. Über einen Neustart des Pi hinweg nicht: Bilder aus einer
@@ -567,7 +576,8 @@ einem Neustart die Uhrzeit nicht.
 | Parameter | Startwert | Bedeutung |
 | --- | --- | --- |
 | `GRUND_FPS` | 30 | Bilder pro Sekunde bei 1×. Teilt 60 Hz glatt, damit die Wiedergabe gleichmäßig wirkt. |
-| `SPUL_START` | 3× | Geschwindigkeit sofort beim Drücken |
+| `TEMPO` | 3 | 1× zeigt jedes dritte Bild der Szene, also 90 Bilder der Szene pro Sekunde; je Szene einstellbar (Z1) |
+| `SPUL_START` | 2× | Geschwindigkeit sofort beim Drücken, als Vielfaches von 1× |
 | `SPUL_MAX` | ganze Szene in 8 s, mindestens `SPUL_START` | Höchstgeschwindigkeit beim Halten, abhängig von der Szenenlänge |
 | `RAMPE` | 1,5 s | Zeit von `SPUL_START` bis `SPUL_MAX` |
 | `MIN_FAHRT` | 0,4 s | Mindestdauer einer Fahrt (Tippen). Ergibt einen Sprung von etwa 1 s Video. |

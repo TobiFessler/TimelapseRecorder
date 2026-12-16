@@ -329,6 +329,8 @@ class Director:  # pylint: disable=too-many-instance-attributes
             scene_id=scene.id,
             frame=0 if transport is None else transport.frame,
             speed=0.0 if transport is None else transport.speed,
+            tempo=1 if transport is None else transport.tempo,
+            step=1 if transport is None else transport.step,
             dim=PREVIEW_DIM * card_alpha if preview is not None else 0.0,
             preview=preview,
             overlay=overlay,
@@ -558,6 +560,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
             scene = self._playable[self._index]
             if self._transport is not None:
                 self._transport.set_frame_count(scene.frame_count)  # L2
+                self._transport.set_tempo(scene.tempo)
             self._scene = scene
 
     def _show_preview(self, index: int, now: float) -> None:
@@ -582,7 +585,9 @@ class Director:  # pylint: disable=too-many-instance-attributes
 
     def _start_playback(self, now: float) -> None:
         """A new visit of the scene: frame 0, Play, 1x (S2)."""
-        self._transport = Transport(self._scene.frame_count, self._params)
+        self._transport = Transport(
+            self._scene.frame_count, self._params, self._scene.tempo
+        )
         self._transport.update(now)
         self._held_dirs.clear()
         self._preview_until = None
@@ -759,7 +764,7 @@ class Director:  # pylint: disable=too-many-instance-attributes
             return None
         if scene.is_live and scene.live_fresh:
             return live_text(scene.real_duration_s)
-        runtime_s = scene.frame_count / self._params.grund_fps
+        runtime_s = scene.frame_count / self._params.play_fps(scene.tempo)
         return duration_text(scene.real_duration_s, runtime_s)
 
     def _overlay_alpha(self, now: float) -> float:

@@ -650,6 +650,24 @@ Befehle per SSH vom Laptop im Hotspot.
       Zeilen `run` und eine `confirmed` dieser Boot-ID; das Display zeigt
       die Uhrzeit für die Bilder beider Läufe.
 
+### Batterie-Uhr DS3231 (L9)
+
+Verdrahtung: [README](../README.md), „Wiring the clock“. Danach
+`./zm install` und `sudo reboot`.
+
+- [ ] `cat /sys/class/rtc/rtc0/name` nennt die DS3231 (`rtc-ds1307 …`).
+- [ ] `ls -l /dev/rtc0`: Die Uhr gehört dem Benutzer der Zeitmaschine.
+- [ ] Im Hotspot, ohne Internet, das Webinterface am Handy öffnen.
+      `date` und `cat /sys/class/rtc/rtc0/time` (UTC) stimmen mit dem
+      Handy überein; `journalctl -u zeitmaschine-web` meldet `battery
+      clock set from the phone`.
+- [ ] Strom einige Minuten weg, im Hotspot starten, kein Handy: `date`
+      stimmt, `cat /sys/class/rtc/rtc0/hctosys` zeigt `1`,
+      `clock-confirmed.json` hat `"source": "rtc"`, das Display zeigt
+      Uhrzeiten.
+- [ ] Alle fünf Tasten gehen noch.
+- [ ] Ohne angesteckte Uhr startet alles wie vorher.
+
 ### 24 h Dauerlauf (P6)
 
 - [ ] 24 h mit zufälligen Tastendrücken und laufendem Recorder (ein

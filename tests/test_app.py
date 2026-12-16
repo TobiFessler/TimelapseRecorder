@@ -70,7 +70,9 @@ from zeitmaschine.player.renderer import DisplayConfig
 from zeitmaschine.player.timing import LostFrames, Refresh
 from zeitmaschine.player.view import View
 
-P = Params()
+# 1x shows every frame here: the rules are the same at any tempo
+# (test_tempo.py has the others).
+P = Params(tempo=1, spul_start=3.0)
 HZ = 60
 HALTEN_FRAMES = round(P.service_halten * HZ)
 DISPLAY = DisplayConfig(size=(90, 160))
@@ -569,7 +571,7 @@ def test_p1_p2_bench_reports_pass_or_fail_lines(data_dir):
     clock = FakeClock()
     try:
         result = bench(
-            Config(data_dir),
+            Config(data_dir, params=P),
             Catalog(data_dir),
             DISPLAY,
             p1_seconds=1.0,

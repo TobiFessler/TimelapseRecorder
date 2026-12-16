@@ -410,6 +410,7 @@ class Player:  # pylint: disable=too-many-instance-attributes
             abs(view.speed),
             info.frame_count,
             view.rewind,
+            view.step,
         )
         scene = self._catalog.scene(scene_id)
         crop = scene.meta.crop if scene is not None else None

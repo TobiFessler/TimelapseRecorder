@@ -200,7 +200,8 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
         for thread in self._threads:
             thread.start()
 
-    def want(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
+    def want(
         self,
         scene_id: str,
         index: int,
@@ -208,6 +209,7 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
         speed: float,
         frame_count: int,
         route: Route | None = None,
+        step: int = 1,
     ) -> None:
         """Schedule a frame and the frames the display will show next.
 
@@ -217,7 +219,8 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
         that failed are tried again (a live scene grows). route: the way the
         picture will take from index, or is on once direction is backward;
         its frames are loaded as far ahead as the cache holds them, in
-        place of those speed would ask for.
+        place of those speed would ask for. step: distance of the frames
+        the display shows, counted from index; 1 for every frame.
         """
         backward = direction < 0
         with self._cond:
@@ -235,7 +238,11 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
             shown, late = self._last, 0
             if route is None or shown is None or shown.scene_id != scene_id:
                 window = self._window(
-                    index, -1 if backward else 1, speed, frame_count, cold
+                    index,
+                    -step if backward else step,
+                    speed,
+                    frame_count,
+                    cold,
                 )
             else:
                 window = self._ahead(route, index, frame_count)
@@ -365,11 +372,14 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
         for thread in self._threads:
             thread.join(_JOIN_TIMEOUT_S)
 
-    def _window(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
+    def _window(
         self, index: int, step: int, speed: float, frame_count: int, cold: bool
     ) -> list[int]:
         """Indices to have ready, in the order to decode them.
 
+        step: its sign is the direction, its size the distance of the
+        frames shown.
         cold: get has no frame of this scene to fall back to, so the
         wanted frame comes first, however late it will be.
         """
@@ -379,12 +389,17 @@ class FrameLoader:  # pylint: disable=too-many-instance-attributes
             for n in range(1, _PAUSED_NEIGHBOURS + 1):
                 indices += [index + n, index - n]
         else:
-            stride = self._stride(speed)
+            step, every = (1 if step > 0 else -1), abs(step)
+            # Counted from index, as the display's steps are; without
+            # steps on a grid that stays put while the speed changes.
+            origin = index if every > 1 else 0
+            stride = every if every > 1 else self._stride(speed)
             # Frames the display passes during one load: a load started on
             # them now would only finish once they are gone.
             passed = int(speed * self._load_p50)
             ahead = index + step * passed
-            first = step * math.ceil(step * ahead / stride) * stride
+            blocks = math.ceil(step * (ahead - origin) / stride)
+            first = origin + step * blocks * stride
             count = math.ceil(speed * self._lookahead_s / stride)
             indices = [first + k * stride * step for k in range(count + 1)]
             if cold and first != index:

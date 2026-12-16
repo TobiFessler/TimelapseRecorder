@@ -1616,3 +1616,31 @@ def test_catalog_order_is_the_catalogs_without_reading_every_frame(
 
     monkeypatch.setattr(Scene, "_read_lines", no_full_read)
     assert catalog_order(data_dir) == expected
+
+
+# --- A scene's own tempo (Z1) ------------------------------------------------
+
+
+def test_z1_a_scenes_tempo_is_kept_and_reaches_the_player(data_dir):
+    scene_dir = make_scene(data_dir, "a", frames=[timed(0)])
+    assert "tempo" not in (scene_dir / SCENE_FILE).read_text()
+
+    update_scene_meta(scene_dir, tempo=6)
+    [info] = Catalog(data_dir).scenes()
+    assert info.tempo == 6
+
+    update_scene_meta(scene_dir, tempo=None)
+    [info] = Catalog(data_dir).scenes()
+    assert info.tempo is None
+
+
+@pytest.mark.parametrize("tempo", [0, 11, 2.5, True])
+def test_z1_a_bad_tempo_is_refused_and_ignored(data_dir, tempo):
+    scene_dir = make_scene(data_dir, "a")
+    with pytest.raises(ValueError, match="tempo"):
+        update_scene_meta(scene_dir, tempo=tempo)
+
+    with (scene_dir / SCENE_FILE).open("a", encoding="utf-8") as file:
+        file.write(f"tempo = {str(tempo).lower()}\n")
+
+    assert read_scene_meta(scene_dir / SCENE_FILE).tempo is None

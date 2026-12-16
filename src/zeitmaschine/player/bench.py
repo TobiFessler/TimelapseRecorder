@@ -206,7 +206,9 @@ class _AtMax:  # pylint: disable=too-many-instance-attributes
     def counts(self, view: View) -> bool:
         """The ride is at full speed."""
         params = self.params
-        max_fps = params.spul_max(self.frame_count) * params.grund_fps
+        max_fps = params.spul_max(
+            self.frame_count, view.tempo
+        ) * params.play_fps(view.tempo)
         return view.preview is None and abs(view.speed) >= max_fps * 0.999
 
     @property

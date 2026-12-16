@@ -100,7 +100,56 @@ export const HEADER_NAMES = [
   ["GND", "GPIO21"],
 ].flat();
 
-export type PinKind = "button" | "gnd" | "3v3" | "5v" | "other";
+/**
+ * The battery clock (DS3231): its pins and where they go. SDA and SCL are
+ * those of the i2c-rtc-gpio line in deploy/config-txt.block; the other two
+ * are the nearest 3.3 V and GND. The labels have the colours of the cables
+ * in the machine.
+ */
+export const CLOCK_WIRES: ClockWire[] = [
+  {
+    pin: 17,
+    wire: "VCC",
+    colour: "Rot",
+    chip: "fill-red-600 bg-red-600",
+    text: "fill-white text-white",
+  },
+  {
+    pin: 16,
+    wire: "SDA",
+    colour: "Schwarz",
+    chip: "fill-black bg-black",
+    text: "fill-white text-white",
+  },
+  {
+    pin: 18,
+    wire: "SCL",
+    colour: "Braun",
+    chip: "fill-amber-900 bg-amber-900",
+    text: "fill-white text-white",
+  },
+  {
+    pin: 20,
+    wire: "GND",
+    colour: "Weiß",
+    chip: "fill-white bg-white",
+    text: "fill-black text-black",
+  },
+];
+
+/** A cable of the battery clock; chip and text colour its label, as SVG
+ * (fill) and as HTML (bg, text). */
+export type ClockWire = {
+  /** The physical pin on the Pi. */
+  pin: number;
+  /** The clock's pin. */
+  wire: string;
+  colour: string;
+  chip: string;
+  text: string;
+};
+
+export type PinKind = "button" | "clock" | "gnd" | "3v3" | "5v" | "other";
 
 export type HeaderPin = {
   /** Physical pin number, 1–40. */
@@ -109,6 +158,8 @@ export type HeaderPin = {
   kind: PinKind;
   /** The button wired to it, if any. */
   button?: ButtonPin;
+  /** The battery clock's cable on it, if any. */
+  clock?: ClockWire;
   /** In the large diagram: row 0–19 from the top, column 0 left, 1 right. */
   row: number;
   column: 0 | 1;
@@ -135,6 +186,8 @@ export function headerPins(buttons: readonly ButtonPin[]): HeaderPin[] {
       ),
     );
     const button = buttons.find((b) => name === `GPIO${b.gpio}`);
+    const clock = button ? undefined : CLOCK_WIRES.find((w) => w.pin === pin);
+    const kind = kindOf(name);
     // Both the board and the diagram are turned the same way, so the
     // diagram's rows and columns follow from the board positions.
     const row = Math.floor((centre.y - HEADER.y) / PITCH);
@@ -142,8 +195,10 @@ export function headerPins(buttons: readonly ButtonPin[]): HeaderPin[] {
     return {
       pin,
       name,
-      kind: button ? "button" : kindOf(name),
+      // Power and ground keep their colour, whatever is wired to them.
+      kind: button ? "button" : clock && kind === "other" ? "clock" : kind,
       button,
+      clock,
       row,
       column,
       x: centre.x,
@@ -176,6 +231,13 @@ export const KIND_STYLE: Record<
     label: "fill-primary",
     dot: "bg-primary",
     legend: "Taste",
+  },
+  clock: {
+    pin: "fill-violet-400",
+    number: "fill-background",
+    label: "fill-violet-400",
+    dot: "bg-violet-400",
+    legend: "Uhr",
   },
   gnd: {
     pin: "fill-foreground",

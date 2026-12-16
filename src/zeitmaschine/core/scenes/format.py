@@ -63,6 +63,9 @@ STATUS_REWRITE_S = 60.0
 MIN_INTERVAL_S = 1.0
 MAX_INTERVAL_S = 86400.0  # a day
 DEFAULT_INTERVAL_S = 30.0
+# A scene's own tempo: frames per picture shown at 1x (Z1).
+MIN_TEMPO = 1
+MAX_TEMPO = 10
 # Held around every read-modify-write of a scene.toml.
 META_LOCK = ".meta.lock"
 
@@ -87,7 +90,8 @@ class SceneMeta:  # pylint: disable=too-many-instance-attributes
 
     start_wall is the confirmed wall time of the recording start; hidden
     takes the scene out of the player's collection (S11); paused stops
-    the recorder capturing into the live scene (L10).
+    the recorder capturing into the live scene (L10); tempo is how fast
+    the player shows it, None for the player's default (Z1).
     """
 
     title: str
@@ -99,6 +103,7 @@ class SceneMeta:  # pylint: disable=too-many-instance-attributes
     start_wall: datetime | None = None
     hidden: bool = False
     paused: bool = False
+    tempo: int | None = None
 
 
 @dataclass(frozen=True)
@@ -311,6 +316,8 @@ def _scene_toml(meta: SceneMeta) -> str:
         lines.append("hidden = true")
     if meta.paused:
         lines.append("paused = true")
+    if meta.tempo is not None:
+        lines.append(f"tempo = {meta.tempo}")
     lines.append(f"interval_s = {float(meta.interval_s)!r}")
     if meta.crop is not None:
         crop = meta.crop
@@ -369,6 +376,7 @@ def read_scene_meta(path: Path) -> SceneMeta:
         ("start_wall", (str, datetime), _start_wall),
         ("hidden", (bool,), None),
         ("paused", (bool,), None),
+        ("tempo", (int,), checked_tempo),
     ):
         if key in data:
             try:
@@ -394,6 +402,15 @@ def read_data_version(data_dir: Path) -> int | None:
         raise ValueError(
             f"{data_dir / VERSION_FILE} holds no version number: {text!r}"
         ) from None
+
+
+def checked_tempo(tempo: int) -> int:
+    """tempo; ValueError if it is out of bounds."""
+    if not MIN_TEMPO <= tempo <= MAX_TEMPO:
+        raise ValueError(
+            f"tempo must be {MIN_TEMPO} to {MAX_TEMPO}, got {tempo}"
+        )
+    return tempo
 
 
 def capture_interval(interval_s: float) -> float:

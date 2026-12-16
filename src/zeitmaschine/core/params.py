@@ -11,11 +11,14 @@ from typing import Any, Self
 class Params:  # pylint: disable=too-many-instance-attributes
     """Start values of spec section 10, one field per spec parameter.
 
-    Times are in seconds, speeds are multiples of grund_fps.
+    Times are in seconds. tempo is how fast normal playback is: at 1x the
+    display shows grund_fps pictures a second, every tempo-th frame of the
+    scene; a scene may have its own. Ride speeds are multiples of 1x.
     """
 
     grund_fps: int = 30
-    spul_start: float = 3.0
+    tempo: int = 3
+    spul_start: float = 2.0
     # SPUL_MAX depends on the scene length, see spul_max().
     spul_max_szene_s: float = 8.0
     rampe: float = 1.5
@@ -32,12 +35,18 @@ class Params:  # pylint: disable=too-many-instance-attributes
     # LIVE_FRISCH in multiples of the recording interval.
     live_frisch_intervalle: float = 3.0
 
-    def spul_max(self, frame_count: int) -> float:
+    def play_fps(self, tempo: int | None = None) -> int:
+        """Frames of the scene per second at 1x, at tempo or the default."""
+        return self.grund_fps * (tempo or self.tempo)
+
+    def spul_max(self, frame_count: int, tempo: int | None = None) -> float:
         """Speed that plays the whole scene in spul_max_szene_s.
 
         Never below spul_start, so holding never slows down short scenes.
         """
-        whole_scene = frame_count / (self.grund_fps * self.spul_max_szene_s)
+        whole_scene = frame_count / (
+            self.play_fps(tempo) * self.spul_max_szene_s
+        )
         return max(self.spul_start, whole_scene)
 
     @classmethod

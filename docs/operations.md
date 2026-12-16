@@ -319,10 +319,17 @@ under System. The service mode also shows the QR code „Webinterface
 stopping the recording and shutting down. On the hotspot only the Wi-Fi
 password protects it.
 
-**Clock:** the Pi has no battery clock, and on the hotspot no network
-time. The first phone that opens the web interface after a boot sets the
-Pi's clock to its own; until then the display shows only the day, no
-clock times. So after every power cut or reboot, open the web interface
+**Clock with battery (DS3231, optional):** with it the Pi knows the time
+right after a boot, and the display shows clock times without a phone. The
+first phone that opens the web interface after a boot still sets both, the
+Pi's clock and the battery clock. So set it once with a phone (or the
+internet) after wiring it ([README](../README.md), „Wiring the clock“),
+and again when its battery was changed.
+
+**Clock without battery:** on the hotspot there is no network time. The
+first phone that opens the web interface after a boot sets the Pi's clock
+to its own; until then the display shows only the day, no clock times. So
+after every power cut or reboot, open the web interface
 once with a phone. If the overlay shows wrong times after that (the
 phone's clock was wrong), reboot the Pi and open the web interface with a
 phone whose time is right: until the next reboot no other phone changes

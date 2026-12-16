@@ -46,7 +46,9 @@ from zeitmaschine.recorder.recording_clock import (
     next_stamp,
 )
 
-P = Params()
+# 1x shows every frame here: the rules are the same at any tempo
+# (test_tempo.py has the others).
+P = Params(tempo=1, spul_start=3.0)
 FPS = P.grund_fps
 HZ = 60
 DAY = 86400.0

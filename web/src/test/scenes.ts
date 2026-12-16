@@ -10,6 +10,7 @@ export function makeScene(fields: Partial<SceneSummary> = {}): SceneSummary {
     live: false,
     live_fresh: false,
     hidden: false,
+    tempo: null,
     frame_count: 100,
     real_duration_s: 3 * 86400,
     first_wall: "2026-11-01T08:00:00+01:00",

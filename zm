@@ -31,6 +31,8 @@ MEMINFO=$ROOT/proc/meminfo
 AUTOSTART=$ROOT/etc/xdg/autostart/timelapse.desktop
 UNIT_DIR=$ROOT/etc/systemd/system
 POLKIT_RULE=$ROOT/etc/polkit-1/rules.d/50-zeitmaschine.rules
+# Read when /dev/rtc0 appears, so at the reboot that config.txt needs too.
+UDEV_RULE=$ROOT/etc/udev/rules.d/60-zeitmaschine.rules
 WATCHDOG_CONF=$ROOT/etc/systemd/system.conf.d/zeitmaschine-watchdog.conf
 # Runs as root in the WLAN units: root's own copy, not the user's checkout.
 WLAN_HELPER=$ROOT/usr/local/sbin/zeitmaschine-wlan
@@ -518,7 +520,7 @@ gpio_block() {
     printf '%s\n' "$BLOCK_END"
 }
 
-# The buttons' gpio-key overlay; the firmware reads it at the next boot.
+# The overlays of the buttons and the battery clock; the firmware reads it at the next boot.
 # The backup comes first; sync, as the boot partition is vfat and the
 # advised reboot may come as a power cut.
 edit_config_txt() {
@@ -574,6 +576,7 @@ install_system_files() {
         put root "$unit" "$UNIT_DIR/$unit"
     done
     put root zeitmaschine.rules "$POLKIT_RULE"
+    put root zeitmaschine-udev.rules "$UDEV_RULE"
     put root watchdog.conf "$WATCHDOG_CONF"
     # Executable as it appears: a unit started in between would fail.
     put root zeitmaschine-wlan "$WLAN_HELPER" 755
@@ -800,6 +803,7 @@ install_due() {
         fi
     done
     if differs "$(render zeitmaschine.rules)" "$POLKIT_RULE" ||
+        differs "$(render zeitmaschine-udev.rules)" "$UDEV_RULE" ||
         differs "$(render watchdog.conf)" "$WATCHDOG_CONF" ||
         differs "$(render zeitmaschine-wlan)" "$WLAN_HELPER" ||
         differs "$(<"$REPO/zm")" "$UPDATE_HELPER" ||

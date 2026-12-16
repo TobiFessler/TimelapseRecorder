@@ -107,6 +107,7 @@ function buttons(): string[] {
 }
 
 const CHIPS = ["10 s", "30 s", "1 min", "5 min", "Eigenes"];
+const TEMPOS = ["Standard", "1×", "2×", "3×", "4×", "6×", "8×", "10×"];
 
 /** The open sheet, whose fields share their names with the page's. */
 const sheet = () => within(screen.getByRole("dialog"));
@@ -135,6 +136,7 @@ describe("recording panel", () => {
     expect(buttons()).toEqual([
       "Pausieren",
       "Beenden",
+      ...TEMPOS,
       ...CHIPS,
       "Speichern",
       "Löschen",

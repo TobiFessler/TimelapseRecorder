@@ -276,7 +276,7 @@
     "/api/scenes/{scene_id}": {
       "patch": {
         "summary": "Change Scene",
-        "description": "Rename, describe, hide or show a scene; 404 for an unknown id.",
+        "description": "Rename, describe, hide, show or time a scene; 404 for an unknown id.",
         "operationId": "change_scene",
         "parameters": [
           {
@@ -780,7 +780,7 @@
     "/api/system/clock": {
       "post": {
         "summary": "Set Clock",
-        "description": "Set the Pi's clock to the phone's, only while it is not confirmed\nin this boot and the phone's time is plausible (L9).",
+        "description": "Set the Pi's clock to the phone's, only while it is not confirmed\nin this boot by network time or a phone, and the phone's time is\nplausible (L9). The battery clock, if any, is set with it.",
         "operationId": "set_clock",
         "requestBody": {
           "content": {
@@ -1529,6 +1529,19 @@
           "hidden": {
             "type": "boolean",
             "title": "Hidden"
+          },
+          "tempo": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tempo"
           }
         },
         "type": "object",
@@ -1599,6 +1612,18 @@
             "type": "boolean",
             "title": "Hidden",
             "description": "Left out of the player's show (S11)"
+          },
+          "tempo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tempo",
+            "description": "How fast the player shows it (Z1): every tempo-th frame, 30 pictures a second; null for the player's default"
           },
           "frame_count": {
             "type": "integer",
@@ -1671,6 +1696,7 @@
           "live",
           "live_fresh",
           "hidden",
+          "tempo",
           "frame_count",
           "real_duration_s",
           "first_wall",

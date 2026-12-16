@@ -328,6 +328,8 @@ export type SceneSummary = {
   live_fresh: boolean;
   /** Left out of the player's show (S11) */
   hidden: boolean;
+  /** How fast the player shows it (Z1): every tempo-th frame, 30 pictures a second; null for the player's default */
+  tempo: number | null;
   frame_count: number;
   /** Recorded time from first to last frame; null without time stamps */
   real_duration_s: number | null;
@@ -346,6 +348,7 @@ export type SceneChange = {
   title?: string;
   description?: string | null;
   hidden?: boolean;
+  tempo?: number | null;
 };
 export type TrashedId = {
   id: string;

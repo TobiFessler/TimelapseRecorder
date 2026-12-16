@@ -2,19 +2,23 @@
 
 import errno
 import json
+import struct
 import subprocess
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from zeitmaschine.core import clock
 from zeitmaschine.core.clock import (
+    CLOCK_FLOOR_S,
     CLOCK_MARKER_FILE,
     ClockMarker,
     boot_id,
     clock_confirmed,
     read_marker,
+    read_rtc,
+    set_rtc,
     set_system_clock,
     write_marker,
 )
@@ -74,7 +78,7 @@ def test_a_marker_that_is_missing_or_not_a_marker_reads_as_none(
     assert read_marker(tmp_path) is None
 
 
-@pytest.mark.parametrize("source", ["ntp", "phone"])
+@pytest.mark.parametrize("source", ["ntp", "phone", "rtc"])
 def test_a_written_marker_reads_back(tmp_path, source):
     write_marker(tmp_path, "b1", source, NOW)
     assert read_marker(tmp_path) == ClockMarker("b1", source, NOW)
@@ -202,3 +206,93 @@ def test_the_clock_is_set_in_seconds_on_clock_realtime(monkeypatch):
     set_system_clock(1_780_000_000.5)
 
     assert calls == [(time.CLOCK_REALTIME, 1_780_000_000.5)]
+
+
+# --- The battery clock (DS3231) --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "rtc_s, wall_s, confirmed",
+    [
+        pytest.param(NOW.timestamp(), NOW.timestamp() + 1.5, True, id="same"),
+        pytest.param(NOW.timestamp(), NOW.timestamp() + 3, False, id="apart"),
+        pytest.param(None, NOW.timestamp(), False, id="none"),
+        pytest.param(
+            CLOCK_FLOOR_S - 1, CLOCK_FLOOR_S - 1, False, id="lost its battery"
+        ),
+    ],
+)
+def test_the_battery_clock_confirms_a_clock_that_agrees_with_it(
+    tmp_path, rtc_s, wall_s, confirmed
+):
+    wall = datetime.fromtimestamp(wall_s, UTC)
+
+    result = clock_confirmed(
+        tmp_path,
+        "b1",
+        failed=not_failed,
+        platform="linux",
+        run=run_timedatectl("NTPSynchronized=no\n"),
+        wall_now=lambda: wall,
+        read_battery=lambda: rtc_s,
+    )
+
+    assert result is confirmed
+    assert read_marker(tmp_path) == (
+        ClockMarker("b1", "rtc", wall) if confirmed else None
+    )
+
+
+@pytest.mark.parametrize(
+    "stdout, confirmed, source",
+    [("NTPSynchronized=no\n", False, "rtc"), (YES, True, "ntp")],
+)
+def test_without_by_battery_only_network_time_and_the_phone_count(
+    tmp_path, stdout, confirmed, source
+):
+    write_marker(tmp_path, "b1", "rtc", NOW)
+
+    result = clock_confirmed(
+        tmp_path,
+        "b1",
+        failed=not_failed,
+        platform="linux",
+        run=run_timedatectl(stdout),
+        wall_now=lambda: NOW,
+        read_battery=NOW.timestamp,
+        by_battery=False,
+    )
+
+    assert result is confirmed
+    assert read_marker(tmp_path) == ClockMarker("b1", source, NOW)
+
+
+@pytest.mark.parametrize(
+    "content, seconds",
+    [("1780000000\n", 1_780_000_000.0), ("", None), (None, None)],
+)
+def test_read_rtc_is_none_without_a_valid_time(tmp_path, content, seconds):
+    path = tmp_path / "since_epoch"
+    if content is not None:
+        path.write_text(content, encoding="ascii")
+
+    assert read_rtc(path) == seconds
+
+
+def test_set_rtc_writes_utc_as_struct_rtc_time(tmp_path, monkeypatch):
+    device = tmp_path / "rtc0"
+    device.touch()
+    calls = []
+    monkeypatch.setattr(
+        clock.fcntl, "ioctl", lambda _fd, *call: calls.append(call)
+    )
+
+    assert set_rtc(NOW.timestamp() + 0.9, device)
+
+    # 14:02:11+02:00 on 3 July 2026; months count from 0, years from 1900.
+    rtc_time = struct.pack("9i", 11, 2, 12, 3, 6, 126, 0, 0, 0)
+    assert calls == [(0x4024700A, rtc_time)]
+
+
+def test_set_rtc_without_a_battery_clock_is_false(tmp_path):
+    assert not set_rtc(NOW.timestamp(), tmp_path / "rtc0")

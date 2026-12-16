@@ -54,6 +54,7 @@ class SceneInfo:  # pylint: disable=too-many-instance-attributes
     timestamps.
     hidden: hidden in the web interface; the player never gets such a
     scene (S11), only a catalog that includes hidden ones lists it.
+    tempo: the scene's own, None for the player's default (Z1).
     """
 
     id: str
@@ -64,6 +65,7 @@ class SceneInfo:  # pylint: disable=too-many-instance-attributes
     live_fresh: bool
     real_duration_s: float | None
     hidden: bool = False
+    tempo: int | None = None
 
 
 @dataclass(frozen=True)
@@ -622,4 +624,5 @@ def _info(scene: Scene, is_live: bool, live_fresh: bool) -> SceneInfo:
         live_fresh=live_fresh,
         real_duration_s=duration,
         hidden=scene.meta.hidden,
+        tempo=scene.meta.tempo,
     )

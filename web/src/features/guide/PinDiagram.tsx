@@ -3,6 +3,7 @@ import {
   BOARD,
   type Box,
   CHIPS,
+  type ClockWire,
   HEADER,
   type HeaderPin,
   KIND_STYLE,
@@ -24,6 +25,8 @@ const PIN1_X = 139;
 const TOP = 20;
 // Labels end before the left column and start after the board's right edge.
 const LABEL_GAP = 27;
+/** The coloured label of a battery clock's cable, past the longest name. */
+const CHIP = { width: 50, height: 16, offset: 46 };
 
 /*
  * The board lies behind the pins at the diagram's scale, one row per pin
@@ -48,7 +51,7 @@ function onDiagram(x: number, y: number) {
  * The 2 × 20 header, large, on the Pi 4B as it lies in front of the
  * reader: header on the right, LAN pointing down. Pin numbers in the
  * circles, the BCM name next to each pin, buttons with their symbol and
- * name on the outside. Pin 1 top left, pin 2 top right.
+ * name and the battery clock's wires on the outside. Pin 1 top left, pin 2 top right.
  */
 export function PinDiagram({ pins }: { pins: HeaderPin[] }) {
   return (
@@ -234,6 +237,7 @@ function PinRow({ pin }: { pin: HeaderPin }) {
       {textSymbol(pin.button.symbol)} {pin.button.name}
     </tspan>
   );
+  const labelX = left ? cx - LABEL_GAP : cx + LABEL_GAP;
   return (
     <g>
       <circle
@@ -254,7 +258,7 @@ function PinRow({ pin }: { pin: HeaderPin }) {
         {pin.pin}
       </text>
       <text
-        x={left ? cx - LABEL_GAP : cx + LABEL_GAP}
+        x={labelX}
         y={cy}
         textAnchor={left ? "end" : "start"}
         dominantBaseline="central"
@@ -274,7 +278,40 @@ function PinRow({ pin }: { pin: HeaderPin }) {
           </>
         )}
       </text>
+      {pin.clock && (
+        <ClockLabel
+          wire={pin.clock}
+          x={left ? labelX - CHIP.offset - CHIP.width : labelX + CHIP.offset}
+          y={cy}
+        />
+      )}
     </g>
+  );
+}
+
+/** "Uhr SDA" on the colour of its cable; the outline keeps black visible. */
+function ClockLabel({ wire, x, y }: { wire: ClockWire; x: number; y: number }) {
+  return (
+    <>
+      <rect
+        x={x}
+        y={y - CHIP.height / 2}
+        width={CHIP.width}
+        height={CHIP.height}
+        rx={3}
+        className={`stroke-foreground/50 ${wire.chip}`}
+      />
+      <text
+        x={x + CHIP.width / 2}
+        y={y}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize={10}
+        className={`font-semibold ${wire.text}`}
+      >
+        Uhr {wire.wire}
+      </text>
+    </>
   );
 }
 
@@ -283,5 +320,8 @@ function pinText(pin: HeaderPin): string {
   const button = pin.button
     ? `, Taste ${pin.button.symbol} ${pin.button.name}`
     : "";
-  return `Pin ${pin.pin}: ${pin.name}${button}`;
+  const clock = pin.clock
+    ? `, Uhr ${pin.clock.wire}, Kabel ${pin.clock.colour}`
+    : "";
+  return `Pin ${pin.pin}: ${pin.name}${button}${clock}`;
 }

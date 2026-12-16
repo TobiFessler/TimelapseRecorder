@@ -8,6 +8,8 @@ import {
 } from "@/shared/api/generated";
 import { PinDiagram } from "./PinDiagram";
 import {
+  CLOCK_WIRES,
+  HEADER_NAMES,
   KIND_STYLE,
   type PinKind,
   headerPins,
@@ -30,7 +32,7 @@ export function GuidePage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Stiftleiste und Tasten</CardTitle>
+          <CardTitle>Stiftleiste, Tasten und Uhr</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           {data ? (
@@ -54,6 +56,7 @@ export function GuidePage() {
           </p>
           {data && <ButtonTable buttons={buttons} />}
           <Wiring />
+          <ClockWiring />
         </CardContent>
       </Card>
 
@@ -110,7 +113,14 @@ function SourceNotice({
   );
 }
 
-const LEGEND_ORDER: PinKind[] = ["button", "gnd", "3v3", "5v", "other"];
+const LEGEND_ORDER: PinKind[] = [
+  "button",
+  "clock",
+  "gnd",
+  "3v3",
+  "5v",
+  "other",
+];
 
 function Legend() {
   return (
@@ -175,6 +185,57 @@ function Wiring() {
           Tasten ist das in Ordnung.
         </li>
         <li>Die 12-V-LEDs der Tasten werden nicht am Pi angeschlossen.</li>
+      </ul>
+    </div>
+  );
+}
+
+/** The battery clock, which a Pi may have or not. */
+function ClockWiring() {
+  return (
+    <div className="space-y-2">
+      <h3 className="font-heading">Uhr mit Batterie (DS3231)</h3>
+      <table className="w-full text-left">
+        <thead className="text-muted-foreground">
+          <tr>
+            <th className="py-1 font-normal">Uhr</th>
+            <th className="py-1 font-normal">Kabel</th>
+            <th className="py-1 font-normal">Pi</th>
+            <th className="py-1 font-normal">Pin</th>
+          </tr>
+        </thead>
+        <tbody>
+          {CLOCK_WIRES.map(({ pin, wire, colour, chip, text }) => (
+            <tr key={pin} className="border-t">
+              <td className="py-1.5">
+                <span
+                  className={cn(
+                    "rounded-sm border border-foreground/50 px-1.5 font-semibold",
+                    chip,
+                    text,
+                  )}
+                >
+                  {wire}
+                </span>
+              </td>
+              <td className="py-1.5">{colour}</td>
+              <td className="py-1.5 font-mono">{HEADER_NAMES[pin - 1]}</td>
+              <td className="py-1.5 font-mono">{pin}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <ul className="list-disc space-y-1 pl-5">
+        <li>Nur anstecken, wenn der Pi keinen Strom hat.</li>
+        <li>VCC kommt an 3,3 V, nicht an 5 V.</li>
+        <li>
+          Die Uhr ist freiwillig. Mit ihr kennt der Pi die Uhrzeit auch nach dem
+          Ausschalten, ohne Internet.
+        </li>
+        <li>
+          Gestellt wird sie vom Internet oder vom ersten Handy, das nach dem
+          Einschalten diese Weboberfläche öffnet.
+        </li>
       </ul>
     </div>
   );

@@ -28,6 +28,7 @@ from zeitmaschine.core.scenes.format import (
     FrameEntry,
     SceneError,
     SceneMeta,
+    checked_tempo,
     create_frames_file,
     first_frame,
     lock_file,
@@ -53,6 +54,7 @@ _UPDATABLE = {
     "hidden": (bool,),
     "interval_s": (int, float),
     "live": (bool,),
+    "tempo": (int, type(None)),
 }
 # The keys an ending may change on the scene it ends (L11).
 _ENDING = ("title", "description", "hidden")
@@ -438,6 +440,8 @@ def _checked_changes(
             changes[key].encode("utf-8")  # UnicodeEncodeError: a ValueError
     if "title" in changes and not changes["title"].strip():
         raise ValueError("title is empty")
+    if changes.get("tempo") is not None:
+        checked_tempo(changes["tempo"])
     if "interval_s" in changes:
         changes = changes | {
             "interval_s": _checked_interval(changes["interval_s"])

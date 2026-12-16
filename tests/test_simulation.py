@@ -12,7 +12,9 @@ from zeitmaschine.core.scenes.catalog import FrameTime, SceneInfo
 from zeitmaschine.inputs.input_gate import InputGate
 from zeitmaschine.player.director import PREVIEW_FADE, Director
 
-P = Params()
+# 1x shows every frame here: the rules are the same at any tempo
+# (test_tempo.py has the others).
+P = Params(tempo=1, spul_start=3.0)
 # Time between two updates; coarser than the app's frame loop, as the
 # director fires its timers at their own times whatever the cadence.
 STEP = 2.0

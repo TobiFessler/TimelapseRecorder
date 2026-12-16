@@ -6,7 +6,8 @@ from zeitmaschine.core.params import Params
 
 SPEC_DEFAULTS = [
     ("grund_fps", 30),
-    ("spul_start", 3.0),
+    ("tempo", 3),
+    ("spul_start", 2.0),
     ("spul_max_szene_s", 8.0),
     ("rampe", 1.5),
     ("min_fahrt", 0.4),
@@ -68,10 +69,10 @@ def test_invalid_override_raises_value_error_naming_key(mapping, key):
 @pytest.mark.parametrize(
     ("frame_count", "expected"),
     [
-        # 100 frames take 3.3 s at 1x: 8 s would mean slower than spul_start.
-        (100, 3.0),
-        # 4800 frames take 160 s at 1x: 20x plays them in 8 s.
-        (4800, 20.0),
+        # 100 frames take 1.1 s at 1x: 8 s would mean slower than spul_start.
+        (100, 2.0),
+        # 14400 frames take 160 s at 1x: 20x plays them in 8 s.
+        (14400, 20.0),
     ],
 )
 def test_spul_max_plays_whole_scene_in_8_s_at_least_spul_start(

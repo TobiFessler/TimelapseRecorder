@@ -61,6 +61,32 @@ describe("scene page", () => {
     expect(toggle.getAttribute("aria-checked")).toBe(String(on));
   });
 
+  it("saves the tempo and says how long the scene then runs", async () => {
+    const { user, changes } = renderPage({ frame_count: 5400 });
+    const choice = (name: string) => screen.getByRole("button", { name });
+    await screen.findByLabelText("Titel");
+    expect(choice("Standard").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/läuft damit etwa 60 Sekunden/)).toBeTruthy();
+
+    await user.click(choice("6×"));
+    expect(screen.getByText(/läuft damit etwa 30 Sekunden/)).toBeTruthy();
+    await user.click(choice("Speichern"));
+
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(await changes()[0].json()).toEqual({ tempo: 6 });
+  });
+
+  it("goes back to the default tempo", async () => {
+    const { user, changes } = renderPage({ tempo: 6 });
+    await screen.findByLabelText("Titel");
+
+    await user.click(screen.getByRole("button", { name: "Standard" }));
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(await changes()[0].json()).toEqual({ tempo: null });
+  });
+
   it("saves title, description and the switch", async () => {
     const { user, changes } = renderPage({ hidden: true });
 

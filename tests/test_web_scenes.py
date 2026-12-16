@@ -114,6 +114,7 @@ def test_list_summarises_each_scene(tmp_path):
         "live": False,
         "live_fresh": False,
         "hidden": False,
+        "tempo": None,
         "frame_count": 3,
         "real_duration_s": 20.0,
         "first_wall": "2026-07-01T12:00:00+02:00",
@@ -183,6 +184,8 @@ def test_l1_live_scene_listed_first_whatever_its_order(tmp_path):
         ({"description": "  "}, {"description": None}),
         ({"description": None}, {"description": None}),
         ({"hidden": True}, {"hidden": True}),
+        ({"tempo": 6}, {"tempo": 6}),
+        ({"tempo": None}, {"tempo": None}),
         ({}, {}),
     ],
 )

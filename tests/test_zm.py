@@ -52,6 +52,7 @@ OTHER_LINES = [
     "[all]",
 ]
 OLD_CONFIG = "\n".join(OTHER_LINES + OLD_LINES) + "\n"
+RTC_LINE = "dtoverlay=i2c-rtc-gpio,ds3231,i2c_gpio_sda=23,i2c_gpio_scl=24"
 FIVE_BUTTONS = [
     "dtoverlay=gpio-key,gpio=2,keycode=30,label=a",
     "dtoverlay=gpio-key,gpio=3,keycode=31,label=s",
@@ -428,6 +429,19 @@ def test_e7_config_txt_block_has_only_the_five_buttons(pi):
 
     gpio_lines = [line for line in block_of(lines) if "gpio-key" in line]
     assert gpio_lines == FIVE_BUTTONS
+
+
+def test_l9_the_battery_clock_is_set_up_for_the_user(pi):
+    """Its overlay, on the pins the web guide shows (board.ts), and its
+    device for the web service, which runs as the user."""
+    block = block_of(pi.config_txt.read_text().splitlines())
+    rule = pi.root / "etc/udev/rules.d/60-zeitmaschine.rules"
+
+    assert block.count(RTC_LINE) == 1
+    assert (
+        f'SUBSYSTEM=="rtc", KERNEL=="rtc0", OWNER="{USER}"'
+        in rule.read_text().splitlines()
+    )
 
 
 def test_guide_fallback_pins_are_the_block_zm_writes(pi):

@@ -145,8 +145,8 @@ it.
 
 ## System clock
 
-The Pi has no battery clock and, in hotspot mode, no network time. The
-phone that opens the web interface sets it (L9):
+In hotspot mode the Pi has no network time. The phone that opens the web
+interface sets its clock, and the battery clock if there is one (L9):
 `POST /api/system/clock` with `{"unix_ms": <int>}`, the phone's
 `Date.now()`. A value that is not a JSON integer (a bool, float or
 string), negative, or from the year 2200 on is a 422 at the field. The
@@ -155,15 +155,18 @@ why not, checked in this order:
 
 - `not_supported`: no boot id (not a Pi, e.g. macOS); nothing set.
 - `already_confirmed`: the clock is confirmed in this boot, by a marker
-  of this boot (`clock-confirmed.json`, network time or an earlier
-  phone) or by systemd's `NTPSynchronized=yes`; nothing set. A phone
-  never corrects a confirmed clock until the next reboot.
+  of this boot (`clock-confirmed.json` with source `ntp` or `phone`) or by systemd's `NTPSynchronized=yes`; nothing set. A phone
+  never corrects such a clock until the next reboot. A clock that only
+  the battery clock confirmed (source `rtc`) does not count here: the
+  first phone still corrects it.
 - `implausible`: the phone's time is before 2026-01-01T00:00:00Z;
   nothing set.
 - `failed`: the system refused (`clock_settime`, e.g. EPERM without
   `CAP_SYS_TIME`), logged with the errno; nothing confirmed.
 
-Otherwise the web service sets the clock with `clock_settime` and writes
+Otherwise the web service sets the clock with `clock_settime`, then the
+battery clock through `/dev/rtc0` (none: skipped; refused: logged, the
+answer stays the same), and writes
 the marker of this boot with source `phone`: `{"set": true, "reason":
 null}`. The recorder's next clock check counts the clock as confirmed
 and back-fills the boot's frames. If the marker cannot be written, the
@@ -173,7 +176,8 @@ is set but not confirmed, and the next request sets it again.
 The first phone in a boot wins: its time is not checked against the
 Pi's clock, only against the floor of 2026. With such a check, one wrong
 phone ahead would lock out every later phone until network time comes.
-Without it, a wrong phone spoils one boot, and a reboot plus a phone
+Without it, a wrong phone spoils one boot (with a battery clock also the
+later ones, until a right phone comes), and a reboot plus a phone
 with the right time heals it. Two requests at once are taken one after
 the other: once the first has set and confirmed the clock, the second
 answers `already_confirmed`.

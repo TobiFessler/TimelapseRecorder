@@ -1,8 +1,10 @@
 """The phone sets the Pi's clock: `POST /api/system/clock` (L9).
 
-The Pi has no battery clock and at a festival no network time. The first
-phone that opens the web interface after a boot sets the clock, and the
-marker of this boot confirms it until the next reboot.
+At a festival the Pi has no network time. The first phone that opens the
+web interface after a boot sets the clock, and the marker of this boot
+confirms it until the next reboot. The battery clock, if there is one,
+gets the phone's time too and keeps it without power; what it confirmed
+at boot, the first phone still corrects.
 """
 
 import asyncio
@@ -14,16 +16,16 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
-from zeitmaschine.core.clock import write_marker
+from zeitmaschine.core.clock import CLOCK_FLOOR_S, write_marker
 from zeitmaschine.web.system import System
 
 logger = logging.getLogger(__name__)
 
-# 2026-01-01 UTC: before this code existed, so a phone earlier is wrong.
-# No check against the Pi's clock: one wrong phone ahead would lock out
-# every later phone until network time; this way a wrong phone spoils
-# one boot, and a reboot and a right phone heal it.
-UNIX_MS_FLOOR = 1_767_225_600_000
+# A phone earlier is wrong. No check against the Pi's clock: one wrong
+# phone ahead would lock out every later phone until network time; this
+# way a wrong phone spoils one boot (with a battery clock also the later
+# ones), and a reboot and a right phone heal it.
+UNIX_MS_FLOOR = CLOCK_FLOOR_S * 1000
 # 2200-01-01 UTC: far beyond any phone, short of where the kernel and
 # datetime refuse a time.
 UNIX_MS_LIMIT = 7_258_118_400_000
@@ -71,7 +73,8 @@ _take_lock = threading.Lock()
 @router.post("/clock")
 async def set_clock(body: PhoneTime, request: Request) -> ClockAnswer:
     """Set the Pi's clock to the phone's, only while it is not confirmed
-    in this boot and the phone's time is plausible (L9)."""
+    in this boot by network time or a phone, and the phone's time is
+    plausible (L9). The battery clock, if any, is set with it."""
     system: System = request.app.state.system
     pi_clock = request.app.state.clock
     data_dir = request.app.state.config.data_dir
@@ -101,6 +104,12 @@ async def set_clock(body: PhoneTime, request: Request) -> ClockAnswer:
             wall.isoformat(),
             datetime.fromtimestamp(pi_s, UTC).astimezone().isoformat(),
         )
+        try:
+            if system.set_rtc(phone_s):
+                logger.info("battery clock set from the phone")
+        except OSError as error:
+            # This boot's clock is right all the same.
+            logger.error("setting the battery clock failed: %s", error)
         try:
             write_marker(data_dir, boot, "phone", wall)
         except OSError as error:

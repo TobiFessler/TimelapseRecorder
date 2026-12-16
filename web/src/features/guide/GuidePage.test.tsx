@@ -118,6 +118,24 @@ describe("guide page", () => {
     expect(pinLine(13)).toBe("Pin 13: GPIO27");
   });
 
+  it("shows where the battery clock goes", async () => {
+    renderPage(buttons(18));
+
+    const row = (wire: string) =>
+      within(screen.getByText(wire, { selector: "td span" }).closest("tr")!)
+        .getAllByRole("cell")
+        .map((c) => c.textContent);
+    await buttonRow("Nächste");
+    expect(row("SDA")).toEqual(["SDA", "Schwarz", "GPIO23", "16"]);
+    expect(row("VCC")).toEqual(["VCC", "Rot", "3V3", "17"]);
+    expect([16, 17, 18, 20].map(pinLine)).toEqual([
+      "Pin 16: GPIO23, Uhr SDA, Kabel Schwarz",
+      "Pin 17: 3V3, Uhr VCC, Kabel Rot",
+      "Pin 18: GPIO24, Uhr SCL, Kabel Braun",
+      "Pin 20: GND, Uhr GND, Kabel Weiß",
+    ]);
+  });
+
   it("says when the pins are the defaults, not found on this device", async () => {
     renderPage(buttons(27, false));
 

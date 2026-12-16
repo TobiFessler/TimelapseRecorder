@@ -171,6 +171,8 @@ class View:  # pylint: disable=too-many-instance-attributes
     off, so the status for the service mode is read before it opens.
     dim: how much to darken the frame, 0..1, under the preview card.
     speed: signed frames per second, for prefetching only.
+    tempo: frames of the scene per picture at 1x; step: the same while 1x
+    plays, 1 otherwise: the distance of the frames shown (Z1).
     paused: keep the overlay's pause symbol visible, also once the overlay
     has faded out (O4).
     live_dot: show the red dot of the live picture (O8), in its blink.
@@ -182,6 +184,8 @@ class View:  # pylint: disable=too-many-instance-attributes
     scene_id: str | None = None
     frame: int = 0
     speed: float = 0.0
+    tempo: int = 1
+    step: int = 1
     dim: float = 0.0
     preview: PreviewCard | None = None
     overlay: Overlay | None = None
